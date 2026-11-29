@@ -74,13 +74,17 @@ Checklist:
 8. The documentation claims in the cache, queue and scheduling guides match the code,
    including what is not guaranteed (no fencing without step 5).
 
-## Part 3: CI gap to confirm first
+## Part 3: CI precondition (confirmed from PR #342)
 
-PR #339 states the provider job did not run `Naravel.Queue.Coordination.Tests`, so the
-Redis two-worker test was skipped everywhere. PR #341 added the scheduler's real-Redis
-tests to the provider job. Confirm in the workflow that the Coordination tests now run
-there too; if they do not, fix that before the mutation run, because it decides which
-mutants can be killed.
+PR #339 stated the provider job did not run `Naravel.Queue.Coordination.Tests`, so the
+Redis two-worker test was skipped everywhere. PR #341 added that project and
+`Naravel.Scheduling.Tests` to the provider job. PR #342 (audit row D-106) records the
+result of run 45800424435 on main for both projects, including that nothing was
+skipped; read the figures there, they are not copied into this file.
+
+Before the mutation run, check only that the same two steps are still in the workflow
+at the commit being mutated, and that the Redis service is available to the mutation
+workflow too, because that decides which mutants can be killed.
 
 ## Evidence to record when done
 
