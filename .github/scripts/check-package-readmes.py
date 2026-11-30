@@ -123,7 +123,7 @@ def verify(package_dir: Path, root: Path = ROOT) -> tuple[list[str], int]:
                 if "README.md" not in names:
                     errors.append(f"{package.name} does not contain README.md at the package root")
                 elif archive.read("README.md") != source.read_bytes():
-                    errors.append(f"README.md in {package.name} is not the content of {source.relative_to(root)}")
+                    errors.append(f"README.md in {package.name} is not the content of {source.name}")
                 else:
                     for target in relative_targets(archive.read("README.md").decode("utf-8")):
                         errors.append(f"README.md in {package.name} has a relative link or image ({target}); use an absolute https URL")
@@ -180,7 +180,7 @@ def self_test() -> int:
             (base / folder / name / f"{name}.csproj").write_text(
                 template_csproj if (name == "Tpl" and template_csproj is not None) else PROJECT.format(name=name), encoding="utf-8")
             (base / "docs" / "nuget").mkdir(parents=True, exist_ok=True)
-            (base / "docs" / "nuget" / f"{name}.md").write_text(page, encoding="utf-8")
+            (base / "docs" / "nuget" / f"{name}.md").write_bytes(page.encode("utf-8"))
 
     def package(directory: Path, name: str, readme: bytes, declare: bool = True) -> None:
         with zipfile.ZipFile(directory / f"{name}.1.0.0.nupkg", "w") as archive:
@@ -194,7 +194,7 @@ def self_test() -> int:
         ("both packages are right", {}, {"Lib": lib_page, "Tpl": tpl_page}, 0, ""),
         ("the template pack is missing", {}, {"Lib": lib_page}, 1, "expected exactly one Tpl"),
         ("a package that no project owns", {}, {"Lib": lib_page, "Tpl": tpl_page, "Other": b"x"}, 1, "does not belong to any project under src/ or templates/"),
-        ("the template README is not the page", {}, {"Lib": lib_page, "Tpl": b"# Another\n"}, 1, "is not the content of docs/nuget/Tpl.md"),
+        ("the template README is not the page", {}, {"Lib": lib_page, "Tpl": b"# Another\n"}, 1, "is not the content of Tpl.md"),
         ("the template page has a relative link", {"template_page": "# T\n\n[guide](docs/guide.md)\n"}, {"Lib": lib_page, "Tpl": b"# T\n\n[guide](docs/guide.md)\n"}, 1, "relative link or image (docs/guide.md)"),
         ("the template project declares no README", {"template_csproj": "<Project Sdk=\"Microsoft.NET.Sdk\" />"}, {"Lib": lib_page, "Tpl": tpl_page}, 2, "PackageReadmeFile"),
     ]

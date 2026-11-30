@@ -5,7 +5,7 @@ namespace Naravel.Cache.Abstractions;
 /// <para><b>Laravel equivalent:</b> <c>Lock::refresh()</c>.</para>
 /// <para><b>Why it exists:</b> the lifetime given to <see cref="ICacheLock.AcquireAsync"/> is a lease. Work that runs longer than the lease would otherwise lose the lock while it is still running,
 /// and another process could enter. A holder that knows it needs more time extends the lease before it ends. A lock that cannot do this atomically does not implement this interface; code that needs it
-/// then sees <c>lock is IRefreshableCacheLock</c> fail instead of getting an unsafe extension. The Memory and Redis locks implement it; a provider without atomic owner-checked renewal does not.</para>
+/// then sees <c>lock is IRefreshableCacheLock</c> fail instead of getting an unsafe extension. The Memory and Redis locks implement it. Memcached is cache-only and provides no lock implementation.</para>
 /// <para><b>Contract:</b> the lease is set to <c>ttl</c> from now, it is not lengthened by <c>ttl</c>. The ownership check and expiry update must be one atomic operation: the call succeeds only while the supplied token owns a lease that has not ended.
 /// A lease that has already ended is not revived, even when nobody has taken the lock since. Refreshing never creates a lock and never changes the token. An implementation that cannot enforce this atomically must not implement this capability.</para>
 /// <para><b>Intentionally not ported:</b> automatic renewal. A renewal that nobody has to ask for would turn a holder that hangs into a lock that never ends, so the caller decides when and for how long to extend.</para>

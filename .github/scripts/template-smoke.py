@@ -824,15 +824,35 @@ def read_text_files(directory: Path) -> dict[str, str]:
 
 def stop_process(process: subprocess.Popen) -> None:
     """Stop the process and everything it started: `dotnet run` starts the application as a child, so the whole group is signalled."""
+    if os.name == "nt":
+        try:
+            process.send_signal(signal.CTRL_BREAK_EVENT)
+        except (OSError, ValueError):
+            process.terminate()
+        try:
+            process.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        return
+
     leads_group = hasattr(os, "killpg")
+    if not leads_group:
+        try:
+            process.terminate()
+        except (ProcessLookupError, PermissionError):
+            return
+        try:
+            process.wait(timeout=20)
+            return
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        return
+
     for sig, wait in ((signal.SIGTERM, 20), (signal.SIGKILL, None)):
         try:
-            if leads_group:
-                os.killpg(process.pid, sig)  # the process leads its own group (start_new_session in start_and_probe)
-            elif sig == signal.SIGTERM:
-                process.terminate()
-            else:
-                process.kill()
+            os.killpg(process.pid, sig)  # the process leads its own group (start_new_session in start_and_probe)
         except (ProcessLookupError, PermissionError):
             pass
         try:
@@ -850,8 +870,9 @@ def start_and_probe(folder: Path, name: str, env: dict[str, str], log_path: Path
     base = f"http://127.0.0.1:{port}"
     run_env = dict(env, ASPNETCORE_URLS=base)
     with open(log_path, "w", encoding="utf-8") as log:
+        creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
         process = subprocess.Popen(command or ["dotnet", f"{name}.dll"], cwd=folder, env=run_env, stdout=log, stderr=subprocess.STDOUT,
-                                   start_new_session=True)
+                                   start_new_session=os.name != "nt", creationflags=creationflags)
         try:
             deadline = time.monotonic() + START_TIMEOUT
             up = None
@@ -1592,14 +1613,27 @@ def self_test() -> int:
         launched = start_and_probe(Path(folder), APP_NAME, os.environ.copy(), Path(folder) / "app.log", [sys.executable, "-c", launcher])
         time.sleep(0.5)
         child = int(pid_file.read_text()) if pid_file.is_file() else 0
-        try:  # a stopped process that nothing has collected yet (a zombie, as an orphan can be in a container) is not alive
-            child_alive = Path(f"/proc/{child}/stat").read_text().rsplit(")", 1)[1].split()[0] not in ("Z", "X")
-        except OSError:
-            try:
-                os.kill(child, 0)
-                child_alive = not Path("/proc/self").exists()  # no /proc: the process answers, so it is alive; with /proc it was already gone
-            except OSError:
+        if os.name == "nt":
+            import ctypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.OpenProcess.restype = ctypes.c_void_p
+            handle = kernel32.OpenProcess(0x1000, False, child) if child else None
+            if handle:
+                exit_code = ctypes.c_ulong()
+                child_alive = bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)) and exit_code.value == 259)
+                kernel32.CloseHandle(handle)
+            else:
                 child_alive = False
+        else:
+            try:  # a stopped process that nothing has collected yet (a zombie, as an orphan can be in a container) is not alive
+                child_alive = Path(f"/proc/{child}/stat").read_text().rsplit(")", 1)[1].split()[0] not in ("Z", "X")
+            except OSError:
+                try:
+                    os.kill(child, 0)
+                    child_alive = not Path("/proc/self").exists()  # no /proc: the process answers, so it is alive; with /proc it was already gone
+                except OSError:
+                    child_alive = False
         expect("the child that a launcher started is answered by the probes and is stopped with it", launched == [] and child > 0 and not child_alive)
 
     line = summary_line("0.2.0")

@@ -153,7 +153,7 @@ public sealed class WithoutOverlappingLeaseTests
         return new JobContext(services.BuildServiceProvider(), message);
     }
 
-    // A lock that cannot refresh a lease (without ownership-checked renewal).
+    // A lock that cannot refresh a lease.
     private class PlainLock : ICacheLock
     {
         private int _releaseCount;
