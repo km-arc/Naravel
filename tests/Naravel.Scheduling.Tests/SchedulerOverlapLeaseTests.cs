@@ -263,7 +263,7 @@ public sealed class SchedulerOverlapLeaseTests
         return (scheduler, outcomes);
     }
 
-    // A lock that cannot refresh a lease, like the Memcached lock.
+    // A lock that cannot refresh a lease (without ownership-checked renewal).
     private class PlainLock : ICacheLock
     {
         private int _releaseCount;

@@ -16,7 +16,7 @@ namespace Naravel.Queue.Coordination;
 /// <b>Why it exists:</b> two workers must not process the same invoice or user at once, and .NET locks do not cross processes.
 /// <b>Not ported:</b> keys derived from the job class or from reflection; the caller supplies the key.
 /// With a Memory lock store the exclusion holds inside one process only. <see cref="LockTtl"/> is the longest the lock may be held. While the job runs the lock keeps
-/// a short lease that is renewed, so a worker that dies frees the lock within about a minute (a lock that cannot refresh a lease, such as the Memcached lock, keeps one fixed
+/// a short lease that is renewed, so a worker that dies frees the lock within about a minute (a lock that cannot refresh a lease keeps one fixed
 /// lease of <see cref="LockTtl"/>). A job that runs longer than <see cref="LockTtl"/> loses exclusion and a warning is logged; the job is not stopped, because the middleware has no way to cancel it.
 /// The token-fenced release stops a late finisher from freeing someone else's lock.
 /// </remarks>
