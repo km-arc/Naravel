@@ -20,10 +20,10 @@ Two source defects must not be carried into the port:
 
 - `Naravel.Cache` owns the public cache and lock contracts, options/managers, memory implementations, `TaggedCacheStore` and `ScopedCacheStore`.
 - `Naravel.Cache.Redis` owns Redis cache and lock implementations and references the already centrally managed `StackExchange.Redis` dependency.
-- `Naravel.Cache.Memcached` owns Memcached cache and lock implementations and references `EnyimMemcachedCore`; keep this dependency opt-in so users of Cache or Redis do not pull it in.
+- `Naravel.Cache.Memcached` owns the Memcached cache-store implementation and references `EnyimMemcachedCore`; keep this dependency opt-in so users of Cache or Redis do not pull it in. Under PDR-026, the package does not provide a lock implementation.
 - Add all three runtime projects and the Cache test project to `Naravel.slnx`; add every new package version only to `Directory.Packages.props`.
 
-The port keeps `ICacheStore`, `ICacheLock`, `MemoryCacheStore`, `MemoryLock`, `RedisCacheStore`, `RedisLock`, `MemcachedCacheStore`, `MemcachedLock`, tagging and scoping. Exclude `IQueueStore`, `QueueManager`, `QueueManager` tests and every other Queue behavior from the source.
+The historical port plan listed `ICacheStore`, `ICacheLock`, `MemoryCacheStore`, `MemoryLock`, `RedisCacheStore`, `RedisLock`, `MemcachedCacheStore`, `MemcachedLock`, tagging and scoping. PDR-026 superseded only `MemcachedLock`; the current port keeps Memcached cache-store support and does not register a lock provider. Exclude `IQueueStore`, `QueueManager`, `QueueManager` tests and every other Queue behavior from the source.
 
 ### Managers and configuration
 
@@ -53,7 +53,7 @@ Example configuration:
 - Redis key scans and flush must always be restricted to the configured store prefix. Never use a default `"*"` scan pattern. Tests must prove that flushing one configured Cache store cannot delete unrelated Redis keys or another prefix.
 - Keep tag versioning rather than key enumeration so tagging works on Memory, Redis and Memcached. Document that old tagged values become unreachable but may remain allocated until expiry/eviction.
 - Scope cache keys by an explicit caller-provided user/tenant identifier; do not infer identity from ambient HTTP state.
-- Memory cache and locks are single-process only. Memcached locks are not fully atomic on release; document Redis as the distributed-lock choice for critical sections, matching the source limitation.
+- Memory cache and locks are single-process only. The historical Memcached lock was not fully atomic on release and is no longer shipped; document Redis as the distributed-lock choice for critical sections, matching PDR-026.
 - Redis values use `System.Text.Json`; memory stores typed objects in process; Memcached passes typed values through Enyim's configured transcoder. Document serialization compatibility and expiration behavior per provider.
 - Memcached cannot flush a key prefix: `FlushAsync` clears the entire configured cluster. Document this destructive scope and direct callers to tag invalidation for scoped removal.
 - Named Memory stores default to their store name as a prefix so the shared `IMemoryCache` does not make their keys overlap.
