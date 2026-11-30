@@ -57,4 +57,4 @@ This package runs named tasks on a schedule and can avoid overlapping runs or ma
 
 ## Provider-scope amendment — 2026-11-26 (R35 / PDR-026)
 
-The original report's reference to Redis/Memcached shared locks is historical. Under AD-023, `Naravel.Cache.Memcached` no longer registers a lock provider; Memcached remains cache-only. `OnOneServer` and scheduler overlap must use Redis or another explicitly registered shared `ICacheLock` provider. PR #343 contains the source, docs and test updates; CI verification is pending.
+The original report's reference to Redis/Memcached shared locks is historical. Under AD-023, `Naravel.Cache.Memcached` no longer registers a lock provider; Memcached remains cache-only. `OnOneServer` and scheduler overlap must use Redis or another explicitly registered shared `ICacheLock` provider. PR #343 (merge `6f56591`) implemented the source, docs and test updates; full R35 CI verification is pending.

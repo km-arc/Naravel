@@ -203,6 +203,66 @@ public sealed class CacheLockLeaseTests
     }
 
     [Fact]
+    public async Task Block_async_waits_and_runs_the_callback_when_the_lease_becomes_available_before_wait_expires()
+    {
+        var time = new ManualTimeProvider();
+        var acquireAttempts = 0;
+        var cacheLock = new TestLock
+        {
+            Acquire = () => Task.FromResult<string?>(Interlocked.Increment(ref acquireAttempts) >= 2 ? "owner-token" : null)
+        };
+        var callbackRuns = 0;
+
+        var run = cacheLock.BlockAsync("wait-success", Options(time), TimeSpan.FromMilliseconds(200), _ =>
+        {
+            Interlocked.Increment(ref callbackRuns);
+            return Task.CompletedTask;
+        });
+
+        await time.WaitForTimerCreatedAsync(1).WaitAsync(TimeSpan.FromSeconds(5));
+        time.Advance(TimeSpan.FromMilliseconds(150));
+
+        var acquired = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        acquired.Should().BeTrue();
+        acquireAttempts.Should().Be(2);
+        callbackRuns.Should().Be(1);
+        cacheLock.ReleaseCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Block_async_returns_false_after_wait_expires_when_the_lease_remains_busy()
+    {
+        var time = new ManualTimeProvider();
+        var acquireAttempts = 0;
+        var cacheLock = new TestLock
+        {
+            Acquire = () =>
+            {
+                Interlocked.Increment(ref acquireAttempts);
+                return Task.FromResult<string?>(null);
+            }
+        };
+        var callbackRuns = 0;
+
+        var run = cacheLock.BlockAsync("wait-timeout", Options(time), TimeSpan.FromMilliseconds(200), _ =>
+        {
+            Interlocked.Increment(ref callbackRuns);
+            return Task.CompletedTask;
+        });
+
+        await time.WaitForTimerCreatedAsync(1).WaitAsync(TimeSpan.FromSeconds(5));
+        time.Advance(TimeSpan.FromMilliseconds(150));
+        await time.WaitForTimerCreatedAsync(2).WaitAsync(TimeSpan.FromSeconds(5));
+        time.Advance(TimeSpan.FromMilliseconds(50));
+
+        var acquired = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        acquired.Should().BeFalse();
+        acquireAttempts.Should().Be(3);
+        callbackRuns.Should().Be(0);
+        cacheLock.ReleaseCount.Should().Be(0);
+    }
+
+    [Fact]
     public async Task A_refresh_failure_is_retried_while_the_previous_lease_is_still_valid()
     {
         var time = new ManualTimeProvider();
@@ -413,6 +473,39 @@ public sealed class CacheLockLeaseTests
     }
 
     [Fact]
+    public async Task An_earlier_renewal_failure_is_preserved_when_release_later_reports_not_owner()
+    {
+        var time = new ManualTimeProvider();
+        var refreshError = new IOException("redis unavailable");
+        var cacheLock = new TestLock
+        {
+            Refresh = (_, _) => Task.FromException<bool>(refreshError),
+            Release = (_, _) => Task.FromResult(false)
+        };
+        var callbackStarted = NewSignal();
+        var run = cacheLock.TryRunAsync("first-loss-wins", Options(time), async token =>
+        {
+            callbackStarted.SetResult();
+            var lost = NewSignal();
+            using var registration = token.Register(lost.SetResult);
+            await lost.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        });
+
+        await callbackStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        time.Advance(TimeSpan.FromMilliseconds(10));
+        await cacheLock.WaitForRefreshCompletedAsync(1).WaitAsync(TimeSpan.FromSeconds(5));
+        time.Advance(TimeSpan.FromMilliseconds(10));
+        await cacheLock.WaitForRefreshCompletedAsync(2).WaitAsync(TimeSpan.FromSeconds(5));
+        time.Advance(TimeSpan.FromMilliseconds(10));
+
+        Func<Task> act = async () => await run;
+        var exception = await act.Should().ThrowAsync<CacheLockLostException>();
+        exception.Which.Message.Should().Contain("could not be renewed before it ended");
+        exception.Which.InnerException.Should().BeSameAs(refreshError);
+        cacheLock.ReleaseCount.Should().Be(1);
+    }
+
+    [Fact]
     public async Task Callback_exception_is_preserved_when_release_also_fails()
     {
         var cacheLock = new TestLock { Release = (_, _) => Task.FromException<bool>(new IOException("release")) };
@@ -581,6 +674,8 @@ public sealed class CacheLockLeaseTests
     {
         private readonly object _gate = new();
         private readonly List<ManualTimer> _timers = [];
+        private readonly Dictionary<int, TaskCompletionSource> _timerCreatedWaiters = [];
+        private int _timerCreatedCount;
         private long _ticks;
 
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
@@ -589,11 +684,34 @@ public sealed class CacheLockLeaseTests
             lock (_gate) return _ticks;
         }
 
+        public Task WaitForTimerCreatedAsync(int count)
+        {
+            lock (_gate)
+            {
+                if (_timerCreatedCount >= count) return Task.CompletedTask;
+                if (!_timerCreatedWaiters.TryGetValue(count, out var signal))
+                {
+                    signal = NewSignal();
+                    _timerCreatedWaiters.Add(count, signal);
+                }
+
+                return signal.Task;
+            }
+        }
+
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
             var timer = new ManualTimer(this, callback, state);
-            lock (_gate) _timers.Add(timer);
             timer.Change(dueTime, period);
+            TaskCompletionSource? signal = null;
+            lock (_gate)
+            {
+                _timers.Add(timer);
+                var count = ++_timerCreatedCount;
+                if (_timerCreatedWaiters.Remove(count, out var waiting)) signal = waiting;
+            }
+
+            signal?.TrySetResult();
             return timer;
         }
 
