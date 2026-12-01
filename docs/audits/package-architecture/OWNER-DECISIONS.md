@@ -66,7 +66,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A as the smallest safe migration compatible with the current synchronous consumer surface, provided startup failure/cancellation and reload behavior are explicitly defined. B is cleaner if async store resolution is acceptable across the framework.
 
-**Status:** WAITING FOR OWNER.
+**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; non-blocking for the 0.3.0 tag. The current synchronous `ConnectionMultiplexer.Connect` initialization and first-use resolution remain unchanged. Asynchronous pre-warming, startup failure/cancellation, and reload behavior remain future architecture work.
 
 ## AD-005 — Bounded lifecycle for tag-version metadata
 
@@ -89,7 +89,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** one package-level `TimeProvider` registration with `TimeProvider.System` as the default, injected into time-dependent implementations; add public overloads only where direct construction is supported and needs deterministic tests. Distinguish wall-clock timestamps from monotonic elapsed-time measurement.
 
-**Status:** WAITING FOR OWNER.
+**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; non-blocking for the 0.3.0 tag. Existing Cache clock and delay behavior remains unchanged; a consistent injectable `TimeProvider` surface is future architecture work.
 
 ## AD-007 — Retention of implicit Redis connection strings
 
@@ -155,7 +155,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** register a shared `TimeProvider` through `AddQueue` with `TimeProvider.System` default and inject it into dispatcher/worker/failed-job manager/provider clock-dependent code. Prefer explicit message creation timestamps over system-clock initializers where compatibility permits. Use monotonic timestamps for elapsed-time measurement.
 
-**Status:** WAITING FOR OWNER.
+**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; non-blocking for the 0.3.0 tag. Existing Queue and provider clock/delay behavior remains unchanged; a consistent injectable `TimeProvider` surface is future architecture work.
 
 
 ## AD-013 — Atomic registry snapshot for synchronous Manager.Driver
