@@ -21,7 +21,7 @@ Laravel exposes cache-backed atomic locks, including `lock`, `block`, `refresh`,
 
 ## 0.3.0 release disposition
 
-On 2026-12-01 the owner approved AV-002 Option A for 0.3.0. The cooperative lease-loss/non-fencing limitation is documented in the core guides and the four affected NuGet pages and must be highlighted in the release notes; under this explicit disposition AV-002 does not block the 0.3.0 tag. This does not claim that stale work is fenced. AD-002 step 5, resource-side fencing, remains a post-0.3.0 milestone. R35.T06 and its fresh-session review/closure requirements remain open.
+On 2026-12-01 the owner approved AV-002 Option A for 0.3.0. The cooperative lease-loss/non-fencing limitation is documented in the core guides and the four affected NuGet pages and must be highlighted in the release notes; under this explicit disposition AV-002 does not block the 0.3.0 tag. This does not claim that stale work is fenced. AD-002 step 5, resource-side fencing, remains a post-0.3.0 milestone. At the time of this decision, R35.T06 was still open pending final-tree CI; it was closed after PR #355's CI passed, and the PR was subsequently merged (see the R35 status in `ROADMAP.md`).
 
 ## Decision
 
