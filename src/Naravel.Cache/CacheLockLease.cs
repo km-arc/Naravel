@@ -73,8 +73,9 @@ public sealed class CacheLockLease : IAsyncDisposable
             if (Volatile.Read(ref _lost) != 0) return true;
             if (Volatile.Read(ref _disposed) != 0) return false;
             var leaseEnd = Volatile.Read(ref _leaseEnd);
-            if (Elapsed() < leaseEnd) return false;
-            MarkLost(leaseEnd >= _maxHoldEnd ? MaxHoldReason : _renewalError is not null ? RenewalFailedReason : EndedReason);
+            var elapsed = Elapsed();
+            if (elapsed < leaseEnd) return false;
+            MarkLost(DeadlineLossReason(leaseEnd, elapsed));
             return true;
         }
     }
@@ -178,7 +179,7 @@ public sealed class CacheLockLease : IAsyncDisposable
                 if (now >= leaseEnd)
                 {
                     // The previous lease has ended and no renewal made it longer, so the lock cannot be proven held any more.
-                    MarkLost(leaseEnd >= _maxHoldEnd ? MaxHoldReason : _renewalError is not null ? RenewalFailedReason : EndedReason);
+                    MarkLost(DeadlineLossReason(leaseEnd, now));
                     return;
                 }
 
@@ -256,9 +257,7 @@ public sealed class CacheLockLease : IAsyncDisposable
             }
 
             CancelSafely(refreshCancellation);
-            MarkLost(confirmedLeaseEnd >= _maxHoldEnd
-                ? MaxHoldReason
-                : _renewalError is not null ? RenewalFailedReason : EndedReason);
+            MarkLost(DeadlineLossReason(confirmedLeaseEnd, Elapsed()));
             ObserveLateRefresh(refreshTask, refreshCancellation);
             return;
         }
@@ -285,11 +284,10 @@ public sealed class CacheLockLease : IAsyncDisposable
 
             // A response observed at or after the old deadline is too late, even if it says that
             // the backend accepted the refresh. The local owner must fail closed.
-            if (Elapsed() >= confirmedLeaseEnd)
+            var elapsed = Elapsed();
+            if (elapsed >= confirmedLeaseEnd)
             {
-                MarkLost(confirmedLeaseEnd >= _maxHoldEnd
-                    ? MaxHoldReason
-                    : _renewalError is not null ? RenewalFailedReason : EndedReason);
+                MarkLost(DeadlineLossReason(confirmedLeaseEnd, elapsed));
                 return;
             }
 
@@ -318,6 +316,11 @@ public sealed class CacheLockLease : IAsyncDisposable
             refreshCancellation.Dispose();
         }
     }
+
+    private string DeadlineLossReason(long leaseEnd, long elapsed) =>
+        elapsed >= _maxHoldEnd || leaseEnd >= _maxHoldEnd
+            ? MaxHoldReason
+            : _renewalError is not null ? RenewalFailedReason : EndedReason;
 
     private static void CancelSafely(CancellationTokenSource cancellation)
     {

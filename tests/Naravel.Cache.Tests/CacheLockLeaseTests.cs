@@ -162,6 +162,40 @@ public sealed class CacheLockLeaseTests
     }
 
     [Fact]
+    public async Task A_synchronous_provider_cancellation_is_retried_until_the_confirmed_lease_deadline()
+    {
+        var time = new ManualTimeProvider();
+        var refreshError = new OperationCanceledException("synchronous provider cancellation");
+        var refreshCount = 0;
+        var cacheLock = new DirectRefreshTestLock((_, _, _, _) =>
+        {
+            Interlocked.Increment(ref refreshCount);
+            throw refreshError;
+        });
+        var lease = (await cacheLock.TryAcquireLeaseAsync("synchronous-provider-cancellation", Options(time)))!;
+        var lost = NewSignal();
+        using var registration = lease.LostToken.Register(lost.SetResult);
+
+        time.Advance(TimeSpan.FromMilliseconds(10));
+        await cacheLock.RefreshStarted.WaitAsync(TimeSpan.FromSeconds(5));
+        await time.WaitForTimerCreatedAsync(2).WaitAsync(TimeSpan.FromSeconds(5));
+        lease.IsLost.Should().BeFalse();
+
+        time.Advance(TimeSpan.FromMilliseconds(10));
+        await time.WaitForTimerCreatedAsync(3).WaitAsync(TimeSpan.FromSeconds(5));
+        lease.IsLost.Should().BeFalse();
+        time.Advance(TimeSpan.FromMilliseconds(10));
+        await lost.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        lease.IsLost.Should().BeTrue();
+        lease.CreateLostException(null).Message.Should().Contain("could not be renewed before it ended");
+        lease.CreateLostException(null).InnerException.Should().BeSameAs(refreshError);
+        refreshCount.Should().Be(2);
+        await lease.DisposeAsync();
+        cacheLock.ReleaseCount.Should().Be(1);
+    }
+
+    [Fact]
     public async Task A_late_pending_refresh_cannot_extend_the_last_confirmed_ttl()
     {
         var time = new ManualTimeProvider();
@@ -551,7 +585,8 @@ public sealed class CacheLockLeaseTests
         pendingAcquire.SetResult("owner-token");
 
         Func<Task> act = async () => await run;
-        await act.Should().ThrowAsync<CacheLockLostException>();
+        var lost = await act.Should().ThrowAsync<CacheLockLostException>();
+        lost.Which.Message.Should().Contain("the longest allowed hold time was reached");
         callbackRuns.Should().Be(0);
     }
 
