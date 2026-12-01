@@ -17,23 +17,38 @@ Decisions: PDR-026; AD-002 as superseded for Memcached; OD-09.
 
 ## R35.T02 mutation evidence
 
-Command run from `tests\Naravel.Cache.Tests` with Stryker 5.2.0:
+Run at commit `3c5c0f7eaedf2c524a431227e888d4bcde5ed83f` from `tests\Naravel.Cache.Tests`. Stryker version: 5.2.0.
 
-`dotnet stryker --config-file stryker-config.json --target-framework net10.0 --diag --log-to-file --output ..\..\TestResults\Mutation\Cache`
+Exact command: `dotnet tool run dotnet-stryker --config-file stryker-config.json --target-framework net10.0 --diag --log-to-file --output ..\..\TestResults\Mutation\Cache`
 
-Configured scope: `**/CacheLockLease.cs`, `**/CacheLockLeaseOptions.cs`, and `**/CacheLockExtensions.cs{9417..11559}`; test filter `FullyQualifiedName~CacheLockLeaseTests`; Standard mutation level. Stryker reported a 69.78% score: 92 killed, 32 survived, 5 timed out among 129 tested mutants; 10 additional mutants had NoCoverage.
+Configured scope: `**/CacheLockLease.cs`, `**/CacheLockLeaseOptions.cs`, and `**/CacheLockExtensions.cs{9417..11559}`; filter `FullyQualifiedName~CacheLockLeaseTests`; Standard mutation level.
 
-Killed boundary mutants: exact-deadline comparison variants at `src/Naravel.Cache/CacheLockLease.cs:76` (`Elapsed() < leaseEnd`), `:178` (`now >= leaseEnd`) and `:288` (`Elapsed() >= confirmedLeaseEnd`); MaxHold decision variants at `:181`, `:186`, `:259` and `:290`; the `Math.Min` cap and arithmetic mutations at `:304`; and removal of the renewal-error reset at `:305`.
+Result: 69.78%; 853 mutants created, 128 tested (92 killed, 31 survived, 5 timed out), and 11 NoCoverage. The remaining 725 were skipped by Stryker's compile-error, block, method, and mutation filters. The raw `mutation-report.json` is retained as a task attachment, not committed. <!-- check:allow-count -->
 
-Survived mutants (all in `src/Naravel.Cache/CacheLockLease.cs`): line 77 (two constant-condition reason mutations and `leaseEnd < _maxHoldEnd` / `leaseEnd > _maxHoldEnd`); 132 (statement); 174 (statement); 181 (two constant-condition reason mutations and `leaseEnd > _maxHoldEnd`); 182 (statement); 186 (`_refreshable is null && leaseEnd >= _maxHoldEnd`, and `leaseEnd > _maxHoldEnd`); 189 (statement); 253 (statement); 259 (statement, constant-condition reason, `confirmedLeaseEnd > _maxHoldEnd`); 261 (constant-condition renewal-failure reason); 262 (statement); 278 and 279 (statement each); 290 (statement, constant-condition reason, `confirmedLeaseEnd > _maxHoldEnd`); 292 (constant-condition renewal-failure reason); 293 (statement); 299 (statement); 318 (statement); 339 (`completed.IsFaulted` negation); 340 (statement); 351 (`wait < TimeSpan.Zero`, statement). No other configured source file had surviving mutants.
+Killed boundary mutants: `IsLost` line 76 killed `Elapsed() < leaseEnd` equality/negation variants; `RenewAsync` line 178 killed `now >= leaseEnd` equality/negation variants; and `RefreshOnceAsync` line 288 killed `Elapsed() >= confirmedLeaseEnd` equality/negation variants. MaxHold decision mutations were killed at lines 181, 186, 259 and 290. At line 304, `Math.Min`→`Math.Max` and subtraction variants were killed; removal of the renewal-error reset at line 305 was killed.
 
-NoCoverage mutants (all in `src/Naravel.Cache/CacheLockLease.cs`): line 77 (two constant-condition reason mutations and `_renewalError is null`); lines 211, 212, 230, 236, 237, 255 and 309 (one statement mutation at each line). No other configured source file had NoCoverage mutants.
+Survived mutants (all in `src/Naravel.Cache/CacheLockLease.cs`):
 
-Timed-out mutants (all in `src/Naravel.Cache/CacheLockLease.cs`): line 124 (statement); 263 (statement); 326 (statement); 351 (`wait > TimeSpan.Zero` and `!(wait <= TimeSpan.Zero)`).
+- `IsLost` getter: line 77, two constant-condition reason mutations and `leaseEnd < _maxHoldEnd` / `leaseEnd > _maxHoldEnd`.
+- `DisposeCoreAsync`: line 132, statement mutation.
+- `RenewAsync`: line 174, statement; line 181, two constant-condition reason mutations and `leaseEnd > _maxHoldEnd`; line 182, statement; line 186, `_refreshable is null && leaseEnd >= _maxHoldEnd` and `leaseEnd > _maxHoldEnd`; line 189, statement.
+- `RefreshOnceAsync`: line 253, statement; line 259, statement, constant-condition reason, and `confirmedLeaseEnd > _maxHoldEnd`; line 261, constant-condition renewal-failure reason; line 262, statement; lines 278 and 279, statement each; line 290, statement, constant-condition reason, and `confirmedLeaseEnd > _maxHoldEnd`; line 292, constant-condition renewal-failure reason; lines 293, 299 and 318, statement each.
+- `ObserveLateRefresh`: line 339, `completed.IsFaulted` negation; line 340, statement.
+- `DelayUntilAsync`: line 351, `wait < TimeSpan.Zero`.
 
-A code-review subagent reviewed the T02 test diff and reported no significant issues; its specific identity/run was not retained in the available record. The retained record does not establish a fresh-session/different-run review, so it does not satisfy T06; T06 remains open.
+NoCoverage mutants (all in `src/Naravel.Cache/CacheLockLease.cs`):
 
-Proposed follow-up tests, not implemented: assert the loss reason at the exact MaxHold boundary and distinguish renewal failure from ordinary expiry (survivors at 77, 181, 259, 261, 290, 292); cover synchronous provider exceptions/cancellation and error preservation (NoCoverage at 211-212, 230, 236-237, 309); cover `RefreshAsync` returning false and prove a lost lease cannot be revived (299); exercise disposal/deadline races and late provider completion (253, 255, 262, 278-279, 339-340); and test zero/negative remaining delay behavior (surviving line 351). Review statement-removal mutants individually for an observable contract before adding assertions; do not add tests solely to raise the score.
+- `IsLost` getter, line 77: two constant-condition reason mutations and `_renewalError is null`.
+- `RenewAsync`, lines 211 and 212: one statement mutation each.
+- `RefreshOnceAsync`, lines 230, 236, 237, 255 and 309: one statement mutation each.
+- `DelayUntilAsync`, line 351: one statement mutation.
+
+Timed-out mutants (all in `src/Naravel.Cache/CacheLockLease.cs`): `DisposeCoreAsync`, line 124 (statement); `RefreshOnceAsync`, line 263 (statement); `CancelSafely`, line 326 (statement); `DelayUntilAsync`, line 351 (`wait > TimeSpan.Zero` and `!(wait <= TimeSpan.Zero)`).
+
+Review record: a code-review subagent reviewed the T02 test diff and reported no significant issues, but its run/session identity was not retained. There is no evidence that this was a fresh-session review by a different run, so no qualifying T06 review is claimed. T06 remains open.
+
+
+Proposed additional tests, not implemented: assert the externally visible loss message for expiry versus MaxHold and renewal failure (`IsLost`, `RenewAsync`, `RefreshOnceAsync`; lines 77, 181, 259, 261, 290 and 292); exercise no-refresh/MaxHold transitions and ensure renewal stops after loss (`RenewAsync`; lines 174, 186 and 189); test synchronous refresh exceptions, false refresh results, cancellation, and a provider that completes late after ignoring cancellation (`RenewAsync` and `RefreshOnceAsync`; lines 211-12, 230, 236-37, 253, 255, 259, 262, 278-79, 299 and 309). Review timeout and cleanup statement mutants (`DisposeCoreAsync`, `RefreshOnceAsync`, `CancelSafely`, `ObserveLateRefresh`) for observable contracts before adding assertions. The `wait <= TimeSpan.Zero` to `<` mutation at `DelayUntilAsync:351` appears behavior-equivalent at zero; do not add a test solely to kill it.
 
 ## Exit evidence
 
