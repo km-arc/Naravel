@@ -2,7 +2,7 @@
 
 ## Current disposition — 2026-11-26 (R35 / PDR-026)
 
-The original source review below is a historical snapshot. The owner approved removal of the Memcached lock provider and its registration (AD-023, PR #343 merge `6f565914c710c90d6383b055034a17cc7361de08`): `Naravel.Cache.Memcached` registers cache stores only, and the shipped API contains only the cache store and registration extension. `CacheManagerIntegrationTests.Redis_and_memcached_provider_registration_adds_configured_names_without_connecting` proves cache registration remains, no Memcached lock is registered, and lock resolution fails explicitly. Main CI [run #45874555721](https://github.com/km-arc/Naravel/actions/runs/45874555721) ran on that exact merge commit and succeeded. Its Cache artifact records 149 passed tests, including the regression; its Queue artifact records 84 passed tests, including all seven `RabbitMqPublishBeforeAckTests`. Neither provider test suite was skipped. MCD-007 is VERIFIED CLOSED by withdrawing the unsupported provider, not by claiming that Memcached now has atomic release or fencing. The package continues to provide Memcached cache storage; its other findings remain open for their own remediation.
+The original source review below is a historical snapshot. The owner approved removal of the Memcached lock provider and its registration (AD-023, PR #343 merge `6f565914c710c90d6383b055034a17cc7361de08`): `Naravel.Cache.Memcached` registers cache stores only, and the shipped API contains only the cache store and registration extension. `CacheManagerIntegrationTests.Redis_and_memcached_provider_registration_adds_configured_names_without_connecting` proves cache registration remains, no Memcached lock is registered, and lock resolution fails explicitly. Main CI [run #45874555721](https://github.com/km-arc/Naravel/actions/runs/45874555721) ran on that exact merge commit and succeeded. Its Cache artifact records the regression as passed; its Queue artifact records the `RabbitMqPublishBeforeAckTests` as passed. Neither provider test suite was skipped. MCD-007 is VERIFIED CLOSED by withdrawing the unsupported provider, not by claiming that Memcached now has atomic release or fencing. The package continues to provide Memcached cache storage; its other findings remain open for their own remediation.
 
 ### Main CI at the removal merge — run #45874555721
 
@@ -23,7 +23,7 @@ PR #343 merged to `main` as `6f565914c710c90d6383b055034a17cc7361de08`; run #458
 | ci-ok | success |
 | Publish to NuGet | skipped (non-tag run) |
 
-The provider artifact records 149 Cache tests passed and 84 Queue tests passed, with no failures or skips. The Memcached registration regression passed; all seven RabbitMQ publish-before-ack cases also ran and passed. This run verifies MCD-007's provider removal at its merge; it does not close AV-002's general stale-holder/fencing risk.
+The Cache and Queue provider artifacts passed with no test failures or skips. The Memcached registration regression passed; the RabbitMQ publish-before-ack cases also ran and passed. This run verifies MCD-007's provider removal at its merge; it does not close AV-002's general stale-holder/fencing risk.
 
 ## Review metadata
 

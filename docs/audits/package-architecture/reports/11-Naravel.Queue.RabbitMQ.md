@@ -2,7 +2,7 @@
 
 ## Current disposition — 2026-11-30
 
-RQM-001 is VERIFIED CLOSED by the publish-confirm-before-ack implementation (`ReplaceDeliveryAsync`, commit `ab5b896`), included in PR #322 (merge commit `b121f50119e271d4649a03d3dc0b91531cd8b1b5`). Main CI [run #45021484416](https://github.com/km-arc/Naravel/actions/runs/45021484416) ran on that exact `main` merge commit and succeeded. Its `provider-test-and-coverage` artifact records all seven `RabbitMqPublishBeforeAckTests` as passed; the Cache artifact also records the Memcached provider tests as run, not skipped. The exact run commit, every job result, and provider-suite outcomes are recorded below. RQM-002 remains OPEN: `SizeAsync` still reports only the ready queue and omits the delay queue. The remainder of this report records the original 2026-11-09 review and its then-current evidence.
+RQM-001 is VERIFIED CLOSED by the publish-confirm-before-ack implementation (`ReplaceDeliveryAsync`, commit `ab5b896`), included in PR #322 (merge commit `b121f50119e271d4649a03d3dc0b91531cd8b1b5`). Main CI [run #45021484416](https://github.com/km-arc/Naravel/actions/runs/45021484416) ran on that exact `main` merge commit and succeeded. Its `provider-test-and-coverage` artifact records the `RabbitMqPublishBeforeAckTests` as passed; the Cache artifact also records the Memcached provider tests as run, not skipped. The exact run commit, every job result, and provider-suite outcomes are recorded below. RQM-002 remains OPEN: `SizeAsync` still reports only the ready queue and omits the delay queue. The remainder of this report records the original 2026-11-09 review and its then-current evidence.
 
 ### Main CI at the fix merge — run #45021484416
 
@@ -23,7 +23,7 @@ PR #322 merged to `main` on 2026-11-22 as `b121f50119e271d4649a03d3dc0b91531cd8b
 | ci-ok | success |
 | Publish to NuGet | skipped (non-tag run) |
 
-The provider artifact records 76 Queue tests passed and 113 Cache tests passed, with no failures or skips. All seven `RabbitMqPublishBeforeAckTests` passed. Memcached provider tests also ran and passed in the Cache suite; they were not skipped. The RabbitMQ tests are the evidence for RQM-001; the Memcached outcomes are reported here only because both provider suites were requested in the evidence audit.
+The Queue and Cache provider artifacts passed with no test failures or skips. The `RabbitMqPublishBeforeAckTests` passed. Memcached provider tests also ran and passed in the Cache suite; they were not skipped. The RabbitMQ tests are the evidence for RQM-001; the Memcached outcomes are reported here only because both provider suites were requested in the evidence audit.
 
 ## Review metadata
 
