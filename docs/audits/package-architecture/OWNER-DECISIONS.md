@@ -101,7 +101,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 ## AD-008 — Scheduling the remediation work
 
-**Observed repository state:** current `ROADMAP.md` says `NEXT: none`; the roadmap audit policy says open findings must be owned by roadmap stages. No remediation stage exists for AV-001 through AV-008.
+**Observed repository state:** current `ROADMAP.md` says `NEXT: R35`, the distributed-lock and lease-hardening stage for AV-002. No dedicated remediation stages are listed for the remaining AV-001 and AV-003 through AV-008 findings.
 
 **Decision required:** approve a new architecture-remediation stage, or direct these findings into separately named stages. The audit branch must remain separate until the decision register and review are complete.
 
