@@ -1,6 +1,6 @@
 # PDR-026 — Distributed lock and lease hardening
 
-**Status: APPROVED by the owner on 2026-11-26; implementation record updated 2026-11-30.** This record supersedes the Memcached-lock portion of AD-002 and authorizes the breaking removal described below. It does not authorize an implicit weaker lock implementation or a new dependency.
+**Status: APPROVED by the owner on 2026-11-26; implementation record updated 2026-12-01.** This record supersedes the Memcached-lock portion of AD-002 and authorizes the breaking removal described below. It does not authorize an implicit weaker lock implementation or a new dependency.
 
 ## Native-first verdict
 
@@ -14,7 +14,7 @@ Laravel exposes cache-backed atomic locks, including `lock`, `block`, `refresh`,
 
 - `ICacheLock` is the shared cache-lock abstraction. Memory and Redis have optional refresh and force-release capabilities. Memcached is cache-only: its lock provider and registration were removed under AD-023 / PR #343, with no fallback.
 - `CacheLockLease` renews a supported lease, enforces mandatory `MaxHold`, and signals loss through `LostToken`. This is cooperative cancellation, not fencing: a handler that ignores cancellation can continue after expiry.
-- AD-002's scheduler integration (step 4b) is implemented in PR #341. `SchedulerRedisOverlapTests` exercises two scheduler instances against one Redis server, renewal during a running task, and cancellation after lease loss; main CI [run #45800424435](https://github.com/km-arc/Naravel/actions/runs/45800424435) was green for the provider job. A separate-process test, fresh-session independent review, and scheduler mutation coverage have not been established. Queue `WithoutOverlapping` integration is a separate path.
+- AD-002's scheduler integration (step 4b) is implemented in PR #341. `SchedulerRedisOverlapTests` exercises two scheduler instances against one Redis server, renewal during a running task, and cancellation after lease loss; main CI [run #45800424435](https://github.com/km-arc/Naravel/actions/runs/45800424435) was green for the provider job. Main CI run `46415126843` on `3107dfb751ede678dabefaf89153c02da1c98dd8` also runs Stryker on scheduler overlap/shutdown paths in `Lease mutation tests` and uploads its report. A separate-process test and a fresh-session review by a different run have not been verified; mutation testing is not a substitute for review. Queue `WithoutOverlapping` integration is a separate path.
 - The former Memcached lock implementation had a GET/compare/DELETE release race and could not safely implement refresh/fencing; it was removed under AD-023 / PR #343. MCD-007 is closed by withdrawing the provider, not by fixing its protocol. Memcached cache-store functionality remains supported.
 - Optional Redis fencing work (step 5) remains deferred. No fencing token is implemented or claimed.
 - A monotonic fencing token is useful only when the protected resource atomically rejects stale tokens. A token property on a lease, without enforcement at that resource, would not prevent stale writes.
