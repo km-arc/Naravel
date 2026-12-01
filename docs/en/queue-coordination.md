@@ -184,6 +184,7 @@ Rules and limits:
 - The key is text you choose, never a class name. A different job type with the same key is "the same job".
 - Release is owner-checked: a worker that finished late, after the key expired and a newer dispatch took it, cannot free the newer dispatch's key.
 - Acquiring the key and recording its owner are two writes. A crash between them leaves the key locked until `UniqueFor` ends (never forever).
+- Owner-metadata cleanup is not atomic with the lock: a stale releaser or delayed write can strand the current unique-job key until its TTL expires. This can delay a later dispatch but does not admit a duplicate in the documented interleaving. The owner deferred AD-021 remediation until after 0.3.0; see the [changelog](../../CHANGELOG.md).
 
 ### Why it is built this way
 

@@ -20,6 +20,8 @@ Naravel task scheduling: a fluent, named schedule run by a hosted service, with 
 - **Guards over cache locks.** `WithoutOverlapping()` and `OnOneServer()` run on Naravel.Cache locks.
 - **Time zones.** Times are UTC unless a task calls `InTimeZone(zone)`.
 
+**Lease-loss limitation:** cancellation is cooperative, not fencing. A handler that ignores its cancellation token or is stuck in a non-cancellable operation may continue after expiry and overlap another instance. No fencing token is provided or enforced at the protected resource; correctness-sensitive resources must reject stale writes themselves. The owner approved AV-002 Option A for 0.3.0: this limitation does not block the tag and is highlighted in the [release notes](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md). Resource-side fencing (AD-002 step 5) remains deferred post-0.3.0.
+
 ## Quick start
 
 ```csharp

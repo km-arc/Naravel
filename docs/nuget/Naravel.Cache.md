@@ -22,6 +22,8 @@ Named cache stores, tagging, scoping and locks for Naravel, built on Naravel.Fou
 - **Locks.** `LockManager` and `BlockAsync` run a callback while holding a lock; with the Redis provider the lock is shared between instances. The built-in Memory and Redis locks can also extend a lease (`IRefreshableCacheLock`) and clear a stuck lock (`IForceReleasableCacheLock`). Memcached is cache-only and is not a lock provider.
 - **A fixed-window rate limiter and a test fake.** `AddNaravelRateLimiter` counts attempts in a named store; `CacheFake` is an in-memory `ICacheStore` for your tests.
 
+**Lease-loss limitation:** cancellation is cooperative, not fencing. `CacheLockLease` asks work to stop through `LostToken`, but work that ignores the token or is stuck in a non-cancellable operation may continue after expiry and overlap another holder. No fencing token is provided or enforced at the protected resource; correctness-sensitive resources must reject stale writes themselves. The owner approved AV-002 Option A for 0.3.0: this limitation does not block the tag and is highlighted in the [release notes](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md). Resource-side fencing (AD-002 step 5) remains deferred post-0.3.0.
+
 ## Quick start
 
 ```csharp

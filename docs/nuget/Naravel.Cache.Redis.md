@@ -22,6 +22,8 @@ Redis cache and distributed-lock providers for Naravel.Cache.
 - **Counters in one step.** `IncrementAsync` with a TTL sets the first expiry in the same Lua operation.
 - **One connection per server.** The store and its lock borrow the connection that `Naravel.Redis` owns, and equal connection strings share one.
 
+**Lease-loss limitation:** cancellation is cooperative, not fencing. `CacheLockLease` asks work to stop through `LostToken`, but work that ignores the token or is stuck in a non-cancellable operation may continue after expiry and overlap another holder. No fencing token is provided or enforced at the protected resource; correctness-sensitive resources must reject stale writes themselves. The owner approved AV-002 Option A for 0.3.0: this limitation does not block the tag and is highlighted in the [release notes](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md). Resource-side fencing (AD-002 step 5) remains deferred post-0.3.0.
+
 ## Quick start
 
 ```csharp

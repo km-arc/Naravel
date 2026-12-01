@@ -63,6 +63,8 @@ The manager creates a multiplexer on first use and disposes every one when the h
 
 Changing a connection string in configuration makes the next `Connection(name)` open a new multiplexer; the old one stays open for requests still using it and is disposed with the manager. Unrelated configuration edits change nothing. Add a connection later with `redis.Extend("name", provider => ...)`.
 
+**In-memory secret retention:** `RedisManager.FromConnectionString` keeps the raw connection string in the implicit connection's factory closure for the registry entry's lifetime, including after a successful connection. It is not used as the generated name or written to logs, but remains reachable in memory until the entry/manager is released. AD-007 remediation is deferred post-0.3.0; see the [changelog](../../CHANGELOG.md).
+
 ## Errors
 
 The messages below are the ones in the source. .NET adds ` (Parameter 'name')` to the message of an argument exception, which the table leaves out. `Naravel.Redis` writes no log lines, and none of its messages contains a connection string, a password or a host: an error names the connection, never what it connects to.

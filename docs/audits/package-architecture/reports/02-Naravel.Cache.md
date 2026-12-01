@@ -134,7 +134,7 @@ The original report below is a historical review snapshot. The owner approved re
 
 ### [P2] CCH-008 — Per-tag version metadata grows without a safe reclamation lifecycle
 
-- Remediation state: OPEN.
+- Remediation state: DECIDED, NOT IMPLEMENTED — the owner deferred AD-005 remediation until after 0.3.0 on 2026-12-01; it does not block the 0.3.0 tag. The no-TTL metadata-growth limitation is listed in the Unreleased release note.
 - Architecture disposition: VETO AV-003 — unbounded metadata growth is not an acceptable final-state trade-off.
 - Evidence status: CONFIRMED BY SOURCE.
 - Evidence: src/Naravel.Cache/Tagging/TaggedCacheStore.cs:9, 33, 76; FlushAsync increments a per-tag version through the no-TTL ICacheStore.IncrementAsync overload.

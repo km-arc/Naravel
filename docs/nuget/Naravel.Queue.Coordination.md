@@ -21,6 +21,10 @@ Optional Naravel.Queue job middleware that coordinates workers through Naravel.C
 - **`ThrottlesExceptions(maxExceptions, window, backoff)`** stops running a kind of job for a while after repeated exceptions.
 - **Unique jobs.** An `IUniqueJob` rejects a duplicate at dispatch.
 
+**Lease-loss limitation:** `WithoutOverlapping` only logs lease loss and cannot cancel a running job; the job may continue after expiry and overlap another worker. This is not fencing: no fencing token is provided or enforced at the job's protected resource. The owner approved AV-002 Option A for 0.3.0: this limitation does not block the tag and is highlighted in the [release notes](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md). Resource-side fencing (AD-002 step 5) remains deferred post-0.3.0.
+
+**Unique-job owner metadata limitation:** owner metadata is written separately from the lock. A stale release or delayed write can strand a unique-job key until its TTL expires; it does not admit a duplicate in the analyzed interleaving. The owner deferred AD-021 remediation until after 0.3.0; see the [changelog](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md).
+
 ## Quick start
 
 ```csharp

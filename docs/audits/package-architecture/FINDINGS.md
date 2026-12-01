@@ -10,6 +10,7 @@ Current main baseline: `198b36f9e2753ccfb68354a02480cdc25e7eabc7` (audit branch 
 - `FIXED — WAITING VERIFICATION`: a change exists, but required tests/CI have not been proven green.
 - `VERIFIED CLOSED`: regression tests and required CI/roadmap checks passed; evidence links are recorded.
 - `ACCEPTED RISK`: owner explicitly accepted the risk and rationale is recorded.
+- `DECIDED, NOT IMPLEMENTED`: the owner decided the behavior/remediation direction or explicitly deferred it, but no implementation is claimed.
 
 An audit report does not itself fix a finding. A finding remains OPEN until the owner authorizes a separate remediation task. Never mark a finding closed merely because a commit exists.
 
@@ -17,7 +18,7 @@ A prior PDR approval is not a waiver from this architecture review. Items in the
 
 ## Architecture vetoes
 
-The following are vetoed as target architecture. AV-002 is a P1 release blocker (AV-011 was one and was fixed on 2026-11-15 and 2026-11-19, and AV-001 was one and was fixed on 2026-11-17 and 2026-11-18); AV-003 through AV-005, AV-007 through AV-010 and AV-013 through AV-019 are mandatory P2 architecture work before the platform can be considered production-grade, reliable and scalable; AV-012 was one and was fixed on 2026-11-20. AV-006 was superseded by an owner decision on 2026-11-10 (D-84).
+The following are vetoed as target architecture. AV-002 remains a P1 target-architecture risk, but the owner approved a non-blocking 0.3.0 release disposition on 2026-12-01, contingent on a release-note warning; AD-002 step 5 is deferred post-0.3.0. AV-011 was a P1 release blocker and was fixed on 2026-11-15 and 2026-11-19, and AV-001 was one and was fixed on 2026-11-17 and 2026-11-18. AV-003 through AV-005, AV-007 through AV-010 and AV-013 through AV-019 remain mandatory P2 architecture work before the platform can be considered production-grade, reliable and scalable, but the owner explicitly deferred AD-005, AD-007, AD-008 and AD-021 remediation until after 0.3.0 without blocking that tag. AV-012 was one and was fixed on 2026-11-20. AV-006 was superseded by an owner decision on 2026-11-10 (D-84).
 
 | Veto ID | Severity | Required architectural outcome | Related findings |
 |---|---:|---|---|
@@ -58,11 +59,11 @@ Veto status is separate from finding lifecycle status. Related findings remain O
 | CCH-005 | Naravel.Cache | P3 | RememberAsync does not validate a null non-token factory | OPEN | [Report](reports/02-Naravel.Cache.md) |
 | CCH-006 | Naravel.Cache | DOC | Cache guide quickstart uses DateTime.UtcNow | OPEN | [Report](reports/02-Naravel.Cache.md) |
 | CCH-007 | Naravel.Cache | P2 | Cache/Lock telemetry gap and unbounded caller-controlled limiter metric tags (AV-007) | OPEN | [Report](reports/02-Naravel.Cache.md) |
-| CCH-008 | Naravel.Cache | P2 | Per-tag version metadata has no safe bounded lifecycle (AV-003) | OPEN | [Report](reports/02-Naravel.Cache.md) |
+| CCH-008 | Naravel.Cache | P2 | Per-tag version metadata has no safe bounded lifecycle (AV-003) | DECIDED, NOT IMPLEMENTED — AD-005 reclamation is deferred post-0.3.0; does not block the tag. Non-expiring tag-version keys can accumulate and cannot be blindly expired; see the Unreleased release note. | [Report](reports/02-Naravel.Cache.md) |
 | CCH-009 | Naravel.Cache | P3 | Residual of AV-001: a key that contains the colon can reach an entry of a scope nested under the one it was written through (key `b:c` in scope `a`, key `c` in scope `a:b`) | ACCEPTED RISK — owner decision D-95 (2026-11-18) | [Report](reports/02-Naravel.Cache.md) |
 | RED-001 | Naravel.Redis | P2 | FromConnectionString can collide with a configured implicit-prefixed name | OPEN | [Report](reports/03-Naravel.Redis.md) |
 | RED-002 | Naravel.Redis | P2 | Synchronous first connection blocks the first caller (AV-004) | OPEN | [Report](reports/03-Naravel.Redis.md) |
-| RED-003 | Naravel.Redis | OBS | The raw connection string is retained by a long-lived factory closure | OPEN — OWNER DECISION | [Report](reports/03-Naravel.Redis.md) |
+| RED-003 | Naravel.Redis | OBS | The raw connection string is retained by a long-lived factory closure | DECIDED, NOT IMPLEMENTED — AD-007 retention mitigation is deferred post-0.3.0; does not block the tag. The raw string remains in memory in the factory closure and is not logged; see the Unreleased release note. | [Report](reports/03-Naravel.Redis.md) |
 | CRD-001 | Naravel.Cache.Redis | P2 | Invalid Database configuration silently falls back to the connection default | OPEN | [Report](reports/04-Naravel.Cache.Redis.md) |
 | CRD-002 | Naravel.Cache.Redis | P2 | Redis FlushAsync skips disconnected endpoints and may report success without flushing | VERIFIED CLOSED — PR #298 fix (merge `e196546`); full CI [run 44047290839](https://github.com/km-arc/Naravel/actions/runs/44047290839) on PR #298 and [run 44048059368](https://github.com/km-arc/Naravel/actions/runs/44048059368) on `main`; the same change stops the flush from removing lock keys | [Report](reports/04-Naravel.Cache.Redis.md) |
 | CRD-003 | Naravel.Cache.Redis | P2 | Cancellation tokens are checked only before Redis I/O, not while awaiting it | OPEN | [Report](reports/04-Naravel.Cache.Redis.md) |
@@ -93,7 +94,7 @@ See [OWNER-DECISIONS.md](OWNER-DECISIONS.md). MCD-011 was intentionally an obser
 
 | Finding | Package | Severity | Summary | State | Evidence |
 |---|---|---:|---|---|---|
-| QUE-001 | Naravel.Queue | P2 | BatchAsync can strand an unreachable, permanently pending batch after partial publish (AV-009) | OPEN — DECIDED, NOT IMPLEMENTED (AD-009; exact public API shape still needs owner approval before remediation) | [Report](reports/06-Naravel.Queue.md) |
+| QUE-001 | Naravel.Queue | P2 | BatchAsync can strand an unreachable, permanently pending batch after partial publish (AV-009) | DECIDED, NOT IMPLEMENTED — AD-009 remediation is deferred post-0.3.0; does not block the tag. Partial enqueue recovery is not implemented; see the Unreleased release note. | [Report](reports/06-Naravel.Queue.md) |
 | QUE-002 | Naravel.Queue | OBS | Failed-job retry preserves BatchId and can be skipped by a cancelled/terminal batch; owner decision required | OPEN — OWNER DECISION | [Report](reports/06-Naravel.Queue.md) |
 | QUE-003 | Naravel.Queue | OBS | In-memory batch callback failure is not retried although the guide's recovery statement is unqualified | OPEN | [Report](reports/06-Naravel.Queue.md) |
 | QUE-004 | Naravel.Queue | OBS | Empty batches are accepted but have provider-dependent callback behavior | OPEN — OWNER DECISION | [Report](reports/06-Naravel.Queue.md) |
@@ -132,7 +133,7 @@ Owner decision AD-014 is recorded in [OWNER-DECISIONS.md](OWNER-DECISIONS.md) (o
 |---|---|---:|---|---|---|
 | DBQ-001 | Naravel.Queue.Database | P2 | Zero/negative visibility timeout can reclaim a live reservation immediately | VERIFIED CLOSED — PR #313 fix (merge `b491ccc`); full CI [run 44731949132](https://github.com/km-arc/Naravel/actions/runs/44731949132) on PR #313 and [run 44733452713](https://github.com/km-arc/Naravel/actions/runs/44733452713) on `main` | [Report](reports/09-Naravel.Queue.Database.md) |
 | DBQ-002 | Naravel.Queue.Database | P2 | SizeAsync counts reserved/in-flight rows despite the ready+delayed contract | OPEN | [Report](reports/09-Naravel.Queue.Database.md) |
-| DBQ-003 | Naravel.Queue.Database | P2 | DatabaseJobEnqueuer persists a non-Database/default Connection contrary to PDR-023, misrouting chain/retry | OPEN — DECIDED, NOT IMPLEMENTED (AD-015; exact registration API shape still needs owner approval before remediation) | [Report](reports/09-Naravel.Queue.Database.md) |
+| DBQ-003 | Naravel.Queue.Database | P2 | DatabaseJobEnqueuer persists a non-Database/default Connection contrary to PDR-023, misrouting chain/retry | DECIDED, NOT IMPLEMENTED — AD-015 remediation is deferred post-0.3.0; does not block the tag. Connection binding remains unimplemented; see the Unreleased release note. | [Report](reports/09-Naravel.Queue.Database.md) |
 | DBQ-004 | Naravel.Queue.Database | DOC | SQLite package quickstart omits the required UTC-ticks converter | OPEN | [Report](reports/09-Naravel.Queue.Database.md) |
 | DBQ-005 | Naravel.Queue.Database | OBS | PDR-012 SQL-script implementation record is stale; SQLite-only vs multi-provider DDL scope needs owner confirmation | OPEN — OWNER DECISION | [Report](reports/09-Naravel.Queue.Database.md) |
 
@@ -154,7 +155,7 @@ Owner decisions AD-015 and AD-016 are recorded in [OWNER-DECISIONS.md](OWNER-DEC
 Owner decisions AD-018 through AD-020 are recorded in [OWNER-DECISIONS.md](OWNER-DECISIONS.md).
 
 
-| QCO-001 | Naravel.Queue.Coordination | P2 | Unique-job owner metadata can overwrite/delete a newer lock owner's record (AV-013) | OPEN — OWNER DECISION | [Report](reports/13-Naravel.Queue.Coordination.md) |
+| QCO-001 | Naravel.Queue.Coordination | P2 | Unique-job owner metadata can overwrite/delete a newer lock owner's record (AV-013) | DECIDED, NOT IMPLEMENTED — AD-021 remediation is deferred post-0.3.0; does not block the tag. The owner-metadata race can strand a key until TTL expiry; see the Unreleased release note. | [Report](reports/13-Naravel.Queue.Coordination.md) |
 
 Owner decision AD-021 is recorded in [OWNER-DECISIONS.md](OWNER-DECISIONS.md). No Cache API or runtime implementation change is implied.
 

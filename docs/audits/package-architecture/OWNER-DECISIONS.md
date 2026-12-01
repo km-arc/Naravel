@@ -40,7 +40,9 @@ Original plan, superseded by AD-023: Memcached was initially retained as a best-
 
 Limits that come with this plan. Without a token that the protected resource checks, no lease lock can stop a holder that keeps running after its lease ended; the plan makes that case rare (renewal) and visible (the lost-lease token), and only step 5 makes it impossible, and only for resources that check the token. A Redis failover can still lose a lock or a fence counter. Automatic renewal would turn a hung holder into a lock that never ends, which is why the maximum hold time is mandatory. The fence counter key must not expire, because an expired counter would hand out old numbers again; that costs one long-lived key per lock name, and how to bound it is left to the decision of step 5.
 
-Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #338 and #341; their approved API and merge evidence is recorded above. AD-023 superseded only the Memcached-lock portion: PR #343 (merge `6f56591`) removed that provider, and main CI run `45874555721` verified the cache-only/no-fallback regression. PRs #345 and #346 added R35 cleanup and lease-wait tests; PR #347 added targeted mutation testing. Main CI run `46415126843` on commit `3107dfb751ede678dabefaf89153c02da1c98dd8` passed, including `Lease mutation tests`. That job runs Stryker against both the CacheLockLease and scheduler overlap/shutdown scopes and uploads both reports; it provides targeted mutation evidence, not a fresh-session review. No fresh-session review by a different run is verified, so R35.T06 remains open. Step 5, protected-resource fencing, remains deferred pending a separate PDR. AV-002 remains open because lease-loss cancellation is cooperative and the protected resource does not enforce fencing.
+Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #338 and #341; their approved API and merge evidence is recorded above. AD-023 superseded only the Memcached-lock portion: PR #343 (merge `6f56591`) removed that provider, and main CI run `45874555721` verified the cache-only/no-fallback regression. PRs #345 and #346 added R35 cleanup and lease-wait tests; PR #347 added targeted mutation testing. Main CI run `46415126843` on commit `3107dfb751ede678dabefaf89153c02da1c98dd8` passed, including `Lease mutation tests`. That job runs Stryker against both the CacheLockLease and scheduler overlap/shutdown scopes and uploads both reports; it provides targeted mutation evidence, not a fresh-session review. No fresh-session review by a different run is verified, so R35.T06 remains open. Step 5, protected-resource fencing, remains deferred pending a separate PDR.
+
+**Owner release disposition (2026-12-01):** AV-002 Option A is APPROVED for 0.3.0. Cooperative lease-loss cancellation and the absence of resource-side fencing are documented in the core guides and all four affected NuGet pages, and must be highlighted in the 0.3.0 release notes. AV-002 does not block the 0.3.0 tag under this disposition. AD-002 step 5, resource-side fencing, remains a post-0.3.0 milestone. This release disposition does not claim that stale work is fenced or that AV-002's target-architecture requirement is implemented.
 
 ## AD-003 — Scope/store flush semantics and Memcached administration
 
@@ -77,7 +79,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A if the owner accepts a documented maximum lifetime for tagged entries; otherwise B requires a durable control plane and more operational complexity. A plain TTL on version keys is not acceptable.
 
-**Status:** WAITING FOR OWNER.
+**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; does not block the 0.3.0 tag. The technical retention/reclamation design remains undecided. Current behavior is unchanged: flushed tag-version keys have no TTL and can accumulate without bound; blindly expiring them could make old live values reachable again.
 
 ## AD-006 — TimeProvider injection surface for Cache
 
@@ -97,7 +99,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** stop retaining the raw string after successful creation while preserving a retry path before success; document the actual in-memory secret lifetime. Do not claim the string is never stored.
 
-**Status:** WAITING FOR OWNER.
+**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; does not block the 0.3.0 tag. The technical retention design remains undecided. Current behavior is unchanged: an implicit connection factory retains its raw connection string in a closure for the registry entry's lifetime, including after successful connection creation; the string is not used as the generated name or emitted in logs.
 
 ## AD-008 — Scheduling the remediation work
 
@@ -107,7 +109,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** a dedicated, dependency-ordered architecture hardening stage, with AV-001 first, AV-002 second, then the P2 items. Do not start runtime fixes until AD-001 through AD-008 are decided where they affect their scope.
 
-**Status:** WAITING FOR OWNER.
+**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; does not block the 0.3.0 tag. No new architecture-remediation stage is authorized for this release; the remaining P2 target-architecture findings are not thereby implemented or accepted as production-grade guarantees.
 
 
 ## AD-009 — Partial batch enqueue failure semantics
@@ -266,7 +268,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A or B. Prefer B if it can be implemented consistently by Memory, Redis and Memcached without exposing backend-specific behavior. Otherwise use A and make unsupported providers fail explicitly rather than silently weakening uniqueness. Do not select C for production correctness.
 
-**Status:** WAITING FOR OWNER. On 2026-11-22 the owner deferred it: the lock work of AD-002 (steps 2 to 5, which add the optional renewal and fencing capabilities) is being done first and in another session, and this decision depends on it.
+**Status:** Remediation DEFERRED POST-0.3.0 by the owner on 2026-12-01; QCO-001 is DECIDED, NOT IMPLEMENTED and does not block the 0.3.0 tag. The technical choice between options A and B remains open. The current separate owner-metadata write/delete race remains, and the 0.3.0 release notes must state that it can strand a unique-job key until its TTL expires.
 
 
 ## AD-022 — Lifetime of ambient transaction state captured by detached tasks
