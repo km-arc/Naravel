@@ -20,7 +20,7 @@ public sealed class CacheLockLeaseTests
     }
 
     [Fact]
-    public async Task Disposing_while_a_refresh_is_pending_cancels_monitoring_without_losing_the_lease()
+    public async Task Disposing_while_a_refresh_is_pending_cancels_the_provider_token_without_losing_the_lease()
     {
         var time = new ManualTimeProvider();
         var pendingRefresh = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -34,6 +34,7 @@ public sealed class CacheLockLeaseTests
 
         lease.IsLost.Should().BeFalse();
         lease.LostToken.IsCancellationRequested.Should().BeFalse();
+        cacheLock.RefreshCancellationToken.IsCancellationRequested.Should().BeTrue();
         cacheLock.ReleaseCount.Should().Be(1);
 
         pendingRefresh.SetResult(true);
@@ -106,6 +107,36 @@ public sealed class CacheLockLeaseTests
         lease.IsLost.Should().BeTrue("a late success cannot revive or extend an expired confirmed lease");
 
         await lease.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task A_refresh_confirmed_at_the_previous_deadline_is_too_late()
+    {
+        var time = new ManualTimeProvider();
+        var pendingRefresh = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cacheLock = new TestLock { Refresh = (_, _) => pendingRefresh.Task };
+        var callbackStarted = NewSignal();
+        var run = cacheLock.TryRunAsync("refresh-at-deadline", Options(time), async token =>
+        {
+            callbackStarted.SetResult();
+            var lost = NewSignal();
+            using var registration = token.Register(lost.SetResult);
+            await lost.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        });
+
+        await callbackStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        time.Advance(TimeSpan.FromMilliseconds(10));
+        await cacheLock.WaitForRefreshStartedAsync(1).WaitAsync(TimeSpan.FromSeconds(5));
+        await time.WaitForTimerCreatedAsync(2).WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Let the refresh response win the race at the exact deadline, before its timer is dispatched.
+        time.AdvanceWithoutFiringTimers(TimeSpan.FromMilliseconds(20));
+        pendingRefresh.SetResult(true);
+
+        Func<Task> act = async () => await run;
+        var exception = await act.Should().ThrowAsync<CacheLockLostException>();
+        exception.Which.Message.Should().Contain("lease ended before it could be renewed");
+        cacheLock.ReleaseCount.Should().Be(1);
     }
 
     [Fact]
@@ -287,6 +318,50 @@ public sealed class CacheLockLeaseTests
     }
 
     [Fact]
+    public async Task A_successful_refresh_retry_clears_the_previous_error_before_a_later_deadline_loss()
+    {
+        var time = new ManualTimeProvider();
+        var refreshError = new IOException("temporary");
+        var pendingRefresh = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var recoveryRefreshCount = 0;
+        var cacheLock = new TestLock
+        {
+            Refresh = (_, _) => Task.FromException<bool>(refreshError),
+            RefreshAfterFailure = (_, _) => Interlocked.Increment(ref recoveryRefreshCount) == 1
+                ? Task.FromResult(true)
+                : pendingRefresh.Task
+        };
+        var callbackStarted = NewSignal();
+        var run = cacheLock.TryRunAsync("recovered-refresh-error", Options(time), async token =>
+        {
+            callbackStarted.SetResult();
+            var lost = NewSignal();
+            using var registration = token.Register(lost.SetResult);
+            await lost.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        });
+
+        await callbackStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        time.Advance(TimeSpan.FromMilliseconds(10));
+        await cacheLock.WaitForRefreshCompletedAsync(1).WaitAsync(TimeSpan.FromSeconds(5));
+        await time.WaitForTimerCreatedAsync(2).WaitAsync(TimeSpan.FromSeconds(5));
+        time.Advance(TimeSpan.FromMilliseconds(10));
+        await cacheLock.WaitForRefreshCompletedAsync(2).WaitAsync(TimeSpan.FromSeconds(5));
+        await time.WaitForTimerCreatedAsync(5).WaitAsync(TimeSpan.FromSeconds(5));
+        time.Advance(TimeSpan.FromMilliseconds(10));
+        await cacheLock.WaitForRefreshStartedAsync(3).WaitAsync(TimeSpan.FromSeconds(5));
+        time.Advance(TimeSpan.FromMilliseconds(20));
+
+        Func<Task> act = async () => await run;
+        var exception = await act.Should().ThrowAsync<CacheLockLostException>();
+        exception.Which.Message.Should().Contain("lease ended before it could be renewed");
+        exception.Which.InnerException.Should().BeNull();
+        cacheLock.ReleaseCount.Should().Be(1);
+
+        pendingRefresh.SetResult(true);
+        await cacheLock.WaitForRefreshCompletedAsync(3).WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
     public async Task A_refresh_that_reports_a_different_owner_loses_the_lease()
     {
         var time = new ManualTimeProvider();
@@ -375,6 +450,7 @@ public sealed class CacheLockLeaseTests
         await lost.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         lease.IsLost.Should().BeTrue();
+        cacheLock.RefreshCancellationToken.IsCancellationRequested.Should().BeTrue();
 
         // Disposing must release the token even when the provider ignores refresh cancellation.
         await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
@@ -583,6 +659,7 @@ public sealed class CacheLockLeaseTests
         private int _refreshCount;
         private int _releaseCount;
         private int _refreshCompletedCount;
+        private CancellationToken _refreshCancellationToken;
         private readonly object _refreshGate = new();
         private readonly Dictionary<int, TaskCompletionSource> _refreshStartedWaiters = [];
         private readonly Dictionary<int, TaskCompletionSource> _refreshCompletedWaiters = [];
@@ -596,6 +673,7 @@ public sealed class CacheLockLeaseTests
         public List<TimeSpan> RefreshTtls { get; } = [];
         public int RefreshCount => Volatile.Read(ref _refreshCount);
         public int ReleaseCount => Volatile.Read(ref _releaseCount);
+        public CancellationToken RefreshCancellationToken => _refreshCancellationToken;
         public Task WaitForRefreshStartedAsync(int count) => WaitForRefreshCountAsync(count, started: true);
         public Task WaitForRefreshCompletedAsync(int count) => WaitForRefreshCountAsync(count, started: false);
 
@@ -637,6 +715,7 @@ public sealed class CacheLockLeaseTests
             int count;
             lock (_refreshGate)
             {
+                _refreshCancellationToken = cancellationToken;
                 count = ++_refreshCount;
                 RefreshTtls.Add(ttl);
                 if (_refreshStartedWaiters.Remove(count, out var started)) started.TrySetResult();
@@ -725,6 +804,11 @@ public sealed class CacheLockLeaseTests
             }
 
             foreach (var timer in due) timer.Fire(_ticks);
+        }
+
+        public void AdvanceWithoutFiringTimers(TimeSpan amount)
+        {
+            lock (_gate) _ticks += amount.Ticks;
         }
 
         private sealed class ManualTimer(ManualTimeProvider owner, TimerCallback callback, object? state) : ITimer
