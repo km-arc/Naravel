@@ -325,3 +325,5 @@ static Naravel.Queue.Serialization.QueueEnvelopeJson.DeserializeCallbacks(string
 static Naravel.Queue.Serialization.QueueEnvelopeJson.Serialize(Naravel.Queue.Drivers.QueuedMessage! message) -> string!
 static Naravel.Queue.Serialization.QueueEnvelopeJson.SerializeCallbacks(System.Collections.Generic.IReadOnlyList<Naravel.Queue.Batching.BatchCallbackReference!>! callbacks) -> string!
 static Naravel.Queue.Serialization.QueueEnvelopeJson.SerializeToUtf8Bytes(Naravel.Queue.Drivers.QueuedMessage! message) -> byte[]!
+Naravel.Queue.Batching.IPrunableBatchRepository
+Naravel.Queue.Batching.IPrunableBatchRepository.PruneFinishedAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
