@@ -2,7 +2,28 @@
 
 ## Current disposition — 2026-11-30
 
-RQM-001 is VERIFIED CLOSED by the publish-confirm-before-ack implementation (`ReplaceDeliveryAsync`, commit `ab5b896`). The main CI run [#46368683316](https://github.com/km-arc/Naravel/actions/runs/46368683316) completed successfully, including the [Provider integration tests job](https://github.com/km-arc/Naravel/actions/runs/46368683316/job/141680224369). Its `provider-test-and-coverage` artifact contains `Queue/QueueProviders.trx`, which records every `RabbitMqPublishBeforeAckTests` case as passed. RQM-002 remains OPEN: `SizeAsync` still reports only the ready queue and omits the delay queue. The remainder of this report records the original 2026-11-09 review and its then-current evidence.
+RQM-001 is VERIFIED CLOSED by the publish-confirm-before-ack implementation (`ReplaceDeliveryAsync`, commit `ab5b896`), included in PR #322 (merge commit `b121f50119e271d4649a03d3dc0b91531cd8b1b5`). Main CI [run #45021484416](https://github.com/km-arc/Naravel/actions/runs/45021484416) ran on that exact `main` merge commit and succeeded. Its `provider-test-and-coverage` artifact records all seven `RabbitMqPublishBeforeAckTests` as passed; the Cache artifact also records the Memcached provider tests as run, not skipped. The exact run commit, every job result, and provider-suite outcomes are recorded below. RQM-002 remains OPEN: `SizeAsync` still reports only the ready queue and omits the delay queue. The remainder of this report records the original 2026-11-09 review and its then-current evidence.
+
+### Main CI at the fix merge — run #45021484416
+
+PR #322 merged to `main` on 2026-11-22 as `b121f50119e271d4649a03d3dc0b91531cd8b1b5`; the fix commit `ab5b896` is an ancestor of that merge. Run #45021484416 was a `main` push on the exact merge commit and concluded successfully.
+
+| CI job | Result |
+|---|---|
+| Build and test (windows-latest) | success |
+| Detect database changes | success |
+| Build and test (macos-latest) | success |
+| Build and test (ubuntu-latest) | success |
+| Service image pins | success |
+| Provider integration tests | success |
+| Template smoke (the default application and the matrix) | success |
+| Database (mysql) | success |
+| Database (postgres) | success |
+| Database (sqlserver) | success |
+| ci-ok | success |
+| Publish to NuGet | skipped (non-tag run) |
+
+The provider artifact records 76 Queue tests passed and 113 Cache tests passed, with no failures or skips. All seven `RabbitMqPublishBeforeAckTests` passed. Memcached provider tests also ran and passed in the Cache suite; they were not skipped. The RabbitMQ tests are the evidence for RQM-001; the Memcached outcomes are reported here only because both provider suites were requested in the evidence audit.
 
 ## Review metadata
 
@@ -36,7 +57,7 @@ The provider stores ready jobs, delayed jobs and failed jobs in separate durable
 - Remediation state: VERIFIED CLOSED by the publish-confirm-before-ack implementation in `ReplaceDeliveryAsync` (commit `ab5b896`).
 - Evidence status: CONFIRMED BY SOURCE, BROKER-BACKED REGRESSION TESTS, AND GREEN PROVIDER CI.
 - Exact source evidence: `ReplaceDeliveryAsync` publishes the retry or failed copy and waits for the confirmed publish to finish before calling `AcknowledgeAsync` on the original delivery. If publishing fails, it restores the original delivery entry and rethrows, leaving the original unacknowledged for broker redelivery.
-- CI evidence: main run [#46368683316](https://github.com/km-arc/Naravel/actions/runs/46368683316) completed successfully; its [Provider integration tests job](https://github.com/km-arc/Naravel/actions/runs/46368683316/job/141680224369) succeeded. The `provider-test-and-coverage` artifact's `Queue/QueueProviders.trx` records these broker-backed tests as passed:
+- CI evidence: main run [#45021484416](https://github.com/km-arc/Naravel/actions/runs/45021484416) completed successfully on PR #322's exact merge commit `b121f50119e271d4649a03d3dc0b91531cd8b1b5`; its Provider integration tests job succeeded. The `provider-test-and-coverage` artifact's `Queue/QueueProviders.trx` records these broker-backed tests as passed:
   - `Release_has_the_retry_copy_on_the_broker_before_it_acknowledges_the_original`
   - `Release_that_stops_before_the_copy_is_published_leaves_the_original_deliverable`
   - `Release_that_stops_after_the_copy_is_confirmed_and_before_the_acknowledgement_loses_nothing`
