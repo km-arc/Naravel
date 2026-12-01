@@ -21,7 +21,7 @@ Command run from `tests\Naravel.Cache.Tests` with Stryker 5.2.0:
 
 `dotnet stryker --config-file stryker-config.json --target-framework net10.0 --diag --log-to-file --output ..\..\TestResults\Mutation\Cache`
 
-Configured scope: `**/CacheLockLease.cs`, `**/CacheLockLeaseOptions.cs`, and `**/CacheLockExtensions.cs{9417..11559}`; test filter `FullyQualifiedName~CacheLockLeaseTests`; Standard mutation level. Stryker found 30 tests and reported a 69.78% score: 92 killed, 32 survived, 5 timed out among 129 tested mutants; 10 additional mutants had NoCoverage.
+Configured scope: `**/CacheLockLease.cs`, `**/CacheLockLeaseOptions.cs`, and `**/CacheLockExtensions.cs{9417..11559}`; test filter `FullyQualifiedName~CacheLockLeaseTests`; Standard mutation level. Stryker reported a 69.78% score: 92 killed, 32 survived, 5 timed out among 129 tested mutants; 10 additional mutants had NoCoverage.
 
 Killed boundary mutants: exact-deadline comparison variants at `src/Naravel.Cache/CacheLockLease.cs:76` (`Elapsed() < leaseEnd`), `:178` (`now >= leaseEnd`) and `:288` (`Elapsed() >= confirmedLeaseEnd`); MaxHold decision variants at `:181`, `:186`, `:259` and `:290`; the `Math.Min` cap and arithmetic mutations at `:304`; and removal of the renewal-error reset at `:305`.
 
