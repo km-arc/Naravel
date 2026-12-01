@@ -36,11 +36,13 @@ This register separates **architectural recommendations** from **owner-approved 
 4. `WithoutOverlapping`, the scheduler locks and `BlockAsync` use the handle, so a slow holder keeps its lease.
 5. An optional fencing token, Redis only, for code that needs correctness-grade exclusion. The protected resource must reject a stale token.
 
-Memcached stays a best-effort lock: it does not implement the capabilities of steps 2, 3 and 5, and the guides say so. `ICacheLock` itself does not change, because a new member on a shipped interface would break custom drivers added with `LockManager.Extend`; the capabilities are separate optional interfaces. Steps 2 and 5 add public API, so the owner approves the exact names and signatures before each of them is written. For step 3, the owner explicitly delegated selection of the public API names and signatures to the principal architect on 2026-11-23; the architect's selected surface is recorded below.
+Original plan, superseded by AD-023: Memcached was initially retained as a best-effort lock without the capabilities of steps 2, 3 and 5. The owner later approved removing that lock provider entirely. `ICacheLock` itself does not change, because a new member on a shipped interface would break custom drivers added with `LockManager.Extend`; the capabilities are separate optional interfaces. Steps 2 and 5 add public API, so the owner approves the exact names and signatures before each of them is written. For step 3, the owner explicitly delegated selection of the public API names and signatures to the principal architect on 2026-11-23; the architect's selected surface is recorded below.
 
 Limits that come with this plan. Without a token that the protected resource checks, no lease lock can stop a holder that keeps running after its lease ended; the plan makes that case rare (renewal) and visible (the lost-lease token), and only step 5 makes it impossible, and only for resources that check the token. A Redis failover can still lose a lock or a fence counter. Automatic renewal would turn a hung holder into a lock that never ends, which is why the maximum hold time is mandatory. The fence counter key must not expire, because an expired counter would hand out old numbers again; that costs one long-lived key per lock name, and how to bound it is left to the decision of step 5.
 
-Progress: step 1 is done: PR #324 (merge `a1cf34b`) took the lock out of `CacheRateLimiter`, and the CI of `main` at the merge is green, so the finding CCH-004 is closed. Step 2 is done: PR #330 (merge `5004bd5`) added the optional capabilities `IRefreshableCacheLock` and `IForceReleasableCacheLock` to `Naravel.Cache.Abstractions`, implemented by the Memory and Redis locks and not by the Memcached lock, and the CI of `main` at the merge is green. For step 3, the principal architect selected the following public surface under the owner's delegation on 2026-11-23: `CacheLockLease` (public `Name`, `CanRenew`, `IsLost`, `LostToken`, and `DisposeAsync`; the backend ownership token stays private), `CacheLockLeaseOptions(TimeSpan ttl, TimeSpan maxHold)` with init-only `RenewInterval` and `TimeProvider`, `CacheLockLostException`, and `ICacheLock` extension methods `TryAcquireLeaseAsync`, lease-aware `BlockAsync` and `TryRunAsync`. The public API signatures are listed in `src/Naravel.Cache/PublicAPI.Unshipped.txt`. Memcached remains fixed with one acquisition TTL equal to `MaxHold` and no renewal. Step 3 is done: PR #334 (merge `41a1c83`) contains the implementation and the regression tests, and the CI of `main` at the merge is green. The owner merged it at 1039 added lines, above the size limit of `AGENTS.md`; no separate size-exception entry was recorded. In the review of that PR the owner confirmed on 2026-11-23 three points: the name `CanRenew`, no public ownership token, and that a cancellation caused by the loss of the lease is reported as `CacheLockLostException` (with the cancellation as its inner exception) instead of being passed through. Step 4 is split in two. Step 4a is done: PR #338 (merge `9c7905b`) made the queue middleware `WithoutOverlapping` hold its lock through the lease (`ExpireAfter` is now the longest hold; a lost lock is logged, not thrown), and the CI of `main` at the merge is green; the owner answered "continue" to the proposal of 2026-11-24, which was taken as approval (the three questions in it were not answered one by one), and then merged the PR. Step 4b (the scheduler overlap lock) and step 5 are not merged. The finding AV-002 and the finding MCD-007 stay OPEN. How MCD-007 (the Memcached release race) is closed, by accepting the risk or in another way, is not decided here and will be put to the owner. Superseded for Memcached by [AD-023](#ad-023--memcached-is-cache-only-remove-its-public-lock-provider) (2026-11-26): step 4b (scheduler overlap lease) merged in PR #341, `MemcachedLock` and its lock registration were removed under AD-023 / PDR-026 in PR #343 (merge `6f56591`), and step 5 (protected-resource fencing) remains deferred pending a separate PDR.
+Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #338 and #341; their approved API and merge evidence is recorded above. AD-023 superseded only the Memcached-lock portion: PR #343 (merge `6f56591`) removed that provider, and main CI run `45874555721` verified the cache-only/no-fallback regression. PRs #345 and #346 added R35 cleanup and lease-wait tests; PR #347 added targeted mutation testing. Main CI run `46415126843` on commit `3107dfb751ede678dabefaf89153c02da1c98dd8` passed, including `Lease mutation tests`. That job runs Stryker against both the CacheLockLease and scheduler overlap/shutdown scopes and uploads both reports; it provides targeted mutation evidence, not a fresh-session review. No fresh-session review by a different run is verified, so R35.T06 remains open. Step 5, protected-resource fencing, remains deferred pending a separate PDR.
+
+**Owner release disposition (2026-12-01):** AV-002 Option A is APPROVED for 0.3.0. Cooperative lease-loss cancellation and the absence of resource-side fencing are documented in the core guides and all four affected NuGet pages, and must be highlighted in the 0.3.0 release notes. AV-002 does not block the 0.3.0 tag under this disposition. AD-002 step 5, resource-side fencing, remains a post-0.3.0 milestone. This release disposition does not claim that stale work is fenced or that AV-002's target-architecture requirement is implemented.
 
 ## AD-003 — Scope/store flush semantics and Memcached administration
 
@@ -64,7 +66,7 @@ Progress: step 1 is done: PR #324 (merge `a1cf34b`) took the lock out of `CacheR
 
 **Architect recommendation:** A as the smallest safe migration compatible with the current synchronous consumer surface, provided startup failure/cancellation and reload behavior are explicitly defined. B is cleaner if async store resolution is acceptable across the framework.
 
-**Status:** WAITING FOR OWNER.
+**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; non-blocking for the 0.3.0 tag. The current synchronous `ConnectionMultiplexer.Connect` initialization and first-use resolution remain unchanged. Asynchronous pre-warming, startup failure/cancellation, and reload behavior remain future architecture work.
 
 ## AD-005 — Bounded lifecycle for tag-version metadata
 
@@ -77,7 +79,7 @@ Progress: step 1 is done: PR #324 (merge `a1cf34b`) took the lock out of `CacheR
 
 **Architect recommendation:** A if the owner accepts a documented maximum lifetime for tagged entries; otherwise B requires a durable control plane and more operational complexity. A plain TTL on version keys is not acceptable.
 
-**Status:** WAITING FOR OWNER.
+**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; does not block the 0.3.0 tag. The technical retention/reclamation design remains undecided. Current behavior is unchanged: flushed tag-version keys have no TTL and can accumulate without bound; blindly expiring them could make old live values reachable again.
 
 ## AD-006 — TimeProvider injection surface for Cache
 
@@ -87,7 +89,7 @@ Progress: step 1 is done: PR #324 (merge `a1cf34b`) took the lock out of `CacheR
 
 **Architect recommendation:** one package-level `TimeProvider` registration with `TimeProvider.System` as the default, injected into time-dependent implementations; add public overloads only where direct construction is supported and needs deterministic tests. Distinguish wall-clock timestamps from monotonic elapsed-time measurement.
 
-**Status:** WAITING FOR OWNER.
+**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; non-blocking for the 0.3.0 tag. Existing Cache clock and delay behavior remains unchanged; a consistent injectable `TimeProvider` surface is future architecture work.
 
 ## AD-007 — Retention of implicit Redis connection strings
 
@@ -97,17 +99,17 @@ Progress: step 1 is done: PR #324 (merge `a1cf34b`) took the lock out of `CacheR
 
 **Architect recommendation:** stop retaining the raw string after successful creation while preserving a retry path before success; document the actual in-memory secret lifetime. Do not claim the string is never stored.
 
-**Status:** WAITING FOR OWNER.
+**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; does not block the 0.3.0 tag. The technical retention design remains undecided. Current behavior is unchanged: an implicit connection factory retains its raw connection string in a closure for the registry entry's lifetime, including after successful connection creation; the string is not used as the generated name or emitted in logs.
 
 ## AD-008 — Scheduling the remediation work
 
-**Observed repository state:** current `ROADMAP.md` says `NEXT: none`; the roadmap audit policy says open findings must be owned by roadmap stages. No remediation stage exists for AV-001 through AV-008.
+**Observed repository state:** current `ROADMAP.md` says `NEXT: R35`, the distributed-lock and lease-hardening stage for AV-002. No dedicated remediation stages are listed for the remaining AV-001 and AV-003 through AV-008 findings.
 
 **Decision required:** approve a new architecture-remediation stage, or direct these findings into separately named stages. The audit branch must remain separate until the decision register and review are complete.
 
 **Architect recommendation:** a dedicated, dependency-ordered architecture hardening stage, with AV-001 first, AV-002 second, then the P2 items. Do not start runtime fixes until AD-001 through AD-008 are decided where they affect their scope.
 
-**Status:** WAITING FOR OWNER.
+**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; does not block the 0.3.0 tag. No new architecture-remediation stage is authorized for this release; the remaining P2 target-architecture findings are not thereby implemented or accepted as production-grade guarantees.
 
 
 ## AD-009 — Partial batch enqueue failure semantics
@@ -153,7 +155,7 @@ Progress: step 1 is done: PR #324 (merge `a1cf34b`) took the lock out of `CacheR
 
 **Architect recommendation:** register a shared `TimeProvider` through `AddQueue` with `TimeProvider.System` default and inject it into dispatcher/worker/failed-job manager/provider clock-dependent code. Prefer explicit message creation timestamps over system-clock initializers where compatibility permits. Use monotonic timestamps for elapsed-time measurement.
 
-**Status:** WAITING FOR OWNER.
+**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; non-blocking for the 0.3.0 tag. Existing Queue and provider clock/delay behavior remains unchanged; a consistent injectable `TimeProvider` surface is future architecture work.
 
 
 ## AD-013 — Atomic registry snapshot for synchronous Manager.Driver
@@ -266,7 +268,7 @@ Progress: step 1 is done: PR #324 (merge `a1cf34b`) took the lock out of `CacheR
 
 **Architect recommendation:** A or B. Prefer B if it can be implemented consistently by Memory, Redis and Memcached without exposing backend-specific behavior. Otherwise use A and make unsupported providers fail explicitly rather than silently weakening uniqueness. Do not select C for production correctness.
 
-**Status:** WAITING FOR OWNER. On 2026-11-22 the owner deferred it: the lock work of AD-002 (steps 2 to 5, which add the optional renewal and fencing capabilities) is being done first and in another session, and this decision depends on it.
+**Status:** Remediation DEFERRED POST-0.3.0 by the owner on 2026-12-01; QCO-001 is DECIDED, NOT IMPLEMENTED and does not block the 0.3.0 tag. The technical choice between options A and B remains open. The current separate owner-metadata write/delete race remains, and the 0.3.0 release notes must state that it can strand a unique-job key until its TTL expires.
 
 
 ## AD-022 — Lifetime of ambient transaction state captured by detached tasks
@@ -279,7 +281,7 @@ Progress: step 1 is done: PR #324 (merge `a1cf34b`) took the lock out of `CacheR
 
 **Architect recommendation:** A. The internal guard prevents a stale captured ambient context from reaching a disposed provider connection and turns an opaque provider error into a deterministic framework error. It does not make concurrent use of one transaction safe; the existing one-flow-at-a-time restriction remains.
 
-**Status:** DECIDED on 2026-11-22: the owner chose option A in the working session. Commit, rollback and disposal end the transaction's scope, and any later use of it through a captured context fails with a clear `InvalidOperationException`. Implemented by PR #328 (merge `010b0d7`).
+**Status:** DECIDED on 2026-11-22: the owner chose option A in the working session. Commit, rollback and disposal end the transaction's scope, and any later use of it through a captured context fails with a clear `InvalidOperationException`. Implemented by PR #328 (merge `010b0d7eef8f71d87056c1dd11c5138c7299b841`); the regression tests passed on main in CI run `46415126843` at commit `3107dfb751ede678dabefaf89153c02da1c98dd8`.
 
 
 ## AD-023 — Memcached is cache-only; remove its public lock provider

@@ -2,7 +2,7 @@
 
 ## Current disposition — 2026-11-26 (R35 / PDR-026)
 
-The original report below is a historical review snapshot. The owner approved removing `MemcachedLock` and its DI registration (AD-023, PR #343 merge `6f56591`); Memcached is cache-only. The CacheRateLimiter lock was already removed by PR #324. AV-002 remains open for the general stale-holder/fencing limitation: lease-loss cancellation is cooperative and the protected resource does not receive or atomically validate a fencing token. Full CI verification for R35 (including PR #343 removal, stale reference cleanup, and new lease wait tests) is pending.
+The original report below is a historical review snapshot. The owner approved removing the Memcached lock provider and its DI registration (AD-023, PR #343 merge `6f56591`); Memcached is cache-only. `CacheManagerIntegrationTests.Redis_and_memcached_provider_registration_adds_configured_names_without_connecting` proves cache registration remains, no Memcached lock is registered, and lock resolution fails explicitly. The main CI run [#45874555721](https://github.com/km-arc/Naravel/actions/runs/45874555721) was green at the merge, including the Cache provider job. MCD-007 is VERIFIED CLOSED by provider removal, not by making Memcached release atomic. The CacheRateLimiter lock was separately removed by PR #324. AV-002 remains open for the general stale-holder/fencing limitation: lease-loss cancellation is cooperative and the protected resource does not receive or atomically validate a fencing token.
 
 ## Review metadata
 
@@ -87,7 +87,7 @@ The original report below is a historical review snapshot. The owner approved re
 ### [P1] CCH-004 — Cache-backed limiter lock lease can expire during its critical section
 
 - Remediation state: VERIFIED CLOSED — fixed on 2026-11-22 by PR #324 (merge `a1cf34b`) as step 1 of owner decision AD-002; CI [run 45017816056](https://github.com/km-arc/Naravel/actions/runs/45017816056) on the PR branch (head `24e8a23`) is green on Windows, macOS and Ubuntu and in the provider job, and CI [run 45018345016](https://github.com/km-arc/Naravel/actions/runs/45018345016) on `main` at the merge is green too.
-- Resolution: `CacheRateLimiter` (`src/Naravel.Cache/RateLimiting/CacheRateLimiter.cs`) takes no lock. Each attempt is one atomic `IncrementAsync(key, 1, window)` on the selected store, and the count it returns decides whether the attempt is admitted, so there is no lease that an operation can outlive. A second key records when the window began, only to work out `RetryAfter`; it never changes admission. The public constructor keeps its ignored `lockManager` argument. `CacheRateLimiterTests` (Memory) and `RateLimiterServerTests` (real Redis and Memcached servers in the provider job) are the regression tests, with new checks for the retry-after under concurrency, for rejected attempts that neither extend the window nor carry into the next one, and for an attempt in the middle of the window that does not move its end. The independent review and mutation testing NOT RUN. The stalled-first-operation test asked for below is not added, because no lease is left to stall. The finding is closed; MCD-007 is `FIXED — WAITING VERIFICATION` following removal of the Memcached lock provider under AD-023 (PR #343 merge `6f56591`; R35 CI verification pending), while AV-002 remains open for the general fencing limitation.
+- Resolution: `CacheRateLimiter` (`src/Naravel.Cache/RateLimiting/CacheRateLimiter.cs`) takes no lock. Each attempt is one atomic `IncrementAsync(key, 1, window)` on the selected store, and the count it returns decides whether the attempt is admitted, so there is no lease that an operation can outlive. A second key records when the window began, only to work out `RetryAfter`; it never changes admission. The public constructor keeps its ignored `lockManager` argument. `CacheRateLimiterTests` (Memory) and `RateLimiterServerTests` (real Redis and Memcached servers in the provider job) are the regression tests, with new checks for the retry-after under concurrency, for rejected attempts that neither extend the window nor carry into the next one, and for an attempt in the middle of the window that does not move its end. The independent review and mutation testing NOT RUN. The stalled-first-operation test asked for below is not added, because no lease is left to stall. The finding is closed; MCD-007 is VERIFIED CLOSED by removing the Memcached lock provider under AD-023 (PR #343 merge `6f56591`, main CI run #45874555721), while AV-002 remains open for the general fencing limitation.
 - Evidence status: CONFIRMED DESIGN RISK; deterministic reproduction NOT RUN.
 - Evidence: `src/Naravel.Cache/RateLimiting/CacheRateLimiter.cs:13` fixes `LockTtl` at 30 seconds; `:47-75` performs multiple awaited store reads/writes inside the callback; `:100-103` runs that callback under `BlockAsync`. `ICacheLock.AcquireAsync` treats TTL as a lease and there is no renewal contract on `ICacheLock`.
 - Affected guarantee: PDR-007a says the limiter checks and records a permitted attempt under one lock so concurrent callers cannot pass the check together.
@@ -134,7 +134,7 @@ The original report below is a historical review snapshot. The owner approved re
 
 ### [P2] CCH-008 — Per-tag version metadata grows without a safe reclamation lifecycle
 
-- Remediation state: OPEN.
+- Remediation state: DECIDED, NOT IMPLEMENTED — the owner deferred AD-005 remediation until after 0.3.0 on 2026-12-01; it does not block the 0.3.0 tag. The no-TTL metadata-growth limitation is listed in the Unreleased release note.
 - Architecture disposition: VETO AV-003 — unbounded metadata growth is not an acceptable final-state trade-off.
 - Evidence status: CONFIRMED BY SOURCE.
 - Evidence: src/Naravel.Cache/Tagging/TaggedCacheStore.cs:9, 33, 76; FlushAsync increments a per-tag version through the no-TTL ICacheStore.IncrementAsync overload.
@@ -171,7 +171,7 @@ The original report below is a historical review snapshot. The owner approved re
 
 - Project metadata: `PackageId=Naravel.Cache`; `PackageReadmeFile=README.md`; `docs/nuget/Naravel.Cache.md` is packed as root README.
 - Package page now has a `Use` section with `TimeProvider` and a clock-injected endpoint; the full guide's quickstart still uses `DateTime.UtcNow`, so the two maintained docs are inconsistent.
-- The Cache guide accurately warns that `RememberAsync` is not atomic and documents the fixed-window up-to-2x boundary, Redis prefix-scoped flush, Memcached cluster-wide flush, and the historical provider-specific lock caveats.
+- The Cache guide accurately warns that `RememberAsync` is not atomic and documents the fixed-window up-to-2x boundary, Redis prefix-scoped flush, Memcached's unsupported flush behavior (`NotSupportedException`, not cluster-wide deletion), and the historical provider-specific lock caveats.
 - Scope-specific flush behavior is not called out: a `ScopedCacheStore` delegates flush to the underlying store.
 - Tag-version metadata persistence is not called out.
 - Public API baseline inspected; no pending Unshipped entries.

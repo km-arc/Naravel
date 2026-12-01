@@ -1,5 +1,9 @@
 # Review Report — Naravel.Redis
 
+## Current release disposition — 2026-12-01
+
+RED-003 remains unimplemented; the owner deferred its AD-007 retention mitigation until after 0.3.0, with no tag-blocking impact. The raw implicit connection string remains captured in memory for the registry entry's lifetime, including after successful open, and is not logged or used as the generated name. This limit is documented in the Unreleased release note and Redis guide. RED-001 and RED-002 remain separate open architecture findings.
+
 ## Review metadata
 
 - Package ID: `Naravel.Redis` (explicitly declared in the project file).
@@ -34,7 +38,7 @@
 
 - Revalidation baseline: `main` at `44e957ca3db6d9f15665fc8fa070f70522c163c9`, after PR #243 reverted PR #241.
 - Revalidation method: targeted source-level reinspection of the previously cited implementation paths against the current `main`; the earlier package-specific source baselines remain recorded above.
-- Outcome: RED-001 through RED-003 remain supported by the cited source paths and remain OPEN / OWNER DECISION as previously classified.
+- Outcome: RED-001 and RED-002 remain supported and open. RED-003 remains a confirmed source finding but is now classified DECIDED, NOT IMPLEMENTED under the owner's post-0.3.0 AD-007 deferral.
 - Verification NOT RUN in this pass: .NET restore/build/test, live provider integration, concurrency stress reproduction, mutation testing, and independent reviewer assessment. Source-level confirmation is not presented as runtime reproduction.
 - No runtime code, tests, dependencies, public API, or roadmap stage was changed by this revalidation.
 
@@ -74,7 +78,7 @@
 
 ### [OBS] RED-003 — The raw connection string is retained by a long-lived factory closure
 
-- Remediation state: OPEN — OWNER DECISION.
+- Remediation state: DECIDED, NOT IMPLEMENTED — the owner deferred AD-007 remediation until after 0.3.0; it does not block the tag. The retention limitation is recorded in the Unreleased release note.
 - Evidence status: CONFIRMED BY SOURCE AND FOUNDATION REGISTRY LIFETIME.
 - Evidence: `src/Naravel.Redis/RedisManager.cs:50-55` registers `provider => Open(provider, name, connectionString)`, capturing the original string. Foundation's `DriverRegistry<TDriver>` retains the factory in its registry entry for the lifetime of that registration; it is not removed after a successful connection is created. The PDR-010 decision at line 39 says the implicit connection is de-duplicated by a hash and the string is “never storing or logging”; the Redis guide at line 87 says it is kept “only inside the factory”.
 - Affected contract: `FromConnectionString` secret-lifetime guarantee and the PDR's statement that the raw string is not stored.

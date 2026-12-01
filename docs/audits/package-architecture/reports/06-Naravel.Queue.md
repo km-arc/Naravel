@@ -25,7 +25,7 @@
 
 ### [P2] QUE-001 — BatchAsync can leave an unreachable, permanently pending batch after a partial enqueue
 
-- Remediation state: OPEN.
+- Remediation state: DECIDED, NOT IMPLEMENTED — the owner deferred AD-009 remediation until after 0.3.0; it does not block the tag. Partial enqueue recovery remains unimplemented and is stated in the Unreleased release note.
 - Architecture disposition: VETO AV-009 — batch dispatch must have a recoverable, observable partial-publication lifecycle.
 - Evidence status: CONFIRMED BY SOURCE-LEVEL CONTROL-FLOW ANALYSIS; injected partial-publish reproduction NOT RUN.
 - Evidence: `src/Naravel.Queue/Dispatch/JobDispatcher.cs:115-136` materializes the jobs, creates the batch using the full `TotalJobs`, registers it through `IBatchRepository.RegisterAsync`, then builds and publishes each message sequentially. There is no catch/compensation path around the publishing loop. The batch ID is returned only after every publish succeeds.
@@ -44,7 +44,7 @@
 - Evidence: `src/Naravel.Queue/Failed/FailedJobManager.cs:77-88` clones the failed envelope, assigns a new message ID, resets attempts and reservation fields, sets `AvailableAt`, republishes it and removes the failed record. It does not clear or otherwise reinterpret `BatchId`. The worker checks `IBatchRepository.IsCancelledAsync(message.BatchId)` at `src/Naravel.Queue/Worker/QueueWorkerService.cs:224-234` and acknowledges a cancelled batch member without executing the job. The batch repositories refuse to increment terminal batch counts after the batch is finished.
 - Affected contract: `FailedJobManager.RetryAsync` / `RetryAllAsync` for failed envelopes that have a `BatchId`.
 - User impact: a failed member of a fail-fast batch normally marks the batch cancelled. Retrying that failed record republishes the old `BatchId`; the worker sees the cancelled batch and acknowledges the retry without invoking the job. When `AllowFailures` is true and the batch is already terminal but not cancelled, the retry can run, but the finished batch ignores the later completion count. The API does not disclose either outcome.
-- Owner decision required:
+- Owner decision/status:
   - A. A failed-job retry is a new, independent queue operation: clear `BatchId` (and document that the terminal batch is historical and is not reopened).
   - B. A failed-job retry reopens/reconciles the original batch: define count rollback, cancellation reset, callback state, concurrent retry and durable multi-process semantics.
 - Architect recommendation: A. It keeps terminal batch history immutable and makes the user's explicit retry request executable. A caller that wants batch semantics again can dispatch a new batch.

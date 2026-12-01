@@ -81,6 +81,10 @@ The bilingual Cache guides, parity tables, `AGENTS.md`, `PROGRESS.md`, README fi
 
 The owner approved the PDR on 2026-10-04, including separate `CacheManager` and `LockManager` sharing `Default`/`Stores`, the Memcached provider, serialization behavior and prefix-safe Redis flushing.
 
+## Release disposition — AD-005
+
+On 2026-12-01 the owner deferred tag-version metadata reclamation until after 0.3.0; this does not block the 0.3.0 tag. The implementation remains unchanged: each flushed tag can leave a non-expiring version key, so metadata can accumulate; expiring it without a safe lifecycle could make older live tagged values reachable again. The technical reclamation design remains undecided.
+
 
 ## Architecture review veto — 2026-11-08 (post-Revert revalidation)
 

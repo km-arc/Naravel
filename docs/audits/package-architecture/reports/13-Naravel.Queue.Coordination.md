@@ -25,7 +25,8 @@
 
 ### [P2] QCO-001 — Unique-job owner metadata is not atomically bound to the lock lease
 
-- Remediation state: OPEN.
+- Remediation state: DECIDED, NOT IMPLEMENTED; owner deferred AD-021 remediation until after 0.3.0 on 2026-12-01.
+- Release disposition: does not block the 0.3.0 tag; the owner-metadata race and TTL-bound impact must be stated in the Unreleased release notes.
 - Architecture disposition: VETO AV-013 — owner metadata must be atomically associated with the current lock lease, or updated/removed through a compare-and-set operation that cannot mutate a newer owner's record.
 - Evidence status: CONFIRMED BY SOURCE-LEVEL INTERLEAVING ANALYSIS; deterministic concurrency reproduction NOT RUN.
 - Evidence: `src/Naravel.Queue.Coordination/CacheUniqueJobGate.cs` acquires the lock at `TryAcquireAsync` and then writes `owner|token` as a separate `ICacheStore.SetAsync` operation with the same TTL. `ReleaseAsync` reads the owner record, validates the message id, calls token-checked `ICacheLock.ReleaseAsync`, ignores its boolean result, and then unconditionally calls `ICacheStore.RemoveAsync(ownerKey)`. `ICacheStore` has no compare-and-delete or compare-and-set operation. The lock release is token-fenced, but the owner metadata mutation is not.
@@ -56,9 +57,9 @@
 - Mutation testing: NOT RUN.
 - Independent review: NOT RUN.
 
-## Owner decision gate
+## Owner decision and release disposition
 
-See [OWNER-DECISIONS.md](../OWNER-DECISIONS.md), AD-021. No runtime implementation, Cache public API change, dependency change or roadmap-stage change is authorized by this source review.
+The owner deferred remediation under AD-021 until after 0.3.0; the technical choice between the listed designs remains open. No runtime implementation, Cache public API change or dependency change is authorized by this source review. The 0.3.0 release notes must explain that the separate owner-metadata race can strand a unique-job key until its TTL expires, without claiming that duplicates are admitted by the described interleaving.
 
 ## Plain-language explanation
 

@@ -71,6 +71,41 @@ public sealed class SchedulerOverlapLeaseTests
     }
 
     [Fact]
+    public async Task An_expired_fixed_overlap_lease_cancels_the_running_task_and_releases_its_token()
+    {
+        var cacheLock = new PlainLock();
+        var time = new ManualClock();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sawCancellation = false;
+        var log = new LogSink();
+        var (scheduler, outcomes) = Build(schedule => schedule.Call("t", async (_, cancellationToken) =>
+        {
+            started.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                sawCancellation = true;
+                throw;
+            }
+        }).WithoutOverlapping(TimeSpan.FromSeconds(30)), cacheLock, time, log);
+
+        var run = scheduler.RunDueAsync(Minute);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        time.Advance(TimeSpan.FromSeconds(30));
+        await run.WaitAsync(TimeSpan.FromSeconds(10));
+
+        sawCancellation.Should().BeTrue("the fixed lease expires at the overlap deadline");
+        outcomes.Should().Equal("lost");
+        cacheLock.AcquireTtls.Should().Equal(new[] { TimeSpan.FromSeconds(30) });
+        cacheLock.ReleasedTokens.Should().Equal(cacheLock.IssuedToken);
+        cacheLock.ReleaseCount.Should().Be(1);
+        log.Entries.Should().ContainSingle(entry => entry.Level == LogLevel.Error && entry.Message.Contains("was lost while it was running", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task The_lock_is_renewed_while_the_task_runs_and_released_with_its_own_token_afterwards()
     {
         var cacheLock = new RefreshableLock();
