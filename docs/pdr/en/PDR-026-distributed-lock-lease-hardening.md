@@ -1,6 +1,6 @@
 # PDR-026 — Distributed lock and lease hardening
 
-**Status: APPROVED by the owner on 2026-11-26.** This record supersedes the Memcached-lock portion of AD-002 and authorizes the breaking removal described below. It does not authorize an implicit weaker lock implementation or a new dependency.
+**Status: APPROVED by the owner on 2026-11-26; implementation record updated 2026-11-30.** This record supersedes the Memcached-lock portion of AD-002 and authorizes the breaking removal described below. It does not authorize an implicit weaker lock implementation or a new dependency.
 
 ## Native-first verdict
 
@@ -12,10 +12,11 @@ Laravel exposes cache-backed atomic locks, including `lock`, `block`, `refresh`,
 
 ## Current Naravel behavior and evidence
 
-- `ICacheLock` is the shared cache-lock abstraction. Redis and Memory have optional refresh and force-release capabilities; Memcached's implementation cannot perform owner-checked refresh.
+- `ICacheLock` is the shared cache-lock abstraction. Memory and Redis have optional refresh and force-release capabilities. Memcached is cache-only: its lock provider and registration were removed under AD-023 / PR #343, with no fallback.
 - `CacheLockLease` renews a supported lease, enforces mandatory `MaxHold`, and signals loss through `LostToken`. This is cooperative cancellation, not fencing: a handler that ignores cancellation can continue after expiry.
-- AD-002's planned scheduler integration (step 4b) and optional Redis fencing work (step 5) remain incomplete. Queue `WithoutOverlapping` integration does not prove scheduler correctness.
-- Memcached's lock implementation has a GET/compare/DELETE release race and cannot safely implement refresh/fencing. Its cache-store functionality is independent and remains supported.
+- AD-002's scheduler integration (step 4b) is implemented in PR #341. `SchedulerRedisOverlapTests` exercises two scheduler instances against one Redis server, renewal during a running task, and cancellation after lease loss; main CI [run #45800424435](https://github.com/km-arc/Naravel/actions/runs/45800424435) was green for the provider job. A separate-process test, fresh-session independent review, and scheduler mutation coverage have not been established. Queue `WithoutOverlapping` integration is a separate path.
+- The former Memcached lock implementation had a GET/compare/DELETE release race and could not safely implement refresh/fencing; it was removed under AD-023 / PR #343. MCD-007 is closed by withdrawing the provider, not by fixing its protocol. Memcached cache-store functionality remains supported.
+- Optional Redis fencing work (step 5) remains deferred. No fencing token is implemented or claimed.
 - A monotonic fencing token is useful only when the protected resource atomically rejects stale tokens. A token property on a lease, without enforcement at that resource, would not prevent stale writes.
 
 ## Decision
@@ -35,7 +36,7 @@ Laravel exposes cache-backed atomic locks, including `lock`, `block`, `refresh`,
 
 ## Compatibility and release
 
-The removal of `MemcachedLock` and its registration is a public breaking change. Naravel is pre-1.0; OD-09 permits it when recorded in `CHANGELOG.md`. Remove the member from the shipped API baseline only under this explicit owner decision and record the change in `roadmap/AUDIT.md`. The Memcached cache store and its package remain.
+The removal of `MemcachedLock` and its registration was a public breaking change. Naravel is pre-1.0; OD-09 permits it when recorded in `CHANGELOG.md`. PR #343 removed the shipped API entries under this explicit owner decision, and the change is recorded in `roadmap/AUDIT.md`. The Memcached cache store and its package remain.
 
 ## Verification required
 
