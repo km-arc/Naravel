@@ -13,8 +13,28 @@ Decisions: PDR-026; AD-002 as superseded for Memcached; OD-09.
 - [ ] **R35.T03 — Verify scheduler overlap lease integration (AD-002 step 4b):** review the existing scheduler lease integration and its Redis provider tests; fix only evidence-backed defects within this stage, preserving cancellation and never claiming that non-cooperative work is stopped. **Accept:** scripted-clock tests cover renewal during long work, expiry/loss, cancellation, shutdown and release; two scheduler instances sharing Redis cannot both hold the same live lease in the provider CI job.
 - [ ] **R35.T04 — Public contract and documentation correction (PDR-026.2, .4, .5):** document supported lock providers, renewal capabilities, cooperative cancellation, MaxHold, Memcached's cache-only status, and absence of fencing. Update affected package pages and examples against source/tests. **Accept:** no maintained document claims Memcached locking or fencing; all examples compile or are explicitly illustrative.
 - [x] **R35.T05 — Breaking-change and decision records:** supersede the Memcached portion of AD-002 without erasing its history; record the owner decision and open fencing limitation in `OWNER-DECISIONS.md` and `roadmap/AUDIT.md`; add the removal to `CHANGELOG.md`. **Accept:** the public API removal and its pre-1.0 compatibility rationale are explicit and cross-linked.
-- [ ] **R35.T06 — Independent review, mutation testing and closure:** obtain a fresh-session review of the concurrency-critical diff, run suitable mutation tests, search inbound links before/after doc edits, run `/usr/bin/python3 roadmap/check.py` and full solution verification. **Accept:** review findings are resolved or recorded; mutation results and every command not run are stated honestly; CI is green before the stage is marked done.
+- [ ] **R35.T06 — Fresh-session review, mutation testing and closure:** obtain a review in a fresh session of the concurrency-critical diff, run suitable mutation tests, search inbound links before/after doc edits, run `/usr/bin/python3 roadmap/check.py` and full solution verification. **Accept:** review findings are resolved or recorded; mutation results and every command not run are stated honestly; CI is green before the stage is marked done.
+
+## R35.T02 mutation evidence
+
+Command run from `tests\Naravel.Cache.Tests` with Stryker 5.2.0:
+
+`dotnet stryker --config-file stryker-config.json --target-framework net10.0 --diag --log-to-file --output ..\..\TestResults\Mutation\Cache`
+
+Configured scope: `**/CacheLockLease.cs`, `**/CacheLockLeaseOptions.cs`, and `**/CacheLockExtensions.cs{9417..11559}`; test filter `FullyQualifiedName~CacheLockLeaseTests`; Standard mutation level. Stryker found 30 tests and reported a 69.78% score: 92 killed, 32 survived, 5 timed out among 129 tested mutants; 10 additional mutants had NoCoverage.
+
+Killed boundary mutants: exact-deadline comparison variants at `src/Naravel.Cache/CacheLockLease.cs:76` (`Elapsed() < leaseEnd`), `:178` (`now >= leaseEnd`) and `:288` (`Elapsed() >= confirmedLeaseEnd`); MaxHold decision variants at `:181`, `:186`, `:259` and `:290`; the `Math.Min` cap and arithmetic mutations at `:304`; and removal of the renewal-error reset at `:305`.
+
+Survived mutants (all in `src/Naravel.Cache/CacheLockLease.cs`): line 77 (two constant-condition reason mutations and `leaseEnd < _maxHoldEnd` / `leaseEnd > _maxHoldEnd`); 132 (statement); 174 (statement); 181 (two constant-condition reason mutations and `leaseEnd > _maxHoldEnd`); 182 (statement); 186 (`_refreshable is null && leaseEnd >= _maxHoldEnd`, and `leaseEnd > _maxHoldEnd`); 189 (statement); 253 (statement); 259 (statement, constant-condition reason, `confirmedLeaseEnd > _maxHoldEnd`); 261 (constant-condition renewal-failure reason); 262 (statement); 278 and 279 (statement each); 290 (statement, constant-condition reason, `confirmedLeaseEnd > _maxHoldEnd`); 292 (constant-condition renewal-failure reason); 293 (statement); 299 (statement); 318 (statement); 339 (`completed.IsFaulted` negation); 340 (statement); 351 (`wait < TimeSpan.Zero`, statement). No other configured source file had surviving mutants.
+
+NoCoverage mutants (all in `src/Naravel.Cache/CacheLockLease.cs`): line 77 (two constant-condition reason mutations and `_renewalError is null`); lines 211, 212, 230, 236, 237, 255 and 309 (one statement mutation at each line). No other configured source file had NoCoverage mutants.
+
+Timed-out mutants (all in `src/Naravel.Cache/CacheLockLease.cs`): line 124 (statement); 263 (statement); 326 (statement); 351 (`wait > TimeSpan.Zero` and `!(wait <= TimeSpan.Zero)`).
+
+A code-review subagent reviewed the T02 test diff and reported no significant issues; its specific identity/run was not retained in the available record. The retained record does not establish a fresh-session/different-run review, so it does not satisfy T06; T06 remains open.
+
+Proposed follow-up tests, not implemented: assert the loss reason at the exact MaxHold boundary and distinguish renewal failure from ordinary expiry (survivors at 77, 181, 259, 261, 290, 292); cover synchronous provider exceptions/cancellation and error preservation (NoCoverage at 211-212, 230, 236-237, 309); cover `RefreshAsync` returning false and prove a lost lease cannot be revived (299); exercise disposal/deadline races and late provider completion (253, 255, 262, 278-279, 339-340); and test zero/negative remaining delay behavior (surviving line 351). Review statement-removal mutants individually for an observable contract before adding assertions; do not add tests solely to raise the score.
 
 ## Exit evidence
 
-Record the implementation PR(s), independent review, mutation results, and green CI run(s) in the `ROADMAP.md` status cell. State explicitly that fencing is not implemented and why. Do not mark the stage done while any task or required verification remains open.
+Record the implementation PR(s), fresh-session review, mutation results, and green CI run(s) in the `ROADMAP.md` status cell. State explicitly that fencing is not implemented and why. Do not mark the stage done while any task or required verification remains open.
