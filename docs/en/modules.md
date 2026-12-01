@@ -37,7 +37,7 @@ public sealed class SettingsService(ICacheStore cache)
 }
 ```
 
-Use `ICacheStore` for the default store and `CacheManager` to choose a named store or create a scope. Provider behavior and limitations, including Memcached's cluster-wide `FlushAsync`, are documented in [docs/en/cache.md](cache.md).
+Use `ICacheStore` for the default store and `CacheManager` to choose a named store or create a scope. Provider behavior and limitations, including Memcached's unsupported `FlushAsync` (which throws `NotSupportedException` rather than clearing the cluster), are documented in [docs/en/cache.md](cache.md).
 
 ## Naravel.Queue
 

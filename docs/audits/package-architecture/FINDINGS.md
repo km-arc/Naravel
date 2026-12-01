@@ -74,7 +74,7 @@ Veto status is separate from finding lifecycle status. Related findings remain O
 | MCD-005 | Naravel.Cache.Memcached | P3 | Null nullable-integral values are stored as empty text and cannot be read | OPEN | [Report](reports/05-Naravel.Cache.Memcached.md) |
 
 | MCD-006 | Naravel.Cache.Memcached | P1 | Store-level FlushAsync clears the entire shared Memcached cluster (AV-001) | VERIFIED CLOSED — PR #305 fix (merge `f1efc6f`); full CI [run 44296601517](https://github.com/km-arc/Naravel/actions/runs/44296601517) on PR #305 and [run 44298367304](https://github.com/km-arc/Naravel/actions/runs/44298367304) on `main`; a scope on Memcached was already refused by PR #299 | [Report](reports/05-Naravel.Cache.Memcached.md) |
-| MCD-007 | Naravel.Cache.Memcached | P1 | Memcached lock release can delete a different owner's lock (AV-002) | FIXED — WAITING VERIFICATION — `MemcachedLock` removed under PDR-026 / AD-023 (PR #343 merge `6f56591`; follow-up cleanup and lease regression tests on R35 branch; CI run verification pending) | [Report](reports/05-Naravel.Cache.Memcached.md) |
+| MCD-007 | Naravel.Cache.Memcached | P1 | Memcached lock release could delete a different owner's lock (AV-002) | VERIFIED CLOSED — resolved by provider removal under PDR-026 / AD-023; PR #343 (merge `6f565914c710c90d6383b055034a17cc7361de08`); `CacheManagerIntegrationTests.Redis_and_memcached_provider_registration_adds_configured_names_without_connecting`; main CI [run 45874555721](https://github.com/km-arc/Naravel/actions/runs/45874555721) ran on that merge and succeeded. This does not close AV-002's general stale-holder/fencing risk. | [Report](reports/05-Naravel.Cache.Memcached.md) |
 | MCD-008 | Naravel.Cache.Memcached | P2 | All named Memcached stores are forced onto one server pool (AV-005) | OPEN | [Report](reports/05-Naravel.Cache.Memcached.md) |
 | MCD-009 | Naravel.Cache.Memcached | P2 | Synchronous counter I/O is queued onto the shared ThreadPool (AV-004) | OPEN | [Report](reports/05-Naravel.Cache.Memcached.md) |
 | MCD-010 | Naravel.Cache.Memcached | P2 | Positive sub-second TTLs become no-expiry in Enyim (AV-008) | OPEN | [Report](reports/05-Naravel.Cache.Memcached.md) |
@@ -93,7 +93,7 @@ See [OWNER-DECISIONS.md](OWNER-DECISIONS.md). MCD-011 was intentionally an obser
 
 | Finding | Package | Severity | Summary | State | Evidence |
 |---|---|---:|---|---|---|
-| QUE-001 | Naravel.Queue | P2 | BatchAsync can strand an unreachable, permanently pending batch after partial publish (AV-009) | OPEN | [Report](reports/06-Naravel.Queue.md) |
+| QUE-001 | Naravel.Queue | P2 | BatchAsync can strand an unreachable, permanently pending batch after partial publish (AV-009) | OPEN — DECIDED, NOT IMPLEMENTED (AD-009; exact public API shape still needs owner approval before remediation) | [Report](reports/06-Naravel.Queue.md) |
 | QUE-002 | Naravel.Queue | OBS | Failed-job retry preserves BatchId and can be skipped by a cancelled/terminal batch; owner decision required | OPEN — OWNER DECISION | [Report](reports/06-Naravel.Queue.md) |
 | QUE-003 | Naravel.Queue | OBS | In-memory batch callback failure is not retried although the guide's recovery statement is unqualified | OPEN | [Report](reports/06-Naravel.Queue.md) |
 | QUE-004 | Naravel.Queue | OBS | Empty batches are accepted but have provider-dependent callback behavior | OPEN — OWNER DECISION | [Report](reports/06-Naravel.Queue.md) |
@@ -132,7 +132,7 @@ Owner decision AD-014 is recorded in [OWNER-DECISIONS.md](OWNER-DECISIONS.md) (o
 |---|---|---:|---|---|---|
 | DBQ-001 | Naravel.Queue.Database | P2 | Zero/negative visibility timeout can reclaim a live reservation immediately | VERIFIED CLOSED — PR #313 fix (merge `b491ccc`); full CI [run 44731949132](https://github.com/km-arc/Naravel/actions/runs/44731949132) on PR #313 and [run 44733452713](https://github.com/km-arc/Naravel/actions/runs/44733452713) on `main` | [Report](reports/09-Naravel.Queue.Database.md) |
 | DBQ-002 | Naravel.Queue.Database | P2 | SizeAsync counts reserved/in-flight rows despite the ready+delayed contract | OPEN | [Report](reports/09-Naravel.Queue.Database.md) |
-| DBQ-003 | Naravel.Queue.Database | P2 | DatabaseJobEnqueuer persists a non-Database/default Connection contrary to PDR-023, misrouting chain/retry | OPEN — OWNER DECISION | [Report](reports/09-Naravel.Queue.Database.md) |
+| DBQ-003 | Naravel.Queue.Database | P2 | DatabaseJobEnqueuer persists a non-Database/default Connection contrary to PDR-023, misrouting chain/retry | OPEN — DECIDED, NOT IMPLEMENTED (AD-015; exact registration API shape still needs owner approval before remediation) | [Report](reports/09-Naravel.Queue.Database.md) |
 | DBQ-004 | Naravel.Queue.Database | DOC | SQLite package quickstart omits the required UTC-ticks converter | OPEN | [Report](reports/09-Naravel.Queue.Database.md) |
 | DBQ-005 | Naravel.Queue.Database | OBS | PDR-012 SQL-script implementation record is stale; SQLite-only vs multi-provider DDL scope needs owner confirmation | OPEN — OWNER DECISION | [Report](reports/09-Naravel.Queue.Database.md) |
 
@@ -163,7 +163,7 @@ Owner decision AD-021 is recorded in [OWNER-DECISIONS.md](OWNER-DECISIONS.md). N
 | DBC-001 | Naravel.Database | P2 | JSON-path update of JSON null throws before compilation on SQLite/MySQL/PostgreSQL (AV-014) | OPEN | [Report](reports/17-Naravel.Database.md) |
 | DBC-002 | Naravel.Database | P2 | InsertGetId does not enforce final expanded Raw binding count (AV-015) | OPEN | [Report](reports/17-Naravel.Database.md) |
 | DBC-003 | Naravel.Database | P2 | Direct raw SQL does not reject reserved @pN marker collisions (AV-016) | OPEN | [Report](reports/17-Naravel.Database.md) |
-| DBC-004 | Naravel.Database | P2 | Detached child ExecutionContexts can retain a stale ambient transaction (AV-017) | OPEN — OWNER DECISION | [Report](reports/17-Naravel.Database.md) |
+| DBC-004 | Naravel.Database | P2 | Detached child ExecutionContexts can retain a stale ambient transaction (AV-017) | VERIFIED CLOSED — AD-022 option A; PR #328 (merge `010b0d7eef8f71d87056c1dd11c5138c7299b841`); main CI run `46415126843` on `3107dfb751ede678dabefaf89153c02da1c98dd8` passed. The related regression cases passed in the Database TRX; the database matrix jobs succeeded. | [Report](reports/17-Naravel.Database.md) |
 | DBC-005 | Naravel.Database | P2 | Provider transaction disposal failure can skip owned lease disposal (AV-018) | OPEN | [Report](reports/17-Naravel.Database.md) |
 | DBC-006 | Naravel.Database | OBS | Transaction-bound Connection rejects aliases of the same default connection | OPEN | [Report](reports/17-Naravel.Database.md) |
 | DBC-007 | Naravel.Database | OBS | Multi-statement rollback failure masks the original statement failure | OPEN | [Report](reports/17-Naravel.Database.md) |
@@ -177,7 +177,7 @@ Owner decision AD-021 is recorded in [OWNER-DECISIONS.md](OWNER-DECISIONS.md). N
 
 ## Findings added by the 2026-11-09 remaining-module review
 
-| RQM-001 | Naravel.Queue.RabbitMQ | P1 | Retry/failure acknowledges the original before replacement publication, so a crash can lose the only copy | OPEN | [Report](reports/11-Naravel.Queue.RabbitMQ.md) |
+| RQM-001 | Naravel.Queue.RabbitMQ | P1 | Retry/failure used to acknowledge the original before replacement publication, risking message loss | VERIFIED CLOSED — publish-confirm-before-ack in `ReplaceDeliveryAsync` (commit `ab5b896`, PR #322, merge `b121f50119e271d4649a03d3dc0b91531cd8b1b5`); all seven broker-backed cases passed in main CI run [#45021484416](https://github.com/km-arc/Naravel/actions/runs/45021484416) on that exact merge commit; see the report for every job result | [Report](reports/11-Naravel.Queue.RabbitMQ.md) |
 | RQM-002 | Naravel.Queue.RabbitMQ | P2 | SizeAsync counts ready jobs but omits delayed jobs | OPEN | [Report](reports/11-Naravel.Queue.RabbitMQ.md) |
 | KFK-001 | Naravel.Queue.Kafka | P2 | ConsumeException is returned as an empty queue and can stop StopWhenEmpty workers | OPEN | [Report](reports/12-Naravel.Queue.Kafka.md) |
 | PGN-001 | Naravel.Pagination | OBS | Page result constructors retain caller-owned mutable item lists despite immutable wording | OPEN | [Report](reports/23-Naravel.Pagination.md) |

@@ -33,7 +33,7 @@ No source-level findings were confirmed in the inspected scope. This is not a cl
 
 - Existing tests inspected: `FrequencyTests`, `HostingTests`, `SchedulerTests`..
 - Coverage seen in source: cron/intervals, time zones/DST, weekday and time filters, scopes, failures/hooks, overlap/expiry, one-server selection, host timer, cancellation and shutdown waiting..
-- Gaps: real multi-process Redis/Memcached lock verification; current two-instance unit tests use a shared in-memory lock double.
+- Gaps: real multi-process Redis lock verification; the existing Redis coverage uses two scheduler instances with separate clients in one process. Memcached is cache-only under AD-023 and is not a lock provider.
 - Tests actually run for this review: NONE.
 - Build/restore: NOT RUN.
 - External service/provider integration: NOT RUN.
@@ -48,7 +48,7 @@ README and guide state missed minutes are skipped and one-server mode requires a
 
 No source-level findings confirmed.
 
-Recommended next task: run package tests and a real multi-process Redis or Memcached lock test before claiming deployed cross-process exclusivity. Do not change runtime code in this audit without owner approval.
+Recommended next task: run two separate scheduler processes against shared Redis before claiming process-level cross-instance exclusivity. Do not change runtime code in this audit without owner approval.
 
 ## Plain-language explanation
 
@@ -57,4 +57,4 @@ This package runs named tasks on a schedule and can avoid overlapping runs or ma
 
 ## Provider-scope amendment — 2026-11-26 (R35 / PDR-026)
 
-The original report's reference to Redis/Memcached shared locks is historical. Under AD-023, `Naravel.Cache.Memcached` no longer registers a lock provider; Memcached remains cache-only. `OnOneServer` and scheduler overlap must use Redis or another explicitly registered shared `ICacheLock` provider. PR #343 (merge `6f56591`) implemented the source, docs and test updates; full R35 CI verification is pending.
+The original report's reference to Redis/Memcached shared locks is historical. Under AD-023, `Naravel.Cache.Memcached` no longer registers a lock provider; Memcached remains cache-only. `OnOneServer` and scheduler overlap must use Redis or another explicitly registered shared `ICacheLock` provider. PR #343 (merge `6f56591`) implemented the source, docs and test updates; main CI [run #45874555721](https://github.com/km-arc/Naravel/actions/runs/45874555721) passed at the merge. Independent fresh-session review remains NOT RUN; the later lease mutation job does not mutate scheduler behavior.
