@@ -303,3 +303,7 @@ Memcached arithmetic must never return a wrapped signed `long` or turn a failed 
 ## MCD-008 — Independent Memcached topologies (owner decision, 2026-12-02)
 
 Allow each named Memcached store to use its own normalized server topology. Stores with equal normalized topologies may share one client; differing topologies must use independent clients. Configuration reload retires only the affected topology/client, and each client must be disposed exactly once after dependent stores are retired. R36.1 owns implementation and lifecycle tests.
+
+## FILE-005 — Corrupt File queue records (owner decision, 2026-12-02)
+
+Move unreadable/corrupt pending and expired-reserved records to a discoverable quarantine location instead of silently skipping or allowing them to block healthy polling. Treat JSON `null` as invalid. Use the existing atomic-write/rename pattern for quarantine placement; if same-volume atomic movement cannot be guaranteed for the configured layout, do not claim atomic quarantine and stop for an explicit design revision. Diagnostics may include safe queue/path metadata but must not include payloads or secrets. R36.1 owns implementation and tests.

@@ -107,6 +107,10 @@ The owner selects the typed-exception variant of option A. When batch dispatch h
 
 Register a shared `TimeProvider` through `AddQueue`, respecting a host-provided instance and defaulting to `TimeProvider.System`. Inject it into Queue runtime and provider operations for UTC timestamps, deadlines and delays. Use `GetUtcNow()` for wall-clock timestamps and monotonic timestamps for elapsed time; keep public constructors compatible and add only separately approved overloads where direct construction needs a deterministic test seam. Use controllable-clock tests for retry timing, worker maximum runtime, Kafka polling and provider delay boundaries. This is assigned to R36.1; no runtime behavior changes in this PDR amendment.
 
+## Owner-approved amendment — FILE-005 (2026-12-02)
+
+Corrupt or unreadable pending and expired-reserved records must be discoverable in quarantine and must not silently remain in the active queue or block healthy polling. Treat JSON `null` as malformed. Reuse an atomic same-volume move/rename into a quarantine location; if the actual layout cannot guarantee that operation, stop and revise the design rather than claim atomicity. A diagnostic may identify queue/path and failure category, but must never include record payloads or secrets. Test malformed pending data before valid work, JSON `null`, and malformed expired reservations followed by valid pending work. This operational handling is assigned to R36.1; no public API is authorized.
+
 
 ## Architecture review veto — Naravel.Queue.Memory (2026-11-08)
 
