@@ -68,7 +68,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A as the smallest safe migration compatible with the current synchronous consumer surface, provided startup failure/cancellation and reload behavior are explicitly defined. B is cleaner if async store resolution is acceptable across the framework.
 
-**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; non-blocking for the 0.3.0 tag. The current synchronous `ConnectionMultiplexer.Connect` initialization and first-use resolution remain unchanged. Asynchronous pre-warming, startup failure/cancellation, and reload behavior remain future architecture work.
+**Status:** DECIDED on 2026-12-02: use lazy asynchronous connection establishment per named Redis connection, reached by Cache/Queue through an additive asynchronous resolution API. Preserve PDR-010's single manager-owned multiplexer per named connection and sharing across consumers; do not synchronously connect during registration or ordinary synchronous store resolution. The additive API's exact name/signature and the compatibility behavior of the existing synchronous accessor must be approved in the R36.2 implementation PDR before code. This supersedes the 2026-12-01 post-0.3.0 deferral; no connection behavior has changed yet.
 
 ## AD-005 — Bounded lifecycle for tag-version metadata
 

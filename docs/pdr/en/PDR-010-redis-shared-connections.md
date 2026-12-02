@@ -68,6 +68,10 @@ The owner approved D1 to D4 as recommended on 2026-10-25, after the trade-offs w
 
 On 2026-12-01 the owner deferred changing implicit connection-string retention until after 0.3.0; this does not block the tag. The connection string remains captured in the factory closure for the registry entry's lifetime, including after connection creation. It is not logged or used as the generated connection name; the in-memory retention is nevertheless a limitation and must be stated in the 0.3.0 release notes.
 
+## Owner-approved amendment — AD-004 (2026-12-02)
+
+The owner selects lazy asynchronous connection establishment per named Redis connection, with an additive asynchronous resolution API for Cache/Queue consumers. Preserve one manager-owned multiplexer per named connection and share it across consumers, as this PDR requires; do not create one independent connection per Cache or Queue store. The API's exact name/signature and the compatibility behavior of the existing synchronous accessor remain to be approved before implementation. This replaces synchronous `ConnectionMultiplexer.Connect` during first-use store resolution and supersedes the 2026-12-01 deferral. No runtime behavior is changed by this decision record.
+
 
 ## Architecture review veto — 2026-11-08 (post-Revert revalidation)
 
