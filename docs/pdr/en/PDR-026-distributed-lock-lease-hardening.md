@@ -25,7 +25,7 @@ On 2026-12-01 the owner approved AV-002 Option A for 0.3.0. The cooperative leas
 
 ## Owner-approved amendment — AD-002 step 5 (2026-12-02)
 
-The owner approves an optional `IFencedCacheLock` capability for the Redis and Memory providers. This is additive; `ICacheLock` remains unchanged and custom lock drivers are not required to support fencing. The capability must provide a fencing token that the protected resource can atomically compare and reject when stale. Lease-loss cancellation remains cooperative for resources that do not enforce that check. Before implementation, this PDR must specify the exact interface members, per-lock token lifecycle and the resource-side validation contract; a token alone is not advertised as fencing.
+The owner approves an optional `IFencedCacheLock` capability for the Redis and Memory providers. This is additive; `ICacheLock` remains unchanged and custom lock drivers are not required to support fencing. The capability must provide a fencing token that the protected resource can atomically compare and reject when stale. Lease-loss cancellation remains cooperative for resources that do not enforce that check. This work is scheduled in R36.3; before implementation, an approved PDR must specify the exact interface members, per-lock token lifecycle and the resource-side validation contract. A token alone is not advertised as fencing.
 
 ## Decision
 

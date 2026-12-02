@@ -339,3 +339,11 @@ Disposition only; each real adoption still needs its PDR. `Native` = .NET alread
 - Naravel: Memory and Redis remain supported lock providers; Memcached remains a cache-store provider only. Lease renewal is cooperative and bounded by `MaxHold`; the lost token notifies/cancels cooperative work but is not fencing.
 - Value: remove a provider whose release race can delete another holder's lock, prevent silent weakening to a process-local/fixed lease, and make scheduler overlap behavior testable.
 - Native baseline: `SemaphoreSlim` is process-local and cannot coordinate independent hosts; no built-in .NET primitive supplies the required distributed lease. Fencing is deferred until the protected resource can atomically reject stale tokens.
+
+## R36 — Architecture hardening
+
+- Laravel surface: Cache tags/locks, queue dispatch and size, and file-backed queue records; this stage closes Naravel-specific correctness and lifecycle gaps rather than cloning Laravel internals.
+- Naravel: the owner-selected R36.1 no-new-public-API behavior fixes, R36.2 additive API decisions, and optional resource-side fencing in R36.3, as scoped by [PDR-027](../docs/pdr/en/PDR-027-architecture-hardening.md).
+- Value: prevent ambiguous cache keys, lossy provider boundaries, stranded/corrupt queue work, unbounded metadata and telemetry, and unsafe lease ownership while preserving truthful provider limits.
+- Native baseline: `TimeProvider`, asynchronous .NET APIs, provider-native atomic operations, same-volume file moves, and bounded `System.Diagnostics` instrumentation.
+- API reference: Laravel Cache and Queue APIs are consulted only for the relevant behavior; implementation must follow the approved PDR and current .NET/provider contracts.

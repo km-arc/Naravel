@@ -58,7 +58,7 @@ Example configuration:
 - Memcached cannot flush a key prefix: `FlushAsync` clears the entire configured cluster. Document this destructive scope and direct callers to tag invalidation for scoped removal.
 - Named Memory stores default to their store name as a prefix so the shared `IMemoryCache` does not make their keys overlap.
 - Current implementation: tag version keys are treated as version `0` until the first flush. Reads and writes do not initialize them; flush atomically increments the version. The 2026-12-02 AD-005 amendment below replaces this unbounded-counter lifecycle with expiring random generation tokens.
-- For simplicity and connection-pool efficiency, all configured Memcached stores share one Enyim client and must use the same normalized server list. A different list is rejected at registration instead of silently merging clusters. Server topology changes require a host restart; ordinary store configuration values still reload through Foundation.
+- The original design shared one Enyim client across all configured Memcached stores and rejected differing normalized server lists. The owner-approved MCD-008 amendment below supersedes that topology constraint: each normalized topology gets an independent client group, while equal topologies may share.
 - A null Memcached TTL is passed as zero expiration (the Memcached protocol's no-expiry value), not silently capped at 30 days.
 - Enyim's current client exposes atomic increment/decrement only as synchronous methods. The provider may isolate these calls on the thread pool to preserve the async store contract; document that cancellation can prevent queued work but cannot interrupt a counter operation already in progress.
 - Async I/O APIs accept `CancellationToken`; do not introduce sync-over-async APIs.
@@ -95,11 +95,11 @@ Register a shared `TimeProvider` with Cache DI, defaulting to `TimeProvider.Syst
 
 ## Owner-approved amendment — MCD-003 (2026-12-02)
 
-For the Memcached provider, do not cast an arbitrary unsigned arithmetic result into the signed `long` contract. Detect and surface failed mutations, unsigned results above `long.MaxValue`, and negative stored counters as explicit errors; retain rejection of negative mutation amounts. Preserve the protocol's decrement-underflow floor at zero, and document this as a provider-specific limitation rather than changing the shared contract. R36.1 must test `long.MaxValue + 1`, negative stored values, mutation failures and decrement underflow against a faithful provider seam and a live Memcached service where configured. No public API change is authorized by this decision.
+For the Memcached provider, do not cast an arbitrary unsigned arithmetic result into the signed `long` contract. Detect and surface failed mutations, unsigned results above `long.MaxValue`, and negative stored counters as explicit errors; retain rejection of negative mutation amounts. Preserve the protocol's decrement-underflow floor at zero, and document this as a provider-specific limitation rather than changing the shared contract. The R36 no-new-public-API work package must test `long.MaxValue + 1`, negative stored values, mutation failures and decrement underflow against a faithful provider seam and a live Memcached service where configured. No public API change is authorized by this decision.
 
 ## Owner-approved amendment — MCD-008 (2026-12-02)
 
-Each named Memcached store may use its own normalized server topology. A single client may be shared only among stores whose normalized topology is equal; different topology groups receive separate clients. Client ownership must dispose each client exactly once, and a configuration reload must retire only the affected topology after its dependent stores are no longer in use. R36.1 tests must cover normalized-equal sharing, distinct pools, isolated reload and exactly-once disposal. No public API change is authorized.
+Each named Memcached store may use its own normalized server topology. A single client may be shared only among stores whose normalized topology is equal; different topology groups receive separate clients. Client ownership must dispose each client exactly once, and a configuration reload must retire only the affected topology after its dependent stores are no longer in use. The R36 no-new-public-API work package must cover normalized-equal sharing, distinct pools, isolated reload and exactly-once disposal in its regression tests. No public API change is authorized.
 
 ## Owner-approved amendment — AV-007 / CCH-007 (2026-12-02)
 

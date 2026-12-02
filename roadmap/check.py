@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ROADMAP = ROOT / "ROADMAP.md"
 MATRIX = ROOT / "roadmap" / "PARITY-MATRIX.md"
 STAGES = ROOT / "roadmap" / "stages"
-EXPECTED_IDS = {f"R{i:02}" for i in range(36)}
+EXPECTED_IDS = {f"R{i:02}" for i in range(37)}
 
 def fail(errors: list[str]) -> int:
     for error in errors:
@@ -119,8 +119,19 @@ def main() -> int:
 
     if next_is_none:
         unfinished = [stage for stage, (_, status) in rows.items() if not status.startswith(("DONE", "DECLINED"))]
-        if unfinished:
-            errors.append(f"NEXT is none but these stages are not DONE/DECLINED: {', '.join(unfinished)}")
+        approval_blocked = [
+            stage
+            for stage in unfinished
+            if re.search(r"(?i)^BLOCKED \(awaiting (PDR|GO) approval\)$", rows[stage][1])
+        ]
+        actionable = [stage for stage in unfinished if stage not in approval_blocked]
+        if actionable:
+            errors.append(
+                f"NEXT is none but these stages are not DONE/DECLINED or approval-blocked: {', '.join(actionable)}"
+            )
+        elif approval_blocked:
+            # Keep NEXT unset when every unfinished stage is waiting on owner approval.
+            print(f"NOTICE: NEXT is none; approval-blocked stages: {', '.join(approval_blocked)}")
     if next_id and next_id not in rows:
         errors.append(f"NEXT points to unknown stage {next_id}")
     elif next_id and rows[next_id][1].startswith("DONE"):
