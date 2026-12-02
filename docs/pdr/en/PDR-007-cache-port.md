@@ -57,7 +57,7 @@ Example configuration:
 - Redis values use `System.Text.Json`; memory stores typed objects in process; Memcached passes typed values through Enyim's configured transcoder. Document serialization compatibility and expiration behavior per provider.
 - Memcached cannot flush a key prefix: `FlushAsync` clears the entire configured cluster. Document this destructive scope and direct callers to tag invalidation for scoped removal.
 - Named Memory stores default to their store name as a prefix so the shared `IMemoryCache` does not make their keys overlap.
-- Tag version keys are treated as version `0` until the first flush. Reads and writes do not initialize them, avoiding a race between concurrent first use; flush atomically increments the version.
+- Current implementation: tag version keys are treated as version `0` until the first flush. Reads and writes do not initialize them; flush atomically increments the version. The 2026-12-02 AD-005 amendment below replaces this unbounded-counter lifecycle with expiring random generation tokens.
 - For simplicity and connection-pool efficiency, all configured Memcached stores share one Enyim client and must use the same normalized server list. A different list is rejected at registration instead of silently merging clusters. Server topology changes require a host restart; ordinary store configuration values still reload through Foundation.
 - A null Memcached TTL is passed as zero expiration (the Memcached protocol's no-expiry value), not silently capped at 30 days.
 - Enyim's current client exposes atomic increment/decrement only as synchronous methods. The provider may isolate these calls on the thread pool to preserve the async store contract; document that cancellation can prevent queued work but cannot interrupt a counter operation already in progress.
@@ -83,7 +83,11 @@ The owner approved the PDR on 2026-10-04, including separate `CacheManager` and 
 
 ## Release disposition — AD-005
 
-On 2026-12-01 the owner deferred tag-version metadata reclamation until after 0.3.0; this does not block the 0.3.0 tag. The implementation remains unchanged: each flushed tag can leave a non-expiring version key, so metadata can accumulate; expiring it without a safe lifecycle could make older live tagged values reachable again. The technical reclamation design remains undecided.
+On 2026-12-01 the owner deferred tag-version metadata reclamation until after 0.3.0; this did not block the 0.3.0 tag. The implementation remained unchanged at release: each flushed tag could leave a non-expiring version key, so metadata can accumulate; expiring it without a safe lifecycle could make older live tagged values reachable again.
+
+## Owner-approved amendment — AD-005 (2026-12-02)
+
+The owner chooses option A: require a finite maximum tagged-value lifetime through mandatory `MaxTaggedTtl`, then retain tag-generation state only long enough to outlive every value from the prior generation. Tag versions become random generation tokens rather than unbounded counters; tagged writes refresh the version-key expiry using `MaxTaggedTtl` plus a safety margin. No expired version key may make an invalidated live value reachable. The new setting/API is additive and is scheduled in R36.2. The exact public option shape and behavior for `ttl: null` or a requested TTL beyond the maximum remain to be specified and approved before implementation. The current source still uses non-expiring integer versions; this PDR amendment does not claim that reclamation is implemented.
 
 
 ## Architecture review veto — 2026-11-08 (post-Revert revalidation)

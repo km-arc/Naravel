@@ -81,7 +81,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A if the owner accepts a documented maximum lifetime for tagged entries; otherwise B requires a durable control plane and more operational complexity. A plain TTL on version keys is not acceptable.
 
-**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; does not block the 0.3.0 tag. The technical retention/reclamation design remains undecided. Current behavior is unchanged: flushed tag-version keys have no TTL and can accumulate without bound; blindly expiring them could make old live values reachable again.
+**Status:** DECIDED on 2026-12-02: the owner chooses option A. Tagged writes require a finite maximum lifetime configured through mandatory `MaxTaggedTtl`; tag-version keys use random generation tokens, a retention margin, and sliding refresh on tagged writes so their expiry cannot make still-live values reachable again. This adds configuration/API surface and is moved to R36.2. The exact handling of null or over-limit TTLs and the public option shape must be specified and approved before implementation. The 2026-12-01 deferral was the 0.3.0 release disposition and remains historically correct; the current implementation is unchanged and flushed tag-version keys still have no TTL.
 
 ## AD-006 — TimeProvider injection surface for Cache
 
