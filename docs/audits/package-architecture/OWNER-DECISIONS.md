@@ -111,7 +111,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** a dedicated, dependency-ordered architecture hardening stage, with AV-001 first, AV-002 second, then the P2 items. Do not start runtime fixes until AD-001 through AD-008 are decided where they affect their scope.
 
-**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; does not block the 0.3.0 tag. No new architecture-remediation stage is authorized for this release; the remaining P2 target-architecture findings are not thereby implemented or accepted as production-grade guarantees.
+**Status:** DECIDED on 2026-12-02: create one official stage, R36, for the architecture-hardening work. R36.1 (no new public API), R36.2 (additive/PDR-gated API), and R36.3 (fencing) are work packages within R36, not additional roadmap stages. Keep the existing `NEXT` pointer unchanged while R36 is blocked awaiting PDR-027 approval. This decision schedules work; it does not mark any finding implemented or accept the target-architecture risks.
 
 
 ## AD-009 — Partial batch enqueue failure semantics
