@@ -1,1 +1,2 @@
 #nullable enable
+Naravel.Queue.Redis.RedisQueueDriver.RedisQueueDriver(StackExchange.Redis.IConnectionMultiplexer! mux, System.TimeSpan visibilityTimeout, bool ownsConnection = false, System.TimeProvider? timeProvider = null) -> void

@@ -18,6 +18,7 @@ public static class NaravelRoutingServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
+        services.TryAddSingleton(TimeProvider.System);
         services.AddRouting();
         services.AddDataProtection();
         services.AddOptions<RoutingOptions>();
@@ -26,7 +27,9 @@ public static class NaravelRoutingServiceCollectionExtensions
         services.TryAddSingleton<MiddlewarePipelineFactory>();
         services.TryAddSingleton<IThrottleStore, InProcessThrottleStore>();
         services.TryAddSingleton<ThrottleGuard>();
-        services.TryAddSingleton<SignedUrlService>(sp => new SignedUrlService(sp.GetRequiredService<IDataProtectionProvider>()));
+        services.TryAddSingleton<SignedUrlService>(sp => new SignedUrlService(
+            sp.GetRequiredService<IDataProtectionProvider>(),
+            sp.GetRequiredService<TimeProvider>()));
         services.TryAddSingleton<MaintenanceModeService>();
         services.TryAddSingleton<IUrlGenerator, UrlGenerator>();
         return services;

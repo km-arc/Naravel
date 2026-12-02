@@ -1,4 +1,7 @@
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Naravel.Cache;
 using Naravel.Cache.Stores;
 using Naravel.Cache.Tagging;
@@ -56,6 +59,51 @@ public sealed class CacheStoreTests
         increments.Max().Should().Be(64);
         await Task.Delay(450);
         (await store.ExistsAsync("window")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Memory_increment_expiry_uses_the_injected_time_provider()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var timeProvider = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var store = new MemoryCacheStore("memory", cache, timeProvider: timeProvider);
+
+        (await store.IncrementAsync("window", 1, TimeSpan.FromSeconds(5))).Should().Be(1);
+        timeProvider.Advance(TimeSpan.FromSeconds(6));
+
+        (await store.ExistsAsync("window")).Should().BeFalse();
+        (await store.IncrementAsync("window", 1, TimeSpan.FromSeconds(5))).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Setting_a_value_replaces_increment_expiry_metadata()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var timeProvider = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var store = new MemoryCacheStore("memory", cache, timeProvider: timeProvider);
+        await store.IncrementAsync("window", 1, TimeSpan.FromSeconds(5));
+
+        await store.SetAsync("window", "permanent", null);
+        timeProvider.Advance(TimeSpan.FromSeconds(6));
+
+        (await store.TryGetAsync<string>("window")).Should().Be((true, "permanent"));
+    }
+
+    [Fact]
+    public async Task Cache_registration_uses_a_host_supplied_time_provider()
+    {
+        var timeProvider = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(timeProvider);
+        services.AddNaravelCache(new ConfigurationBuilder().Build());
+        using var provider = services.BuildServiceProvider();
+        var store = provider.GetRequiredService<CacheManager>().Store();
+
+        (await store.IncrementAsync("window", 1, TimeSpan.FromSeconds(5))).Should().Be(1);
+        timeProvider.Advance(TimeSpan.FromSeconds(6));
+
+        (await store.ExistsAsync("window")).Should().BeFalse();
+        (await store.IncrementAsync("window", 1, TimeSpan.FromSeconds(5))).Should().Be(1);
     }
 
     [Fact]

@@ -11,10 +11,16 @@ namespace Naravel.Queue.Database;
 public sealed class DatabaseFailedJobStore<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.NonPublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties)] TContext> : IFailedJobStore where TContext : DbContext
 {
     private readonly IDbContextFactory<TContext> _contextFactory;
+    private readonly TimeProvider _timeProvider;
 
-    /// <summary>Initializes the store with the context factory used to open database contexts.</summary>
-    public DatabaseFailedJobStore(IDbContextFactory<TContext> contextFactory)
-        => _contextFactory = contextFactory;
+    /// <summary>Initializes the store with the context factory and clock used to open and timestamp failed jobs.</summary>
+    /// <param name="contextFactory">Creates the context for each operation.</param>
+    /// <param name="timeProvider">The clock used to record the failed-job time.</param>
+    public DatabaseFailedJobStore(IDbContextFactory<TContext> contextFactory, TimeProvider? timeProvider = null)
+    {
+        _contextFactory = contextFactory;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+    }
 
     /// <inheritdoc />
     public async Task RecordAsync(QueuedMessage message, Exception exception, CancellationToken cancellationToken)
@@ -30,7 +36,7 @@ public sealed class DatabaseFailedJobStore<[DynamicallyAccessedMembers(Dynamical
         message.Error = exception.ToString();
         record.Envelope = QueueEnvelopeJson.Serialize(message);
         record.Error = message.Error;
-        record.FailedAt = DateTimeOffset.UtcNow;
+        record.FailedAt = _timeProvider.GetUtcNow();
         await db.SaveChangesAsync(cancellationToken);
     }
 

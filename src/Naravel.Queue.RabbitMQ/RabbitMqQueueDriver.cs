@@ -50,22 +50,24 @@ public class RabbitMqQueueDriver : IQueueDriver, IAsyncDisposable
     private readonly ConcurrentDictionary<string, Delivery> _deliveries = new();
     private readonly RabbitMqQueueType _queueType;
     private readonly int? _deliveryLimit;
+    private readonly TimeProvider _timeProvider;
     private IConnection? _connection;
 
     /// <summary>Creates a driver that uses classic ready queues.</summary>
-    public RabbitMqQueueDriver(string hostName, int port, string? userName, string? password, string? virtualHost)
-        : this(hostName, port, userName, password, virtualHost, RabbitMqQueueType.Classic, null)
+    public RabbitMqQueueDriver(string hostName, int port, string? userName, string? password, string? virtualHost, TimeProvider? timeProvider = null)
+        : this(hostName, port, userName, password, virtualHost, RabbitMqQueueType.Classic, null, timeProvider)
     {
     }
 
     /// <summary>Creates the driver with an explicit ready-queue type. The delivery limit applies to quorum queues only.</summary>
-    public RabbitMqQueueDriver(string hostName, int port, string? userName, string? password, string? virtualHost, RabbitMqQueueType queueType, int? deliveryLimit)
+    public RabbitMqQueueDriver(string hostName, int port, string? userName, string? password, string? virtualHost, RabbitMqQueueType queueType, int? deliveryLimit, TimeProvider? timeProvider = null)
     {
         if (deliveryLimit is < 1) throw new ArgumentOutOfRangeException(nameof(deliveryLimit), "The delivery limit must be at least 1.");
         if (deliveryLimit is not null && queueType != RabbitMqQueueType.Quorum)
             throw new ArgumentException("A delivery limit needs the quorum queue type.", nameof(deliveryLimit));
         _queueType = queueType;
         _deliveryLimit = deliveryLimit;
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _factory = new ConnectionFactory
         {
             HostName = hostName,
@@ -156,6 +158,10 @@ public class RabbitMqQueueDriver : IQueueDriver, IAsyncDisposable
 
     private async Task PublishAsync(QueuedMessage message, bool confirmed, CancellationToken cancellationToken)
     {
+        var now = _timeProvider.GetUtcNow();
+        if (message.CreatedAt == default) message.CreatedAt = now;
+        if (message.AvailableAt == default) message.AvailableAt = now;
+
         await using var channel = await OpenChannelAsync(cancellationToken, confirmed);
         await EnsureTopologyAsync(channel, message.Queue, cancellationToken);
         var body = Encoding.UTF8.GetBytes(QueueEnvelopeJson.Serialize(message));
@@ -166,7 +172,7 @@ public class RabbitMqQueueDriver : IQueueDriver, IAsyncDisposable
             Priority = (byte)Math.Clamp(message.Priority, 0, 9)
         };
 
-        var delay = message.AvailableAt - DateTimeOffset.UtcNow;
+        var delay = message.AvailableAt - now;
         if (delay > TimeSpan.Zero)
             properties.Expiration = ((long)delay.TotalMilliseconds).ToString();
 
@@ -194,7 +200,7 @@ public class RabbitMqQueueDriver : IQueueDriver, IAsyncDisposable
             }
 
             var message = QueueEnvelopeJson.Deserialize(Encoding.UTF8.GetString(result.Body.Span))!;
-            message.ReservedAt = DateTimeOffset.UtcNow;
+            message.ReservedAt = _timeProvider.GetUtcNow();
             _deliveries[message.Id] = new Delivery(channel, result.DeliveryTag);
             return message;
         }
@@ -253,7 +259,7 @@ public class RabbitMqQueueDriver : IQueueDriver, IAsyncDisposable
         // original delivery. If the process stops, or the publish fails, before the acknowledgement, the broker
         // requeues the original: the job can then run twice, but it is never lost.
         message.ReservedAt = null;
-        message.AvailableAt = DateTimeOffset.UtcNow + delay;
+        message.AvailableAt = _timeProvider.GetUtcNow() + delay;
         await ReplaceDeliveryAsync(message, () => PublishAsync(message, confirmed: true, cancellationToken), cancellationToken);
     }
 
@@ -305,7 +311,7 @@ public static class ServiceCollectionExtensions
     /// its acknowledgement stays on the channel that fetched it.
     /// </summary>
     public static IServiceCollection AddRabbitMqDriver(this IServiceCollection services, IConfiguration configuration, string sectionName = "NaravelQueue")
-        => services.AddQueueDriver(configuration, "rabbitmq", (_, store) =>
+        => services.AddQueueDriver(configuration, "rabbitmq", (provider, store) =>
         {
             var host = store.GetOrDefault("HostName", "localhost");
             var port = int.Parse(store.GetOrDefault("Port", "5672"));
@@ -314,6 +320,6 @@ public static class ServiceCollectionExtensions
             var vhost = store["VirtualHost"];
             var type = Enum.Parse<RabbitMqQueueType>(store.GetOrDefault("QueueType", "Classic"), ignoreCase: true);
             int? limit = int.TryParse(store["DeliveryLimit"], out var parsed) ? parsed : null;
-            return new RabbitMqQueueDriver(host, port, user, pass, vhost, type, limit);
+            return new RabbitMqQueueDriver(host, port, user, pass, vhost, type, limit, provider.GetRequiredService<TimeProvider>());
         }, sectionName);
 }

@@ -20,20 +20,23 @@ public class JobDispatcher : IJobDispatcher, IJobMessageFactory
     private readonly IJobTypeRegistry _jobTypes;
     private readonly IBatchRepository _batchRepository;
     private readonly IUniqueJobGate? _uniqueGate;
+    private readonly TimeProvider _timeProvider;
 
-    /// <summary>Initializes a new instance of the <see cref="JobDispatcher"/> class from the queue manager, serializer, job type registry, batch repository and optional unique-job gate.</summary>
+    /// <summary>Initializes a new instance of the <see cref="JobDispatcher"/> class from the queue manager, serializer, job type registry, batch repository, clock and optional unique-job gate.</summary>
     public JobDispatcher(
         QueueManager manager,
         IJobSerializer serializer,
         IJobTypeRegistry jobTypes,
         IBatchRepository batchRepository,
-        IUniqueJobGate? uniqueGate = null)
+        IUniqueJobGate? uniqueGate = null,
+        TimeProvider? timeProvider = null)
     {
         _uniqueGate = uniqueGate;
         _manager = manager;
         _serializer = serializer;
         _jobTypes = jobTypes;
         _batchRepository = batchRepository;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     /// <inheritdoc />
@@ -176,7 +179,8 @@ public class JobDispatcher : IJobDispatcher, IJobMessageFactory
             Connection = options.Connection ?? _manager.DefaultConnectionName,
             Queue = options.Queue ?? "default",
             MaxAttempts = options.MaxAttempts ?? (job as Job)?.MaxAttempts ?? 3,
-            AvailableAt = options.ResolveAvailableAt(),
+            CreatedAt = _timeProvider.GetUtcNow(),
+            AvailableAt = options.ResolveAvailableAt(_timeProvider),
             Priority = options.Priority,
             TraceParent = Activity.Current?.Id,
             TraceState = Activity.Current?.TraceStateString

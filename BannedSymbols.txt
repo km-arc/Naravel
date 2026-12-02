@@ -1,0 +1,9 @@
+P:System.DateTime.Now|Use an injected TimeProvider and GetLocalNow().
+P:System.DateTime.UtcNow|Use an injected TimeProvider and GetUtcNow().
+P:System.DateTimeOffset.Now|Use an injected TimeProvider and GetLocalNow().
+P:System.DateTimeOffset.UtcNow|Use an injected TimeProvider and GetUtcNow().
+T:System.Diagnostics.Stopwatch|Use an injected TimeProvider for elapsed-time measurement.
+M:System.Threading.Tasks.Task.Delay(System.Int32)|Use Task.Delay with a TimeProvider.
+M:System.Threading.Tasks.Task.Delay(System.Int32,System.Threading.CancellationToken)|Use Task.Delay with a TimeProvider.
+M:System.Threading.Tasks.Task.Delay(System.TimeSpan)|Use Task.Delay with a TimeProvider.
+M:System.Threading.Tasks.Task.Delay(System.TimeSpan,System.Threading.CancellationToken)|Use Task.Delay with a TimeProvider.

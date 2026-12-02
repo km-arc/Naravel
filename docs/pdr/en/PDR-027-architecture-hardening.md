@@ -20,17 +20,55 @@ public API baselines, package metadata and provider registration. The four order
 
 ## R36.1 — Foundations
 
-No breaking public API changes. Additive optional configuration is allowed; document it in XML and
-`PublicAPI.Unshipped.txt`.
+Owner-approved constructor-signature breaks are allowed for this stage; do not retain compatibility overloads or
+`[Obsolete]` shims. Any new public members still require XML documentation and `PublicAPI.Unshipped.txt`.
 
 1. **AD-006 / AD-012 — TimeProvider:** register shared Cache and Queue services, respect a host-supplied provider, and
-   default to `TimeProvider.System`. Inject into time-dependent operations. Use `GetUtcNow()` for wall-clock values and
-   monotonic timestamps for elapsed time. Preserve existing constructors.
+   default to `TimeProvider.System`. Every time-dependent Cache and Queue class takes `TimeProvider` as a constructor
+   dependency resolved from DI. Use `GetUtcNow()` for wall-clock values, `GetTimestamp()`/`GetElapsedTime()` for elapsed
+   time, `CreateTimer` for timers, and `Task.Delay(delay, timeProvider, ct)` for delays. Remove clock properties from
+   module options. The stricter R36.1 implementation instruction supersedes the earlier plan to preserve concrete
+   public constructors: changed constructor signatures are intentional 0.4.0 breaking changes, with no compatibility
+   overloads or `[Obsolete]` shims. Move affected signatures from the shipped baseline to Unshipped under the
+   owner-approved pre-1.0 change and record the baseline change in the audit.
+   Static Cache lock-wait extensions cannot receive a constructor dependency, so they accept an optional
+   `TimeProvider` parameter and default to `TimeProvider.System`.
+   A directly pushed `QueuedMessage` gets default `CreatedAt` and `AvailableAt` values from the driver's provider;
+   explicitly supplied timestamps remain unchanged.
+   Add `Microsoft.CodeAnalysis.BannedApiAnalyzers` and a repository `BannedSymbols.txt` as a development-only
+   dependency, with RS0030 treated as an error for library projects. The rules prohibit direct wall-clock APIs,
+   `Stopwatch`, and `Task.Delay` overloads without `TimeProvider`. Because the analyzer is enabled for every project
+   under `src/`, replace existing violations across `src/`, not just Cache and Queue; inject `TimeProvider` into
+   additional modules where their production logic needs wall-clock or elapsed-time behavior. Use
+   `Microsoft.Extensions.TimeProvider.Testing` only in focused test projects for deterministic expiry/delay tests.
+   `MemoryCacheStore` uses the provider for counter-window expiry decisions; physical cleanup follows the relative
+   expiration behavior of the native `IMemoryCache`.
 2. **AD-004 — Redis initialization:** use an internal `Lazy<Task<IConnectionMultiplexer>>` in Redis-backed stores and
    drivers and await it in async operations. Preserve the manager-owned shared multiplexer per named connection. Discard
    faulted or cancelled tasks so a later call retries. Do not add `GetStoreAsync` or another public async resolution
    API. Use Foundation's existing async registry factory and `Manager.DriverAsync` internally. Add `ConnectOnStartup`
-   warm-up (default `true`) and `FailFast` (default `false`); define startup failure and cancellation behavior.
+   warm-up (default `true`) and `FailFastOnStartup` (default `false`); define startup failure and cancellation behavior.
+   Remove `Task.Run` around Memcached increment/decrement. Use the pinned client’s native async counter APIs if present;
+   otherwise evaluate and record genuinely non-blocking alternatives, including dependency replacement, before choosing
+   or swapping the client. A synchronous network call on a thread-pool thread is not an acceptable fallback.
+   **Memcached evaluation and choice (before dependency change):** the pinned `EnyimMemcachedCore` 3.5.2
+   `IMemcachedClient` source has synchronous `Increment`/`Decrement` only, so it cannot satisfy this contract. A custom
+   asynchronous protocol implementation would duplicate topology, authentication, and wire-protocol maintenance;
+   it is rejected. `MemcachedSharp` 1.1.0 exposes async counters and is Apache-2.0, but its NuGet package dates to
+   2014, its repository has had no push since 2017, and its small standalone API is a poor fit for this provider;
+   it is rejected. `Smith.AsyncMemcachedClient` 0.7.5 is a legacy CodePlex-era package and is also rejected.
+   Select `VIEApps.Enyim.Caching` 10.10.2609.2: its `IMemcachedClient` exposes native `IncrementAsync` and
+   `DecrementAsync`, preserves the Enyim API family and its server-pool/authentication model, and targets
+   .NET Standard 2.0 with Microsoft.Extensions 10.0 dependencies. Its source license is Apache-2.0. The NuGet package
+   was published 2026-09-09 and its repository had active commits in 2026; it is not NuGet-verified and is maintained
+   by a small upstream organization, so maintenance continuity remains a dependency risk. It adds transitive
+   `Microsoft.IO.RecyclableMemoryStream`, `MsgPack.Cli`, and Newtonsoft BSON packages. This trade-off is accepted for
+   0.4.0 to retain truly asynchronous counter I/O without maintaining a private protocol client.
+   Evidence: [VIEApps package metadata](https://api.nuget.org/v3-flatcontainer/vieapps.enyim.caching/10.10.2609.2/vieapps.enyim.caching.nuspec),
+   [VIEApps async client API](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/IMemcachedClient.cs),
+   [VIEApps license](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/LICENSE.md),
+   [MemcachedSharp metadata](https://api.nuget.org/v3/registration5-semver1/memcachedsharp/1.1.0.json),
+   and [MemcachedSharp repository activity](https://api.github.com/repos/bcuff/MemcachedSharp).
 3. **AD-007 — Redis secret retention:** resolve Redis settings from `IOptionsMonitor` at connect/reconnect time, build
    `ConfigurationOptions`, and avoid retaining a separate raw connection string in a registry closure. Credentials
    necessarily remain in process memory through the multiplexer/configuration provider. This is low priority; if not
@@ -101,8 +139,9 @@ compatibility path. This is a deliberate 0.4.0 breaking change under OD-09.
 OD-09 permits breaking changes on the 0.x line when recorded in `CHANGELOG.md`. R36 is planned for 0.4.0: describe
 breaking changes and migration steps in `docs/migration/0.3-to-0.4.md`; do not present planned behavior as already
 shipped. Each implementation must update the relevant English guide, NuGet package page, XML documentation and
-unshipped API baseline. Do not edit shipped API baselines to make analyzers pass. No new dependency is approved unless
-an accepted PDR explicitly authorizes it.
+unshipped API baseline. The owner-approved R36.1 constructor breaks require removing only the superseded signatures
+from the shipped baselines and recording that exception in `roadmap/AUDIT.md`; do not otherwise edit shipped entries
+to make analyzers pass. No new dependency is approved unless an accepted PDR explicitly authorizes it.
 
 Tests must prove observable contracts, including shared cross-driver behavior, failure paths, reloads, cancellation,
 and provider limitations. Never log payloads, secrets, keys or owner tokens.
@@ -121,6 +160,7 @@ and provider limitations. Never log payloads, secrets, keys or owner tokens.
 
 ## Approval
 
-The owner approved PDR-027 and the R36 plan on 2026-12-02, including the amendments in this record. No additional
-PDR approval gate remains for R36.1–R36.4. This approval does not authorize pushing, PR creation, version changes,
-tagging or publishing as part of this documentation-only planning pass.
+The owner approved PDR-027 and the R36 plan on 2026-12-02, including the amendments in this record. The owner’s
+R36.1 implementation instruction also authorizes the development-only banned-API analyzer and test-only
+`Microsoft.Extensions.TimeProvider.Testing` dependency described above. No additional PDR approval gate remains for
+R36.1–R36.4. This approval does not authorize pushing, PR creation, version changes, tagging or publishing.

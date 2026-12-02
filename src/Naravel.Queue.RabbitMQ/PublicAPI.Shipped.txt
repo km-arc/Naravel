@@ -5,7 +5,6 @@ Naravel.Queue.RabbitMQ.RabbitMqQueueDriver.DisposeAsync() -> System.Threading.Ta
 Naravel.Queue.RabbitMQ.RabbitMqQueueDriver.FailAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Naravel.Queue.RabbitMQ.RabbitMqQueueDriver.PopAsync(string! queue, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Naravel.Queue.Drivers.QueuedMessage?>!
 Naravel.Queue.RabbitMQ.RabbitMqQueueDriver.PushAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-Naravel.Queue.RabbitMQ.RabbitMqQueueDriver.RabbitMqQueueDriver(string! hostName, int port, string? userName, string? password, string? virtualHost) -> void
 Naravel.Queue.RabbitMQ.RabbitMqQueueDriver.ReleaseAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.TimeSpan delay, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Naravel.Queue.RabbitMQ.RabbitMqQueueDriver.SizeAsync(string! queue, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
 Naravel.Queue.RabbitMQ.ServiceCollectionExtensions
@@ -13,4 +12,3 @@ static Naravel.Queue.RabbitMQ.ServiceCollectionExtensions.AddRabbitMqDriver(this
 Naravel.Queue.RabbitMQ.RabbitMqQueueType
 Naravel.Queue.RabbitMQ.RabbitMqQueueType.Classic = 0 -> Naravel.Queue.RabbitMQ.RabbitMqQueueType
 Naravel.Queue.RabbitMQ.RabbitMqQueueType.Quorum = 1 -> Naravel.Queue.RabbitMQ.RabbitMqQueueType
-Naravel.Queue.RabbitMQ.RabbitMqQueueDriver.RabbitMqQueueDriver(string! hostName, int port, string? userName, string? password, string? virtualHost, Naravel.Queue.RabbitMQ.RabbitMqQueueType queueType, int? deliveryLimit) -> void

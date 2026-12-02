@@ -15,17 +15,19 @@ namespace Naravel.Queue.Database;
 public class DatabaseQueueDriver<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.NonPublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties)] TContext> : IQueueDriver where TContext : DbContext
 {
     private readonly IDbContextFactory<TContext> _contextFactory;
+    private readonly TimeProvider _timeProvider;
 
     private readonly TimeSpan _visibilityTimeout;
     /// <inheritdoc />
     public TimeSpan? VisibilityTimeout => _visibilityTimeout;
 
-    /// <summary>Initializes the driver with a context factory and an optional visibility timeout (default five minutes).</summary>
+    /// <summary>Initializes the driver with a context factory, clock and optional visibility timeout (default five minutes).</summary>
     /// <param name="contextFactory">Creates the context for each operation.</param>
+    /// <param name="timeProvider">The clock used for queue availability and reservation timestamps.</param>
     /// <param name="visibilityTimeout">How long a popped job stays reserved before it can be reclaimed; five minutes when omitted. It must be greater than zero:
     /// with zero or a negative value every reservation would count as stale at once, and a second worker could take a job while the first still runs it.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="visibilityTimeout"/> is zero or negative.</exception>
-    public DatabaseQueueDriver(IDbContextFactory<TContext> contextFactory, TimeSpan? visibilityTimeout = null)
+    public DatabaseQueueDriver(IDbContextFactory<TContext> contextFactory, TimeSpan? visibilityTimeout = null, TimeProvider? timeProvider = null)
     {
         var timeout = visibilityTimeout ?? TimeSpan.FromMinutes(5);
         if (timeout <= TimeSpan.Zero)
@@ -33,12 +35,17 @@ public class DatabaseQueueDriver<[DynamicallyAccessedMembers(DynamicallyAccessed
                 nameof(visibilityTimeout), visibilityTimeout, "The visibility timeout must be greater than zero.");
 
         _contextFactory = contextFactory;
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _visibilityTimeout = timeout;
     }
 
     /// <inheritdoc />
     public async Task PushAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
+        var now = _timeProvider.GetUtcNow();
+        if (message.CreatedAt == default) message.CreatedAt = now;
+        if (message.AvailableAt == default) message.AvailableAt = now;
+
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
         db.Set<JobRecord>().Add(JobRecordMapper.ToRecord(message));
         await db.SaveChangesAsync(cancellationToken);
@@ -48,7 +55,7 @@ public class DatabaseQueueDriver<[DynamicallyAccessedMembers(DynamicallyAccessed
     public async Task<QueuedMessage?> PopAsync(string queue, CancellationToken cancellationToken = default)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
-        var now = DateTimeOffset.UtcNow;
+        var now = _timeProvider.GetUtcNow();
 
         // Jobs reserved by a worker that most likely crashed become available again after the visibility timeout.
         var staleBefore = now - _visibilityTimeout;
@@ -99,7 +106,7 @@ public class DatabaseQueueDriver<[DynamicallyAccessedMembers(DynamicallyAccessed
     public async Task ReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken = default)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
-        var availableAt = DateTimeOffset.UtcNow + delay;
+        var availableAt = _timeProvider.GetUtcNow() + delay;
         await Owned(db, message)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(j => j.ReservedAt, (DateTimeOffset?)null)
@@ -119,7 +126,7 @@ public class DatabaseQueueDriver<[DynamicallyAccessedMembers(DynamicallyAccessed
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var rows = await Owned(db, message)
             .ExecuteUpdateAsync(s => s
-                .SetProperty(j => j.FailedAt, DateTimeOffset.UtcNow)
+                .SetProperty(j => j.FailedAt, _timeProvider.GetUtcNow())
                 .SetProperty(j => j.ReservationId, (string?)null)
                 .SetProperty(j => j.Attempts, message.Attempts)
                 .SetProperty(j => j.Error, message.Error), cancellationToken);

@@ -16,6 +16,7 @@ public sealed class EventDispatcher : IEventDispatcher
 {
     private readonly IServiceProvider _provider;
     private readonly IEventListenerInvoker _listenerInvoker;
+    private readonly TimeProvider _timeProvider;
     private readonly ConcurrentDictionary<Type, Lazy<object>> _listenerPlans = new();
     private readonly Dictionary<Type, List<Subscription>> _subscriptions = new();
     private readonly object _subscriptionGate = new();
@@ -23,12 +24,13 @@ public sealed class EventDispatcher : IEventDispatcher
     /// <summary>
     /// Creates the scoped dispatcher using the current DI scope and configured listener invoker.
     /// </summary>
-    public EventDispatcher(IServiceProvider provider, IEventListenerInvoker listenerInvoker)
+    public EventDispatcher(IServiceProvider provider, IEventListenerInvoker listenerInvoker, TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(listenerInvoker);
         _provider = provider;
         _listenerInvoker = listenerInvoker;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     /// <inheritdoc />
@@ -58,7 +60,7 @@ public sealed class EventDispatcher : IEventDispatcher
         ArgumentNullException.ThrowIfNull(evt);
 
         using var activity = EventTelemetry.ActivitySource.StartActivity("events.dispatch", ActivityKind.Internal);
-        var startedAt = Stopwatch.GetTimestamp();
+        var startedAt = _timeProvider.GetTimestamp();
         var completed = false;
         var context = new EventDispatchContext();
         try
@@ -99,7 +101,7 @@ public sealed class EventDispatcher : IEventDispatcher
         }
         finally
         {
-            EventTelemetry.DispatchDuration.Record(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
+            EventTelemetry.DispatchDuration.Record(_timeProvider.GetElapsedTime(startedAt).TotalMilliseconds);
             if (completed)
             {
                 activity?.SetStatus(ActivityStatusCode.Ok);

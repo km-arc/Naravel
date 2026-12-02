@@ -23,14 +23,17 @@ public sealed class CacheRateLimiter : IRateLimiter
 {
     private readonly CacheManager _cacheManager;
     private readonly string? _storeName;
+    private readonly TimeProvider _timeProvider;
 
     /// <summary>Creates a rate limiter that uses the given cache manager and an optional named store.</summary>
     /// <param name="cacheManager">The cache manager that resolves the store that holds the counters.</param>
     /// <param name="lockManager">Not used. The limiter no longer takes a lock, so this argument is ignored; it stays so that code that creates the limiter keeps compiling.</param>
     /// <param name="storeName">The named store, or <see langword="null"/> for the default store.</param>
-    public CacheRateLimiter(CacheManager cacheManager, LockManager lockManager, string? storeName = null)
+    /// <param name="timeProvider">The clock used to calculate retry windows and elapsed time.</param>
+    public CacheRateLimiter(CacheManager cacheManager, LockManager lockManager, string? storeName = null, TimeProvider? timeProvider = null)
     {
         _ = lockManager;
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _cacheManager = cacheManager;
         _storeName = storeName;
     }
@@ -49,7 +52,7 @@ public sealed class CacheRateLimiter : IRateLimiter
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);
         cancellationToken.ThrowIfCancellationRequested();
 
-        var startedAt = Stopwatch.GetTimestamp();
+        var startedAt = _timeProvider.GetTimestamp();
         using var activity = CacheTelemetry.ActivitySource.StartActivity("cache.rate_limit.attempt", ActivityKind.Client);
         activity?.SetTag("naravel.cache.rate_limiter", limiter);
         var keys = BuildKeys(limiter, subjectKey);
@@ -58,8 +61,8 @@ public sealed class CacheRateLimiter : IRateLimiter
         // The whole decision is this one atomic call. The window is the lifetime of the counter and is applied only when the call creates the counter,
         // so a later attempt, admitted or rejected, never slides the end of the window. Every attempt receives its own count.
         var current = await store.IncrementAsync(keys.Count, 1, window, cancellationToken).ConfigureAwait(false);
-        var windowStart = await WindowStartAsync(store, keys.StartedAt, current, window, cancellationToken).ConfigureAwait(false);
-        var retryAfter = NonNegative(windowStart + window - DateTimeOffset.UtcNow);
+        var windowStart = await WindowStartAsync(store, keys.StartedAt, current, window, _timeProvider, cancellationToken).ConfigureAwait(false);
+        var retryAfter = NonNegative(windowStart + window - _timeProvider.GetUtcNow());
 
         var decision = current <= maxAttempts
             ? new RateLimitDecision(true, maxAttempts - current, retryAfter)
@@ -69,7 +72,7 @@ public sealed class CacheRateLimiter : IRateLimiter
         var tags = new TagList { { "limiter", limiter }, { "outcome", outcome } };
         if (decision.Allowed) CacheTelemetry.Allowed.Add(1, tags);
         else CacheTelemetry.Rejected.Add(1, tags);
-        CacheTelemetry.Duration.Record(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, tags);
+        CacheTelemetry.Duration.Record(_timeProvider.GetElapsedTime(startedAt).TotalMilliseconds, tags);
         activity?.SetTag("naravel.cache.outcome", outcome);
         return decision;
     }
@@ -94,9 +97,10 @@ public sealed class CacheRateLimiter : IRateLimiter
         string startedKey,
         long current,
         TimeSpan window,
+        TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = timeProvider.GetUtcNow();
         if (current > 1)
         {
             var (found, startedAtTicks) = await store.TryGetAsync<long>(startedKey, cancellationToken).ConfigureAwait(false);

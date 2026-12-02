@@ -1,1 +1,2 @@
 #nullable enable
+Naravel.Queue.Kafka.KafkaQueueDriver.KafkaQueueDriver(string! bootstrapServers, string! groupId, System.TimeProvider? timeProvider = null) -> void

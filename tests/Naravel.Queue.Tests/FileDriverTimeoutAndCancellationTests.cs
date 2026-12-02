@@ -147,7 +147,14 @@ public sealed class FileDriverSizeCancellationTests : IDisposable
         await cancelledPush.Should().ThrowAsync<OperationCanceledException>();
         Directory.EnumerateFiles(pendingDir, "*.tmp").Should().BeEmpty();
 
-        var collidingMessage = new QueuedMessage { Queue = "emails", JobType = "x", Payload = "{}", Priority = 5 };
+        var collidingMessage = new QueuedMessage
+        {
+            Queue = "emails",
+            JobType = "x",
+            Payload = "{}",
+            Priority = 5,
+            AvailableAt = DateTimeOffset.UnixEpoch
+        };
         var expectedName = $"4_{collidingMessage.AvailableAt.UtcTicks:D20}_{collidingMessage.Id}.json";
         Directory.CreateDirectory(Path.Combine(pendingDir, expectedName));
 

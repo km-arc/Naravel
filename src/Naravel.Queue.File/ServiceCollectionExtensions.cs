@@ -19,7 +19,7 @@ public static class ServiceCollectionExtensions
     /// <see cref="FormatException"/>, as before.
     /// </exception>
     public static IServiceCollection AddFileDriver(this IServiceCollection services, IConfiguration configuration, string sectionName = "NaravelQueue")
-        => services.AddQueueDriver(configuration, "file", (_, store) =>
+        => services.AddQueueDriver(configuration, "file", (provider, store) =>
         {
             var path = store.GetOrDefault("Path", Path.Combine("storage", "netqueue", store.Key));
             var configured = store.GetOrDefault("VisibilityTimeoutSeconds", "300");
@@ -28,6 +28,6 @@ public static class ServiceCollectionExtensions
                 throw new InvalidOperationException(
                     $"The File queue store '{store.Key}' has VisibilityTimeoutSeconds '{configured}', which is not greater than zero. " +
                     "Set it above the longest job; the default is 300.");
-            return new FileQueueDriver(path, TimeSpan.FromSeconds(visibilitySeconds));
+            return new FileQueueDriver(path, TimeSpan.FromSeconds(visibilitySeconds), provider.GetRequiredService<TimeProvider>());
         }, sectionName);
 }

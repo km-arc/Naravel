@@ -34,10 +34,10 @@ public class DispatchOptions
     /// <summary>Higher priority jobs (0-9) are dequeued before lower ones on the same queue, where supported by the driver.</summary>
     public DispatchOptions WithPriority(int priority) { Priority = Math.Clamp(priority, 0, 9); return this; }
 
-    internal DateTimeOffset ResolveAvailableAt()
+    internal DateTimeOffset ResolveAvailableAt(TimeProvider timeProvider)
     {
         if (At.HasValue) return At.Value;
-        if (Delay.HasValue) return DateTimeOffset.UtcNow + Delay.Value;
-        return DateTimeOffset.UtcNow;
+        var now = timeProvider.GetUtcNow();
+        return Delay.HasValue ? now + Delay.Value : now;
     }
 }

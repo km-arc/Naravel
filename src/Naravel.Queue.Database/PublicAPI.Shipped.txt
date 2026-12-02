@@ -10,14 +10,12 @@ Naravel.Queue.Database.DatabaseBatchRepository<TContext>.MarkJobFailedAsync(stri
 Naravel.Queue.Database.DatabaseBatchRepository<TContext>.RegisterAsync(Naravel.Queue.Batching.QueueBatch! batch, Naravel.Queue.Batching.BatchOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Naravel.Queue.Database.DatabaseBatchRepository<TContext>.ResumePendingCallbacksAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Naravel.Queue.Database.DatabaseFailedJobStore<TContext>
-Naravel.Queue.Database.DatabaseFailedJobStore<TContext>.DatabaseFailedJobStore(Microsoft.EntityFrameworkCore.IDbContextFactory<TContext!>! contextFactory) -> void
 Naravel.Queue.Database.DatabaseFailedJobStore<TContext>.FlushAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
 Naravel.Queue.Database.DatabaseFailedJobStore<TContext>.ForgetAsync(string! id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Naravel.Queue.Database.DatabaseFailedJobStore<TContext>.ListAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Naravel.Queue.Drivers.QueuedMessage!>!>!
 Naravel.Queue.Database.DatabaseFailedJobStore<TContext>.RecordAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Exception! exception, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Naravel.Queue.Database.DatabaseQueueDriver<TContext>
 Naravel.Queue.Database.DatabaseQueueDriver<TContext>.AckAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-Naravel.Queue.Database.DatabaseQueueDriver<TContext>.DatabaseQueueDriver(Microsoft.EntityFrameworkCore.IDbContextFactory<TContext!>! contextFactory, System.TimeSpan? visibilityTimeout = null) -> void
 Naravel.Queue.Database.DatabaseQueueDriver<TContext>.FailAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Naravel.Queue.Database.DatabaseQueueDriver<TContext>.TryFailAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
 Naravel.Queue.Database.DatabaseQueueDriver<TContext>.PopAsync(string! queue, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Naravel.Queue.Drivers.QueuedMessage?>!

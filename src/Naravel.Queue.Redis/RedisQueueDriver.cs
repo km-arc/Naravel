@@ -32,12 +32,14 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
 {
     private readonly bool _ownsConnection;
     private readonly IConnectionMultiplexer _mux;
+    private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _visibilityTimeout;
     /// <inheritdoc />
     public TimeSpan? VisibilityTimeout => _visibilityTimeout;
 
     /// <summary>Creates the driver.</summary>
     /// <param name="mux">The Redis connection.</param>
+    /// <param name="timeProvider">The clock used for queue availability and reservation timestamps.</param>
     /// <param name="visibilityTimeout">How long a popped message stays reserved before it can be reclaimed. It must be greater than zero: with zero or a negative value
     /// every reservation would count as expired at once, and a second worker could take a message while the first still runs it.</param>
     /// <param name="ownsConnection">
@@ -46,7 +48,7 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     /// </param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="visibilityTimeout"/> is zero or negative. No driver is created, so <paramref name="mux"/> is not
     /// disposed even when <paramref name="ownsConnection"/> is <see langword="true"/>; the caller still owns it.</exception>
-    public RedisQueueDriver(IConnectionMultiplexer mux, TimeSpan visibilityTimeout, bool ownsConnection = false)
+    public RedisQueueDriver(IConnectionMultiplexer mux, TimeSpan visibilityTimeout, bool ownsConnection = false, TimeProvider? timeProvider = null)
     {
         if (visibilityTimeout <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(
@@ -54,6 +56,7 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
 
         _ownsConnection = ownsConnection;
         _mux = mux;
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _visibilityTimeout = visibilityTimeout;
     }
 
@@ -182,8 +185,12 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     public async Task PushAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var now = _timeProvider.GetUtcNow();
+        if (message.CreatedAt == default) message.CreatedAt = now;
+        if (message.AvailableAt == default) message.AvailableAt = now;
+
         var db = Db;
-        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var nowMs = now.ToUnixTimeMilliseconds();
         await db.ScriptEvaluateAsync(PushScript,
             [MessagesKey(message.Queue), DelayedKey(message.Queue), ReadyKey(message.Queue, message.Priority)],
             [message.Id, QueueEnvelopeJson.Serialize(message), message.AvailableAt.ToUnixTimeMilliseconds(), nowMs]);
@@ -194,12 +201,13 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
         var db = Db;
-        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var now = _timeProvider.GetUtcNow();
+        var nowMs = now.ToUnixTimeMilliseconds();
         var result = await db.ScriptEvaluateAsync(PopScript,
             [MessagesKey(queue), DelayedKey(queue), ReservedKey(queue),
                 ReadyKey(queue, 9), ReadyKey(queue, 8), ReadyKey(queue, 7), ReadyKey(queue, 6), ReadyKey(queue, 5),
                 ReadyKey(queue, 4), ReadyKey(queue, 3), ReadyKey(queue, 2), ReadyKey(queue, 1), ReadyKey(queue, 0)],
-            [nowMs, (DateTimeOffset.UtcNow + _visibilityTimeout).ToUnixTimeMilliseconds(), DateTimeOffset.UtcNow.ToString("O"),
+            [nowMs, (now + _visibilityTimeout).ToUnixTimeMilliseconds(), now.ToString("O"),
                 Guid.NewGuid().ToString("N")]);
         if (result.IsNull) return null;
         return QueueEnvelopeJson.Deserialize((string)result!);
@@ -220,8 +228,9 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         var db = Db;
         message.ReservedAt = null;
-        message.AvailableAt = DateTimeOffset.UtcNow + delay;
-        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var now = _timeProvider.GetUtcNow();
+        message.AvailableAt = now + delay;
+        var nowMs = now.ToUnixTimeMilliseconds();
         var (reservationId, envelope) = SerializeWithoutReservation(message);
         await db.ScriptEvaluateAsync(ReleaseScript,
             [ReservedKey(message.Queue), MessagesKey(message.Queue), DelayedKey(message.Queue), ReadyKey(message.Queue, message.Priority)],
@@ -303,7 +312,11 @@ public static class ServiceCollectionExtensions
             var connection = store["Connection"] is { Length: > 0 } name
                 ? redis.Connection(name)
                 : redis.FromConnectionString(store.GetRequired("ConnectionString"));
-            return new RedisQueueDriver(connection.Multiplexer, TimeSpan.FromSeconds(visibilitySeconds), ownsConnection: false);
+            return new RedisQueueDriver(
+                connection.Multiplexer,
+                TimeSpan.FromSeconds(visibilitySeconds),
+                ownsConnection: false,
+                timeProvider: provider.GetRequiredService<TimeProvider>());
         }, sectionName);
     }
 }

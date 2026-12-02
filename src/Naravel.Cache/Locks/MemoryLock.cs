@@ -29,9 +29,16 @@ public sealed class MemoryLock : ICacheLock, IRefreshableCacheLock, IForceReleas
     private static readonly ConcurrentDictionary<string, LockState> Locks = new(StringComparer.Ordinal);
     private static int _acquisitions;
     private readonly string _prefix;
+    private readonly TimeProvider _timeProvider;
 
     /// <summary>Creates a process-local lock provider with an optional key prefix.</summary>
-    public MemoryLock(string? prefix = null) => _prefix = string.IsNullOrWhiteSpace(prefix) ? string.Empty : prefix.TrimEnd(':') + ":";
+    /// <param name="timeProvider">The clock used for lock expiry.</param>
+    /// <param name="prefix">An optional key prefix.</param>
+    public MemoryLock(string? prefix = null, TimeProvider? timeProvider = null)
+    {
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _prefix = string.IsNullOrWhiteSpace(prefix) ? string.Empty : prefix.TrimEnd(':') + ":";
+    }
 
     /// <summary>Always <c>false</c>: the lock lives in this process only.</summary>
     public bool IsShared => false;
@@ -63,10 +70,11 @@ public sealed class MemoryLock : ICacheLock, IRefreshableCacheLock, IForceReleas
             lock (state.Gate)
             {
                 if (state.Retired) continue;
-                if (state.Token is not null && state.ExpiresAtUtc > DateTime.UtcNow) return Task.FromResult<string?>(null);
+                var now = _timeProvider.GetUtcNow().UtcDateTime;
+                if (state.Token is not null && state.ExpiresAtUtc > now) return Task.FromResult<string?>(null);
                 var token = Guid.NewGuid().ToString("N");
                 state.Token = token;
-                state.ExpiresAtUtc = DateTime.UtcNow + ttl;
+                state.ExpiresAtUtc = now + ttl;
                 return Task.FromResult<string?>(token);
             }
         }
@@ -101,7 +109,7 @@ public sealed class MemoryLock : ICacheLock, IRefreshableCacheLock, IForceReleas
         if (!Locks.TryGetValue(key, out var state)) return Task.FromResult(false);
         lock (state.Gate)
         {
-            var now = DateTime.UtcNow;
+            var now = _timeProvider.GetUtcNow().UtcDateTime;
 
             // A lease that has already ended is not revived, even when nobody took the lock since. That matches Redis, where the key is already gone.
             if (state.Retired || !string.Equals(state.Token, token, StringComparison.Ordinal) || state.ExpiresAtUtc <= now) return Task.FromResult(false);
@@ -122,7 +130,7 @@ public sealed class MemoryLock : ICacheLock, IRefreshableCacheLock, IForceReleas
             if (state.Retired) return Task.FromResult(false);
 
             // Only a lock that is still held counts as deleted, like a Redis key that has not expired.
-            var existed = state.Token is not null && state.ExpiresAtUtc > DateTime.UtcNow;
+            var existed = state.Token is not null && state.ExpiresAtUtc > _timeProvider.GetUtcNow().UtcDateTime;
             state.Token = null;
             state.ExpiresAtUtc = default;
             Retire(key, state);
@@ -130,9 +138,9 @@ public sealed class MemoryLock : ICacheLock, IRefreshableCacheLock, IForceReleas
         }
     }
 
-    private static void SweepExpired()
+    private void SweepExpired()
     {
-        var now = DateTime.UtcNow;
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
         foreach (var entry in Locks)
         {
             lock (entry.Value.Gate)

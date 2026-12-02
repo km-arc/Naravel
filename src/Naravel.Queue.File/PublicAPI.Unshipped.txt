@@ -1,1 +1,2 @@
 #nullable enable
+Naravel.Queue.File.FileQueueDriver.FileQueueDriver(string! basePath, System.TimeSpan? visibilityTimeout = null, System.TimeProvider? timeProvider = null) -> void

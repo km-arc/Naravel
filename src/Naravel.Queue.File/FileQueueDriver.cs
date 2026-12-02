@@ -35,16 +35,18 @@ namespace Naravel.Queue.File;
 public class FileQueueDriver : IQueueDriver
 {
     private readonly string _basePath;
+    private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _visibilityTimeout;
     /// <summary>Gets how long a reserved job stays invisible before another worker may reclaim it.</summary>
     public TimeSpan? VisibilityTimeout => _visibilityTimeout;
 
     /// <summary>Creates a driver that keeps its queues as files under <paramref name="basePath"/> (created if missing).</summary>
     /// <param name="basePath">The directory that holds the queue folders.</param>
+    /// <param name="timeProvider">The clock used for availability, retries and reservation timestamps.</param>
     /// <param name="visibilityTimeout">The reservation timeout; five minutes when omitted. It must be greater than zero: with zero or a
     /// negative value every reservation would count as expired at once, and a second worker could take a job while the first still runs it.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="visibilityTimeout"/> is zero or negative. Nothing is created on disk.</exception>
-    public FileQueueDriver(string basePath, TimeSpan? visibilityTimeout = null)
+    public FileQueueDriver(string basePath, TimeSpan? visibilityTimeout = null, TimeProvider? timeProvider = null)
     {
         var timeout = visibilityTimeout ?? TimeSpan.FromMinutes(5);
         if (timeout <= TimeSpan.Zero)
@@ -52,6 +54,7 @@ public class FileQueueDriver : IQueueDriver
                 nameof(visibilityTimeout), visibilityTimeout, "The visibility timeout must be greater than zero.");
 
         _basePath = basePath;
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _visibilityTimeout = timeout;
         Directory.CreateDirectory(_basePath);
     }
@@ -65,7 +68,7 @@ public class FileQueueDriver : IQueueDriver
 
     // Write to a ".tmp" sibling (ignored by the "*.json" scans) and rename, so a reader can never observe a
     // half-written message.
-    private static async Task WriteAtomicAsync(string path, string content, CancellationToken cancellationToken)
+    private async Task WriteAtomicAsync(string path, string content, CancellationToken cancellationToken)
     {
         var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -85,19 +88,19 @@ public class FileQueueDriver : IQueueDriver
     // workers sharing the folder, so replace/delete retries briefly with a growing back-off instead of failing the job.
     private const int TransientRetries = 8;
 
-    private static async Task RetryTransientAsync(Action action, CancellationToken cancellationToken)
+    private async Task RetryTransientAsync(Action action, CancellationToken cancellationToken)
     {
         for (var attempt = 0; ; attempt++)
         {
             try { action(); return; }
             catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < TransientRetries)
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(5 * (attempt + 1)), cancellationToken);
+                await Task.Delay(TimeSpan.FromMilliseconds(5 * (attempt + 1)), _timeProvider, cancellationToken);
             }
         }
     }
 
-    private static Task DeleteWithRetryAsync(string file, CancellationToken cancellationToken)
+    private Task DeleteWithRetryAsync(string file, CancellationToken cancellationToken)
         => RetryTransientAsync(() => System.IO.File.Delete(file), cancellationToken);
 
     // The folder of a queue is its name, unchanged, or the call fails: stripping characters would let "a/b" and "ab" share
@@ -149,6 +152,10 @@ public class FileQueueDriver : IQueueDriver
     /// <inheritdoc />
     public async Task PushAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
+        var now = _timeProvider.GetUtcNow();
+        if (message.CreatedAt == default) message.CreatedAt = now;
+        if (message.AvailableAt == default) message.AvailableAt = now;
+
         var path = Path.Combine(Dir(message.Queue, "pending"), PendingFileName(message));
         await WriteAtomicAsync(path, QueueEnvelopeJson.Serialize(message), cancellationToken);
     }
@@ -179,7 +186,7 @@ public class FileQueueDriver : IQueueDriver
     {
         var pendingDir = Dir(queue, "pending");
         var reservedDir = Dir(queue, "reserved");
-        var now = DateTimeOffset.UtcNow;
+        var now = _timeProvider.GetUtcNow();
 
         await ReclaimStaleReservationsAsync(pendingDir, reservedDir, now, cancellationToken);
 
@@ -292,7 +299,7 @@ public class FileQueueDriver : IQueueDriver
         if (fenced && reservedFile is null) return; // reservation was reclaimed or taken over: nothing of ours to hand back
 
         message.ReservedAt = null;
-        message.AvailableAt = DateTimeOffset.UtcNow + delay;
+        message.AvailableAt = _timeProvider.GetUtcNow() + delay;
 
         var newPath = Path.Combine(Dir(message.Queue, "pending"), PendingFileName(message));
         await WriteAtomicAsync(newPath, SerializeWithoutReservation(message), cancellationToken);

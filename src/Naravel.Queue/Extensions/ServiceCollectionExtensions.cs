@@ -25,6 +25,7 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddQueue(this IServiceCollection services, IConfiguration configuration, string sectionName = "NaravelQueue")
     {
         services.Configure<QueueOptions>(configuration.GetSection(sectionName));
+        services.TryAddSingleton(TimeProvider.System);
         services.AddNaravelManager<QueueManager, IQueueDriver, QueueOptions>();
         services.TryAddSingleton(configuration);
         services.TryAddSingleton<IJobTypeRegistry>(sp => new JobTypeRegistry(sp.GetRequiredService<IOptions<JobTypeRegistryOptions>>()));

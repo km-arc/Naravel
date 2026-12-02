@@ -1,6 +1,7 @@
 namespace Microsoft.Extensions.DependencyInjection;
 
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Naravel.Filesystem;
 using Naravel.Filesystem.Drivers;
 using Naravel.Foundation;
@@ -30,6 +31,7 @@ public static class FilesystemServiceCollectionExtensions
 
     private static IServiceCollection AddFilesystemServices(IServiceCollection services)
     {
+        services.TryAddSingleton(TimeProvider.System);
         // The disks come from the options, read when the registry is built, so the configuration and the Action<FilesystemOptions>
         // overloads share one path. They are registered like every other built-in driver (not on a registry of their own), so a
         // disk added with AddNaravelDriver<IStorageDriver> or ConfigureNaravelDrivers<IStorageDriver> is honoured; the later
@@ -37,9 +39,10 @@ public static class FilesystemServiceCollectionExtensions
         services.ConfigureNaravelDrivers<IStorageDriver>((provider, registry) =>
         {
             var options = provider.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<FilesystemOptions>>().CurrentValue;
+            var timeProvider = provider.GetRequiredService<TimeProvider>();
             foreach (var (name, section) in options.Stores)
             {
-                registry.Register(name, _ => CreateDriver(section));
+                registry.Register(name, _ => CreateDriver(section, timeProvider));
             }
         });
         services.AddNaravelManager<StorageManager, IStorageDriver, FilesystemOptions>();
@@ -47,7 +50,7 @@ public static class FilesystemServiceCollectionExtensions
         return services;
     }
 
-    private static IStorageDriver CreateDriver(IConfigurationSection section)
+    private static IStorageDriver CreateDriver(IConfigurationSection section, TimeProvider timeProvider)
     {
         var options = new DiskOptions
         {
@@ -69,7 +72,8 @@ public static class FilesystemServiceCollectionExtensions
                 options.Secret ?? throw new ArgumentNullException(nameof(options.Secret)),
                 options.Bucket ?? throw new ArgumentNullException(nameof(options.Bucket)),
                 options.Endpoint,
-                options.Region),
+                options.Region,
+                timeProvider),
             _ => throw new NotSupportedException($"Driver [{options.Driver}] is not supported.")
         };
     }
