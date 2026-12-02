@@ -185,6 +185,42 @@ public sealed class RedisManagerTests
         ((Action)(() => provider.GetRequiredService<RedisManager>().FromConnectionString(" "))).Should().Throw<ArgumentException>();
     }
 
+    [Theory]
+    [InlineData("implicit-main")]
+    [InlineData("IMPLICIT-main")]
+    public void Configured_stores_starting_with_the_implicit_prefix_are_refused(string storeName)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [$"Redis:Stores:{storeName}:ConnectionString"] = "main-host:6379"
+        }).Build();
+        var services = new ServiceCollection();
+
+        var act = () => services.AddNaravelRedis(configuration);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*implicit-*reserved*");
+    }
+
+    [Fact]
+    public void FromConnectionString_avoids_colliding_with_an_extended_implicit_name()
+    {
+        const string text = "collision-host:6379,password=secret";
+        var baseName = RedisManager.ImplicitPrefix + Convert.ToHexStringLower(
+            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
+        var (provider, opener, _) = Build();
+        using var _ = provider;
+        var redis = provider.GetRequiredService<RedisManager>();
+        var custom = new StubConnection(baseName);
+        redis.Extend(baseName, _ => custom);
+
+        var resolved = redis.FromConnectionString(text);
+
+        resolved.Should().NotBeSameAs(custom);
+        resolved.Name.Should().StartWith(baseName + "-");
+        redis.FromConnectionString(text).Should().BeSameAs(resolved);
+        opener.Opened.Should().Equal(text);
+    }
+
     private sealed class StubConnection(string name) : IRedisConnection
     {
         public string Name => name;

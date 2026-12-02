@@ -227,6 +227,29 @@ public sealed class CacheManagerIntegrationTests
             .WithMessage("*must use the same server list*");
     }
 
+    [Theory]
+    [InlineData("two")]
+    [InlineData("-2")]
+    [InlineData("999999999999999")]
+    public void Redis_provider_rejects_invalid_database_values_for_cache_and_lock(string rawDatabase)
+    {
+        var config = Config(
+            ("Default", "redis-bad"),
+            ("Stores:redis-bad:Driver", "redis"),
+            ("Stores:redis-bad:ConnectionString", "localhost:6379"),
+            ("Stores:redis-bad:Database", rawDatabase));
+        var services = new ServiceCollection();
+        services.AddNaravelCache(config);
+        services.AddNaravelRedisCache(config);
+        using var provider = services.BuildServiceProvider();
+
+        Action cacheAct = () => provider.GetRequiredService<CacheManager>().Store("redis-bad");
+        Action lockAct = () => provider.GetRequiredService<LockManager>().Driver("redis-bad");
+
+        cacheAct.Should().Throw<InvalidOperationException>().WithMessage("*redis-bad*Database*");
+        lockAct.Should().Throw<InvalidOperationException>().WithMessage("*redis-bad*Database*");
+    }
+
     private static ServiceProvider Build(ConfigurationManager configuration)
     {
         var services = new ServiceCollection();

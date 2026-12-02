@@ -92,6 +92,28 @@ public sealed class MemcachedProviderTests
         proxy.FlushAllCalls.Should().Be(0);
     }
 
+    [Theory]
+    [InlineData(1L)]
+    [InlineData(500L)]
+    [InlineData(999L)]
+    public async Task Positive_subsecond_ttl_is_rounded_up_to_one_second_instead_of_truncating_to_permanent(long milliseconds)
+    {
+        var client = DispatchProxy.Create<IMemcachedClient, MemcachedClientProxy>();
+        var proxy = (MemcachedClientProxy)(object)client;
+        var store = new MemcachedCacheStore("memcached", client, "app");
+        var subSecond = TimeSpan.FromMilliseconds(milliseconds);
+
+        await store.SetAsync("short", "value", subSecond);
+        proxy.LastExpiration.Should().Be(TimeSpan.FromSeconds(1));
+
+        await store.IncrementAsync("counter-new", 1, subSecond);
+        proxy.LastAddExpiration.Should().Be(TimeSpan.FromSeconds(1));
+
+        proxy.AddResult = false;
+        await store.IncrementAsync("counter-recreated", 1, subSecond);
+        proxy.LastIncrementExpiration.Should().Be(TimeSpan.FromSeconds(1));
+    }
+
     public class MemcachedClientProxy : DispatchProxy
     {
         public object? ReadValue { get; set; }

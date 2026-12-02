@@ -24,7 +24,7 @@ public sealed partial class Query
     /// <remarks>
     /// Joins in an update: MySQL <c>update t inner join o on ... set</c>, SQL Server <c>update t set ... from t inner join o on ...</c>, PostgreSQL and SQLite <c>update t set ... from o where ...</c>.
     /// Column names are plain (no table prefix), so a column that exists in both tables is ambiguous on MySQL and SQL Server: give the table an alias.
-    /// JSON paths use <c>json_set</c> (SQLite, MySQL), <c>jsonb_set</c> (PostgreSQL) and <c>json_modify</c> (SQL Server); a <see langword="null"/> column stays <see langword="null"/> on SQLite and MySQL.
+    /// JSON paths use <c>json_set</c> (SQLite, MySQL), <c>jsonb_set</c> (PostgreSQL) and <c>json_modify</c> (SQL Server); a <see langword="null"/> JSON-path value writes JSON <c>null</c> on SQLite, MySQL and PostgreSQL and throws <see cref="NotSupportedException"/> on SQL Server, while an ordinary <see langword="null"/> column writes SQL <c>NULL</c>.
     /// </remarks>
     public async Task<int> UpdateAsync(IReadOnlyDictionary<string, object?> values, CancellationToken cancellationToken = default)
     {

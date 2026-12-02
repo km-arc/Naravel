@@ -116,8 +116,9 @@ public abstract class Grammar
     /// that works as before when reflection is enabled, and under Native AOT it throws <see cref="NotSupportedException"/> instead of failing
     /// silently, because the application has not supplied a source-generated resolver for its own type.
     /// </summary>
-    internal static string JsonText(object value) => value switch
+    internal static string JsonText(object? value) => value switch
     {
+        null => "null",
         string v => System.Text.Json.JsonSerializer.Serialize(v, QueryJsonContext.Default.String),
         bool v => System.Text.Json.JsonSerializer.Serialize(v, QueryJsonContext.Default.Boolean),
         sbyte v => System.Text.Json.JsonSerializer.Serialize(v, QueryJsonContext.Default.SByte),
@@ -314,6 +315,11 @@ public abstract class Grammar
         var sql = new StringBuilder(InsertVerb(ignore: false)).Append(table);
         AppendInsertValues(sql, columns, [row], 0, 1, context, InsertOutput(quotedId));
         if (InsertReturning(quotedId) is { } returning) sql.Append(returning);
+        if (context.Bindings.Count > MaxParameters)
+        {
+            throw new InvalidOperationException($"The {Dialect} dialect allows at most {MaxParameters} parameters per statement, but this query has {context.Bindings.Count}.");
+        }
+
         return new CompiledQuery(sql.ToString(), context.Bindings.ToArray());
     }
 
@@ -1050,7 +1056,7 @@ internal sealed class SqliteGrammar() : Grammar(DatabaseDialect.Sqlite, 32766, '
         $"json_type({column}, {context.Add(IdentifierGrammar.JsonPathText(path))}) is not null";
 
     internal override string JsonSet(string expression, IReadOnlyList<string> path, object? value, CompileContext context) =>
-        $"json_set({expression}, {context.Add(IdentifierGrammar.JsonPathText(path))}, json({context.Add(JsonText(value!))}))";
+        $"json_set({expression}, {context.Add(IdentifierGrammar.JsonPathText(path))}, json({context.Add(JsonText(value))}))";
 
     internal override string JsonLength(string column, IReadOnlyList<string>? path, string op, int value, CompileContext context) =>
         $"json_array_length({(path is null ? column : $"{column}, {context.Add(IdentifierGrammar.JsonPathText(path))}")}) {op} {context.Add(value)}";
@@ -1114,7 +1120,7 @@ internal sealed class MySqlGrammar() : Grammar(DatabaseDialect.MySql, 65535, '`'
     internal override UpdateJoinStyle JoinedUpdate => UpdateJoinStyle.Inline;
 
     internal override string JsonSet(string expression, IReadOnlyList<string> path, object? value, CompileContext context) =>
-        $"json_set({expression}, {context.Add(IdentifierGrammar.JsonPathText(path))}, cast({context.Add(JsonText(value!))} as json))";
+        $"json_set({expression}, {context.Add(IdentifierGrammar.JsonPathText(path))}, cast({context.Add(JsonText(value))} as json))";
 
     internal override string JsonLength(string column, IReadOnlyList<string>? path, string op, int value, CompileContext context) =>
         $"json_length({(path is null ? column : $"{column}, {context.Add(IdentifierGrammar.JsonPathText(path))}")}) {op} {context.Add(value)}";
@@ -1180,7 +1186,7 @@ internal sealed class PostgresGrammar() : Grammar(DatabaseDialect.Postgres, 6553
         $"coalesce(jsonb_path_exists(cast({column} as jsonb), cast({context.Add(IdentifierGrammar.JsonPathText(path))} as jsonpath)), false)";
 
     internal override string JsonSet(string expression, IReadOnlyList<string> path, object? value, CompileContext context) =>
-        $"jsonb_set(cast({expression} as jsonb), cast({context.Add(IdentifierGrammar.JsonPathArray(path))} as text[]), cast({context.Add(JsonText(value!))} as jsonb))";
+        $"jsonb_set(cast({expression} as jsonb), cast({context.Add(IdentifierGrammar.JsonPathArray(path))} as text[]), cast({context.Add(JsonText(value))} as jsonb))";
 
     internal override string JsonLength(string column, IReadOnlyList<string>? path, string op, int value, CompileContext context)
     {

@@ -134,4 +134,25 @@ public sealed class FileDriverSizeCancellationTests : IDisposable
         (await driver.SizeAsync("emails")).Should().Be(3);
         (await driver.SizeAsync("empty", cts.Token)).Should().Be(0);
     }
+
+    [Fact]
+    public async Task Failed_or_cancelled_push_leaves_no_temporary_files_behind()
+    {
+        var driver = new FileQueueDriver(BasePath);
+        var pendingDir = Path.Combine(BasePath, "emails", "pending");
+
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        Func<Task> cancelledPush = () => driver.PushAsync(new QueuedMessage { Queue = "emails", JobType = "x", Payload = "{}" }, cts.Token);
+        await cancelledPush.Should().ThrowAsync<OperationCanceledException>();
+        Directory.EnumerateFiles(pendingDir, "*.tmp").Should().BeEmpty();
+
+        var collidingMessage = new QueuedMessage { Queue = "emails", JobType = "x", Payload = "{}", Priority = 5 };
+        var expectedName = $"4_{collidingMessage.AvailableAt.UtcTicks:D20}_{collidingMessage.Id}.json";
+        Directory.CreateDirectory(Path.Combine(pendingDir, expectedName));
+
+        Func<Task> failedMove = () => driver.PushAsync(collidingMessage, CancellationToken.None);
+        await failedMove.Should().ThrowAsync<Exception>();
+        Directory.EnumerateFiles(pendingDir, "*.tmp").Should().BeEmpty();
+    }
 }

@@ -118,6 +118,27 @@ public class QueryUpdateTests
     }
 
     [Fact]
+    public void Json_paths_encode_null_as_json_null_on_sqlite_mysql_and_postgres_and_refuse_sql_server()
+    {
+        var nullPath = Values(("data->a", null));
+
+        var sqlite = Query.For(DatabaseDialect.Sqlite).Table("users").Where("id", 1).CompileUpdate(nullPath);
+        sqlite.Sql.Should().Be("update \"users\" set \"data\" = json_set(\"data\", @p0, json(@p1)) where \"id\" = @p2");
+        sqlite.Bindings.Should().Equal("$.\"a\"", "null", 1);
+
+        var mysql = Query.For(DatabaseDialect.MySql).Table("users").Where("id", 1).CompileUpdate(nullPath);
+        mysql.Sql.Should().Be("update `users` set `data` = json_set(`data`, @p0, cast(@p1 as json)) where `id` = @p2");
+        mysql.Bindings.Should().Equal("$.\"a\"", "null", 1);
+
+        var postgres = Query.For(DatabaseDialect.Postgres).Table("users").Where("id", 1).CompileUpdate(nullPath);
+        postgres.Sql.Should().Be("update \"users\" set \"data\" = jsonb_set(cast(\"data\" as jsonb), cast(@p0 as text[]), cast(@p1 as jsonb)) where \"id\" = @p2");
+        postgres.Bindings.Should().Equal("{a}", "null", 1);
+
+        FluentActions.Invoking(() => Query.For(DatabaseDialect.SqlServer).Table("users").Where("id", 1).CompileUpdate(nullPath))
+            .Should().Throw<NotSupportedException>().WithMessage("*SqlServer*");
+    }
+
+    [Fact]
     public void A_json_path_and_a_plain_column_can_share_one_update_but_not_the_same_column()
     {
         var query = Query.For(DatabaseDialect.Sqlite).Table("users").Where("id", 1);
@@ -276,5 +297,17 @@ public sealed class QueryUpdateExecutionTests : IAsyncLifetime
         json.GetProperty("keep").GetBoolean().Should().BeTrue();
         json.GetProperty("nest").GetProperty("x").GetString().Should().Be("yes");
         (await _db.Table("users").Where("id", 1).ValueAsync<long>("votes")).Should().Be(7);
+    }
+
+    [Fact]
+    public async Task Json_path_null_writes_json_null_without_clearing_the_column()
+    {
+        await _db.Table("users").Where("id", 1).UpdateAsync(Values(("data->n", null)));
+
+        var raw = await _db.Table("users").Where("id", 1).ValueAsync<string>("data");
+        raw.Should().NotBeNull();
+        using var doc = System.Text.Json.JsonDocument.Parse(raw!);
+        doc.RootElement.GetProperty("n").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null);
+        doc.RootElement.GetProperty("keep").GetBoolean().Should().BeTrue();
     }
 }

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Extensions.Options;
 using Naravel.Cache;
 using Naravel.Cache.Abstractions;
 
@@ -33,20 +34,43 @@ namespace Naravel.Routing.Cache;
 /// because the next bucket has another key.
 /// </para>
 /// </remarks>
-internal sealed class CacheThrottleStore(CacheManager caches, string storeName, TimeProvider time) : IThrottleStore
+internal sealed class CacheThrottleStore : IThrottleStore, IDisposable
 {
-    // Naravel.Cache creates a store on first use, and a provider may connect while doing that (Naravel.Redis opens the connection
-    // synchronously, and a second caller that asks for the same store meanwhile waits for it on its own thread). Two things follow:
-    //  - The throttle guard bounds a store call with StoreTimeout only from the moment the call returns a task, so the first creation
-    //    must not run on the caller's thread: it runs once, on a pool thread, and every attempt that arrives meanwhile awaits that one
-    //    task. A burst of first requests therefore holds one pool thread (the one connecting), not one per request, and the thread
-    //    that connecting needs is never queued behind threads that are only waiting for it.
+    // Naravel.Cache creates a store on first use (and recreates it after a configuration reload), and a provider may connect
+    // while doing that (Naravel.Redis opens the connection synchronously, and a second caller that asks for the same store
+    // meanwhile waits for it on its own thread). Two things follow:
+    //  - The throttle guard bounds a store call with StoreTimeout only from the moment the call returns a task, so the creation
+    //    (both initial and after a configuration reload) must not run on the caller's thread: it runs once, on a pool thread, and
+    //    every attempt that arrives meanwhile awaits that one task. A burst of requests therefore holds one pool thread (the one
+    //    connecting), not one per request, and the thread that connecting needs is never queued behind waiting threads.
     //  - A failed creation is not remembered: the next attempt starts a new one (the breaker in front decides how often that is).
-    // Once a store has been created, the lookup is a dictionary read and the request path has no extra hop. (A store re-created after
-    // a cache configuration reload is created inline once; the cost is the same as for any other Naravel.Cache caller.)
+    // Once a store has been created, the lookup is a dictionary read and the request path has no extra hop until configuration reloads.
+    private readonly CacheManager _caches;
+    private readonly string _storeName;
+    private readonly TimeProvider _time;
+    private readonly IDisposable? _optionsSubscription;
     private readonly object _gate = new();
     private Task<ICacheStore>? _opening;
     private volatile bool _opened;
+    private long _generation;
+
+    public CacheThrottleStore(
+        CacheManager caches,
+        string storeName,
+        TimeProvider time,
+        IOptionsMonitor<CacheOptions>? cacheOptions = null)
+    {
+        _caches = caches;
+        _storeName = storeName;
+        _time = time;
+        _optionsSubscription = cacheOptions?.OnChange((_, name) =>
+        {
+            if (string.IsNullOrEmpty(name))
+            {
+                OnCacheOptionsChanged();
+            }
+        });
+    }
 
     public async ValueTask<ThrottleDecision> AttemptAsync(
         string partitionKey,
@@ -60,7 +84,7 @@ internal sealed class CacheThrottleStore(CacheManager caches, string storeName, 
 
         // Read the clock once, before the store call: the bucket and the time left in it must describe the same window even when the
         // call is slow.
-        var ticks = time.GetUtcNow().UtcTicks;
+        var ticks = _time.GetUtcNow().UtcTicks;
         var bucket = ticks / window.Ticks;
         var untilNextWindow = TimeSpan.FromTicks(window.Ticks - (ticks % window.Ticks));
 
@@ -81,37 +105,66 @@ internal sealed class CacheThrottleStore(CacheManager caches, string storeName, 
         return string.Concat("throttle:", Convert.ToHexStringLower(hash), ":", bucket.ToString(CultureInfo.InvariantCulture));
     }
 
+    public void Dispose() => _optionsSubscription?.Dispose();
+
+    private void OnCacheOptionsChanged()
+    {
+        lock (_gate)
+        {
+            _generation++;
+            _opened = false;
+            _opening = null;
+        }
+    }
+
     private async ValueTask<ICacheStore> OpenAsync(CancellationToken cancellationToken)
     {
         if (_opened)
         {
-            return caches.Store(storeName);
+            return _caches.Store(_storeName);
         }
 
         Task<ICacheStore> opening;
+        long generation;
         lock (_gate)
         {
-            opening = _opening ??= Task.Run<ICacheStore>(OpenOnce, CancellationToken.None);
+            if (_opened)
+            {
+                return _caches.Store(_storeName);
+            }
+
+            generation = _generation;
+            opening = _opening ??= Task.Run(() => OpenOnce(generation), CancellationToken.None);
         }
 
         // WaitAsync lets a caller whose client went away stop waiting without cancelling the creation the others are waiting for.
         var store = await opening.WaitAsync(cancellationToken).ConfigureAwait(false);
-        _opened = true;
+        lock (_gate)
+        {
+            if (generation == _generation && ReferenceEquals(_opening, opening))
+            {
+                _opened = true;
+            }
+        }
+
         return store;
     }
 
-    private ICacheStore OpenOnce()
+    private ICacheStore OpenOnce(long generation)
     {
         try
         {
-            return caches.Store(storeName);
+            return _caches.Store(_storeName);
         }
         catch
         {
             // Every attempt waiting for this creation gets this failure; the next attempt starts a new one.
             lock (_gate)
             {
-                _opening = null;
+                if (generation == _generation)
+                {
+                    _opening = null;
+                }
             }
 
             throw;

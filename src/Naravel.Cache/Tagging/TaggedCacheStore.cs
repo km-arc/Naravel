@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using Naravel.Cache.Abstractions;
 
 namespace Naravel.Cache.Tagging;
@@ -27,16 +29,28 @@ public sealed class TaggedCacheStore : ICacheStore
     private async Task<string> BuildKeyAsync(string key, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        var versions = new string[_tags.Length];
+        var builder = new StringBuilder();
+        builder.Append('t').Append(_tags.Length.ToString(CultureInfo.InvariantCulture)).Append(':');
         for (var index = 0; index < _tags.Length; index++)
         {
-            var versionKey = TagVersionPrefix + _tags[index];
+            var tag = _tags[index];
+            var versionKey = TagVersionPrefix + tag;
             var (found, version) = await _inner.TryGetAsync<long>(versionKey, cancellationToken).ConfigureAwait(false);
             var current = found ? version : 0L;
-            versions[index] = $"{_tags[index]}@{current}";
+            builder
+                .Append(tag.Length.ToString(CultureInfo.InvariantCulture))
+                .Append(':')
+                .Append(tag)
+                .Append('@')
+                .Append(current.ToString(CultureInfo.InvariantCulture))
+                .Append(':');
         }
 
-        return string.Join(':', versions) + ":" + key;
+        return builder
+            .Append(key.Length.ToString(CultureInfo.InvariantCulture))
+            .Append(':')
+            .Append(key)
+            .ToString();
     }
 
     /// <inheritdoc />

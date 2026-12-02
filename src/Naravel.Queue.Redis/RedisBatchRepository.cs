@@ -27,6 +27,24 @@ public sealed class RedisBatchRepository : IPrunableBatchRepository
 
     private RedisKey BatchKey(string id) => $"{_prefix}:{id}";
 
+    private const string RegisterScript = """
+        redis.call('HSET', KEYS[1],
+            'TotalJobs', ARGV[2],
+            'CompletedJobs', '0',
+            'FailedJobs', '0',
+            'CancelledJobs', '0',
+            'AllowFailures', ARGV[3],
+            'IsCancelled', '0',
+            'ThenCallbacks', ARGV[4],
+            'CatchCallbacks', ARGV[5],
+            'FinallyCallbacks', ARGV[6],
+            'ThenCallbacksCompleted', '0',
+            'CatchCallbacksCompleted', '0',
+            'FinallyCallbacksCompleted', '0')
+        redis.call('SADD', KEYS[2], ARGV[1])
+        return 1
+        """;
+
     // KEYS[1] = the batch hash. Returns 1 when it deleted the hash, 0 when the batch must stay, 2 when there is no hash at all (an index member whose
     // hash is gone). A batch is deleted only when every job is counted and every callback group that applies to it has run: the finally group, and
     // the catch group when a job failed, or else the then group (skipped for a cancelled batch). That is the rule of InvokeTerminalCallbacksAsync.
@@ -68,23 +86,17 @@ public sealed class RedisBatchRepository : IPrunableBatchRepository
         EnsurePersistable(options);
         cancellationToken.ThrowIfCancellationRequested();
         batch.AllowFailures = options.AllowFailures;
-        var key = BatchKey(batch.Id);
-        await _database.HashSetAsync(key,
-        [
-            new HashEntry("TotalJobs", batch.TotalJobs),
-            new HashEntry("CompletedJobs", 0),
-            new HashEntry("FailedJobs", 0),
-            new HashEntry("CancelledJobs", 0),
-            new HashEntry("AllowFailures", options.AllowFailures ? "1" : "0"),
-            new HashEntry("IsCancelled", "0"),
-            new HashEntry("ThenCallbacks", QueueEnvelopeJson.SerializeCallbacks(options.ThenCallbacks)),
-            new HashEntry("CatchCallbacks", QueueEnvelopeJson.SerializeCallbacks(options.CatchCallbacks)),
-            new HashEntry("FinallyCallbacks", QueueEnvelopeJson.SerializeCallbacks(options.FinallyCallbacks)),
-            new HashEntry("ThenCallbacksCompleted", "0"),
-            new HashEntry("CatchCallbacksCompleted", "0"),
-            new HashEntry("FinallyCallbacksCompleted", "0")
-        ]);
-        await _database.SetAddAsync(_index, batch.Id);
+        await _database.ScriptEvaluateAsync(
+            RegisterScript,
+            [BatchKey(batch.Id), _index],
+            [
+                batch.Id,
+                batch.TotalJobs,
+                options.AllowFailures ? "1" : "0",
+                QueueEnvelopeJson.SerializeCallbacks(options.ThenCallbacks),
+                QueueEnvelopeJson.SerializeCallbacks(options.CatchCallbacks),
+                QueueEnvelopeJson.SerializeCallbacks(options.FinallyCallbacks)
+            ]);
     }
 
     /// <inheritdoc />

@@ -152,4 +152,21 @@ public class PresenceStoreTests
 
         await act.Should().ThrowAsync<InvalidOperationException>();
     }
+
+    [Fact]
+    public async Task Rejoining_an_active_connection_is_not_a_new_member_while_rejoining_after_expiry_is()
+    {
+        var c = new Cluster();
+
+        var initial = await c.A.JoinAsync(Room, "c1", new PresenceMember("1"), default);
+        var refresh = await c.B.JoinAsync(Room, "c1", new PresenceMember("1"), default);
+
+        initial.IsNewMember.Should().BeTrue();
+        refresh.IsNewMember.Should().BeFalse();
+
+        c.Clock.Advance(c.Options.PresenceEntryTtl + TimeSpan.FromSeconds(1));
+
+        var afterExpiry = await c.A.JoinAsync(Room, "c1", new PresenceMember("1"), default);
+        afterExpiry.IsNewMember.Should().BeTrue();
+    }
 }

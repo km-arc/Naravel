@@ -192,6 +192,23 @@ public sealed class QueryExecutionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Direct_raw_sql_rejects_reserved_parameter_markers_and_allows_other_names()
+    {
+        await _db.Awaiting(d => d.SelectAsync("select @p0, ?", [1])).Should().ThrowAsync<ArgumentException>().WithParameterName("sql");
+        await _db.Awaiting(d => d.SelectAsync<UserRow>("select * from users where id = @p0")).Should().ThrowAsync<ArgumentException>().WithParameterName("sql");
+        await _db.Awaiting(d => d.ScalarAsync<long>("select @p12 + ?", [1])).Should().ThrowAsync<ArgumentException>().WithParameterName("sql");
+        await _db.Awaiting(d => d.StatementAsync("update users set name = @p0 where id = ?", [1])).Should().ThrowAsync<ArgumentException>().WithParameterName("sql");
+        await _db.Awaiting(d => d.AffectingStatementAsync("delete from users where id = @p1", Array.Empty<object?>())).Should().ThrowAsync<ArgumentException>().WithParameterName("sql");
+
+        var prepared = DatabaseExecutor.Prepare("select @userId where id = ?", [1]);
+        prepared.Sql.Should().Be("select @userId where id = @p0");
+        prepared.Bindings.Should().Equal(1);
+
+        var literalValue = await _db.ScalarAsync<string>("select ?", ["@p0"]);
+        literalValue.Should().Be("@p0");
+    }
+
+    [Fact]
     public async Task AffectingStatementAsync_returns_the_number_of_rows_changed()
     {
         var updated = await _db.AffectingStatementAsync("update users set votes = votes + 1 where votes = ?", [20]);

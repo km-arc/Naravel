@@ -114,6 +114,17 @@ public class MiddlewareEndToEndTests
 
         var expiredUrl = app.Urls.TemporarySignedRoute("download", DateTimeOffset.UtcNow.AddMinutes(-1));
         (await app.Client.GetAsync(expiredUrl)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        var signer = app.App.Services.GetRequiredService<SignedUrlService>();
+        var signedWithQueryAndFragment = signer.Sign("/download?file=report.csv#summary", null);
+        signedWithQueryAndFragment.Should().EndWith("#summary");
+        signedWithQueryAndFragment.IndexOf("signature=", StringComparison.Ordinal).Should().BeLessThan(signedWithQueryAndFragment.IndexOf('#'));
+        (await app.Client.GetAsync(signedWithQueryAndFragment)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var signedWithFragmentOnly = signer.Sign("/download#summary", DateTimeOffset.UtcNow.AddMinutes(5));
+        signedWithFragmentOnly.Should().EndWith("#summary");
+        signedWithFragmentOnly.IndexOf("signature=", StringComparison.Ordinal).Should().BeLessThan(signedWithFragmentOnly.IndexOf('#'));
+        (await app.Client.GetAsync(signedWithFragmentOnly)).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -345,5 +356,121 @@ public class MiddlewareEndToEndTests
         (await app.GetStringAsync("/ctl/skip")).Should().Be("skip");
 
         app.Log.Events.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Fallback_created_disposable_middleware_are_disposed_once_and_after_terminable_completes()
+    {
+        var terminableDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asyncDisposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var app = await TestApp.StartAsync(
+            routes: r =>
+            {
+                r.Get("/sync-disp", (Recorder log) => Handler(log)).Middleware("sync.disp");
+                r.Get("/async-disp", (Recorder log) => Handler(log)).Middleware("async.disp");
+                r.Get("/term-disp", (Recorder log) => Handler(log)).Middleware("term.disp");
+            },
+            options: o => o.Middleware
+                .Alias<SyncDisposableMiddleware>("sync.disp")
+                .Alias<AsyncDisposableMiddleware>("async.disp")
+                .Alias<TerminableDisposableMiddleware>("term.disp"),
+            services: s =>
+            {
+                s.AddSingleton(new DisposalSignals(terminableDone, asyncDisposed));
+            });
+
+        (await app.GetStringAsync("/sync-disp")).Should().Be("ok");
+        (await app.GetStringAsync("/async-disp")).Should().Be("ok");
+        (await app.GetStringAsync("/term-disp")).Should().Be("ok");
+        await terminableDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await asyncDisposed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        app.Log.Events.Should().Equal(
+            ">sync", "h", "<sync", "dispose:sync",
+            ">async", "h", "<async", "disposeAsync:async",
+            ">term", "h", "<term", "terminate:term", "disposeAsync:term");
+    }
+
+    [Fact]
+    public async Task Di_registered_disposable_middleware_is_not_disposed_per_request()
+    {
+        var singleton = new DiOwnedDisposableMiddleware();
+        var app = await TestApp.StartAsync(
+            routes: r => r.Get("/di-disp", () => "ok").Middleware("di.disp"),
+            options: o => o.Middleware.Alias<DiOwnedDisposableMiddleware>("di.disp"),
+            services: s => s.AddSingleton<DiOwnedDisposableMiddleware>(_ => singleton));
+
+        (await app.GetStringAsync("/di-disp")).Should().Be("ok");
+        (await app.GetStringAsync("/di-disp")).Should().Be("ok");
+        singleton.DisposeCalls.Should().Be(0, "DI owns container-registered middleware instances");
+
+        await app.DisposeAsync();
+        singleton.DisposeCalls.Should().Be(1);
+    }
+
+    private sealed record DisposalSignals(TaskCompletionSource Terminated, TaskCompletionSource Disposed);
+
+    private sealed class SyncDisposableMiddleware(Recorder log) : IRouteMiddleware, IDisposable
+    {
+        public async Task InvokeAsync(HttpContext context, RequestDelegate next, MiddlewareArguments arguments)
+        {
+            log.Add(">sync");
+            await next(context);
+            log.Add("<sync");
+        }
+
+        public void Dispose() => log.Add("dispose:sync");
+    }
+
+    private sealed class AsyncDisposableMiddleware(Recorder log) : IRouteMiddleware, IAsyncDisposable, IDisposable
+    {
+        public async Task InvokeAsync(HttpContext context, RequestDelegate next, MiddlewareArguments arguments)
+        {
+            log.Add(">async");
+            await next(context);
+            log.Add("<async");
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            log.Add("disposeAsync:async");
+            return ValueTask.CompletedTask;
+        }
+
+        public void Dispose() => log.Add("dispose:async-unexpected");
+    }
+
+    private sealed class TerminableDisposableMiddleware(Recorder log, DisposalSignals signals)
+        : IRouteMiddleware, ITerminableMiddleware, IAsyncDisposable
+    {
+        public async Task InvokeAsync(HttpContext context, RequestDelegate next, MiddlewareArguments arguments)
+        {
+            log.Add(">term");
+            await next(context);
+            log.Add("<term");
+        }
+
+        public Task TerminateAsync(HttpContext context, MiddlewareArguments arguments)
+        {
+            log.Add("terminate:term");
+            signals.Terminated.TrySetResult();
+            return Task.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            log.Add("disposeAsync:term");
+            signals.Disposed.TrySetResult();
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class DiOwnedDisposableMiddleware : IRouteMiddleware, IDisposable
+    {
+        public int DisposeCalls { get; private set; }
+
+        public Task InvokeAsync(HttpContext context, RequestDelegate next, MiddlewareArguments arguments) => next(context);
+
+        public void Dispose() => DisposeCalls++;
     }
 }

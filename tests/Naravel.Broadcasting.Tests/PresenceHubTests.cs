@@ -38,8 +38,9 @@ public class PresenceHubTests
         joined.GetProperty("member").GetProperty("userId").GetString().Should().Be("8");
         joined.GetProperty("member").GetProperty("info").GetProperty("name").GetString().Should().Be("user 8");
 
-        // A second connection of the same user is not a new member: the next message Ann gets is the marker.
+        // A second connection of the same user or a repeat Subscribe on an active connection is not a new member.
         (await JoinAsync(bob2)).GetArrayLength().Should().Be(2);
+        (await JoinAsync(bob)).GetArrayLength().Should().Be(2);
         await ann.InvokeAsync("Subscribe", "news");
         await app.Services.GetRequiredService<IBroadcaster>().BroadcastAsync(new Announcement("marker"));
         await inbox.NextAsync();

@@ -68,9 +68,9 @@ public class FileQueueDriver : IQueueDriver
     private static async Task WriteAtomicAsync(string path, string content, CancellationToken cancellationToken)
     {
         var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        await System.IO.File.WriteAllTextAsync(tmp, content, cancellationToken);
         try
         {
+            await System.IO.File.WriteAllTextAsync(tmp, content, cancellationToken);
             await RetryTransientAsync(() => System.IO.File.Move(tmp, path, overwrite: true), cancellationToken);
         }
         catch

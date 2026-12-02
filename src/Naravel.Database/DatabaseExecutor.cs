@@ -190,6 +190,11 @@ internal sealed class DatabaseExecutor(IConnectionScope scope, string? connectio
     public static (string Sql, IReadOnlyList<object?> Bindings) Prepare(string sql, IEnumerable<object?>? bindings)
     {
         ArgumentNullException.ThrowIfNull(sql);
+        if (Grammar.ContainsParameterMarker(sql))
+        {
+            throw new ArgumentException("The raw SQL contains '@p' followed by digits, which is how this builder names its own parameters (@p0, @p1, ...) and would be bound to a generated value. Use '?' placeholders and bindings, or rename the variable.", nameof(sql));
+        }
+
         var values = bindings is null ? Array.Empty<object?>() : bindings.ToArray();
         var text = new StringBuilder(sql.Length + 8);
         var index = 0;

@@ -36,8 +36,8 @@ internal sealed class PresenceStore(
         {
             var now = Now();
             var entries = await LoadAsync(channel, now, cancellationToken).ConfigureAwait(false);
-            entries.RemoveAll(e => e.ConnectionId == connectionId);
-            var isNew = !entries.Exists(e => e.UserId == member.UserId);
+            var wasPresent = entries.RemoveAll(e => e.ConnectionId == connectionId) > 0;
+            var isNew = !wasPresent && !entries.Exists(e => e.UserId == member.UserId);
             entries.Add(new Entry
             {
                 ConnectionId = connectionId,
