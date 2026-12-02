@@ -4,7 +4,7 @@ How to create an application, which package to install, which call registers it,
 
 ## Create an app
 
-`Naravel.Templates` is a `dotnet new` template pack that creates a whole application: `app/`, `config/` (one JSON file per module), `routes/`, `resources/` and a `tests/` project that runs on the fakes. It is not on nuget.org yet: these commands work from the release that publishes it.
+`Naravel.Templates` is a published `dotnet new` template pack that creates a whole application: `app/`, `config/` (one JSON file per module), `routes/`, `resources/` and a `tests/` project that runs on the fakes.
 
 ```sh
 dotnet new install Naravel.Templates
