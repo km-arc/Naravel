@@ -63,7 +63,7 @@ The manager creates a multiplexer on first use and disposes every one when the h
 
 Changing a connection string in configuration makes the next `Connection(name)` open a new multiplexer; the old one stays open for requests still using it and is disposed with the manager. Unrelated configuration edits change nothing. Add a connection later with `redis.Extend("name", provider => ...)`.
 
-**In-memory secret retention:** `RedisManager.FromConnectionString` keeps the raw connection string in the implicit connection's factory closure for the registry entry's lifetime, including after a successful connection. It is not used as the generated name or written to logs, but remains reachable in memory until the entry/manager is released. AD-007 remediation is deferred post-0.3.0; see the [changelog](../../CHANGELOG.md).
+**In-memory secret retention:** current `RedisManager.FromConnectionString` keeps the raw connection string in the implicit connection's factory closure for the registry entry's lifetime, including after a successful connection. It is not used as the generated name or written to logs. The owner has assigned removal after successful open, while preserving retry after a failed open, to R36.1 under AD-007; this mitigation is not implemented yet. See the [changelog](../../CHANGELOG.md) for the 0.3.0 release limitation.
 
 ## Errors
 

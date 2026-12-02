@@ -19,7 +19,7 @@ Named, shared Redis connections for Naravel modules: one StackExchange.Redis mul
 - **Named connections.** Each store under `Redis:Stores:<name>` is a `ConnectionString`; `Connection()` returns the default and `Connection("name")` another.
 - **The real StackExchange.Redis.** You get the `IConnectionMultiplexer`; commands are never wrapped.
 - **One owner.** One multiplexer per name, owned and disposed by one manager.
-- **Connection-string retention.** An implicit connection created from a raw string retains it in a factory closure for the registry entry's lifetime, including after a successful connection. It is not logged or used as the generated name. The owner deferred reducing this in-memory retention until after 0.3.0 (AD-007); see the changelog.
+- **Connection-string retention.** Current source retains an implicit connection's raw string in a factory closure for the registry entry's lifetime, including after a successful connection. It is not logged or used as the generated name. Under AD-007, R36.1 will remove retention after a successful open while preserving retry after a failed open; this is not implemented yet. The 0.3.0 changelog records the released limitation.
 
 ## Quick start
 

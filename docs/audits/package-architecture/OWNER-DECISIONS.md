@@ -101,7 +101,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** stop retaining the raw string after successful creation while preserving a retry path before success; document the actual in-memory secret lifetime. Do not claim the string is never stored.
 
-**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; does not block the 0.3.0 tag. The technical retention design remains undecided. Current behavior is unchanged: an implicit connection factory retains its raw connection string in a closure for the registry entry's lifetime, including after successful connection creation; the string is not used as the generated name or emitted in logs.
+**Status:** DECIDED on 2026-12-02: stop retaining the raw connection string after successful connection creation while preserving retry after a failed open; the value must never be logged, placed in exception messages/tags, or used as a generated name. Keep the one shared multiplexer per connection design. This is assigned to R36.1; current source still retains the string for the factory entry's lifetime. The 2026-12-01 post-0.3.0 deferral was the release disposition and remains historically correct.
 
 ## AD-008 — Scheduling the remediation work
 
