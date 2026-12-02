@@ -89,6 +89,10 @@ On 2026-12-01 the owner deferred tag-version metadata reclamation until after 0.
 
 The owner chooses option A: require a finite maximum tagged-value lifetime through mandatory `MaxTaggedTtl`, then retain tag-generation state only long enough to outlive every value from the prior generation. Tag versions become random generation tokens rather than unbounded counters; tagged writes refresh the version-key expiry using `MaxTaggedTtl` plus a safety margin. No expired version key may make an invalidated live value reachable. The new setting/API is additive and is scheduled in R36.2. The exact public option shape and behavior for `ttl: null` or a requested TTL beyond the maximum remain to be specified and approved before implementation. The current source still uses non-expiring integer versions; this PDR amendment does not claim that reclamation is implemented.
 
+## Owner-approved amendment — AD-006 (2026-12-02)
+
+Register a shared `TimeProvider` with Cache DI, defaulting to `TimeProvider.System`, and inject it into production Cache paths that calculate expiry, lease deadlines, waits or retry windows. Preserve current public constructors; any direct-construction clock seam must be an additive overload and separately approved. Use wall-clock UTC only for externally meaningful timestamps and monotonic timestamps for elapsed time. Tests must inject a controllable provider through DI and cover expiry/deadline boundaries without real sleeps. This is assigned to R36.1 and does not change current behavior.
+
 
 ## Architecture review veto — 2026-11-08 (post-Revert revalidation)
 

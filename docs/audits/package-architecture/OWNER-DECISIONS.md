@@ -91,7 +91,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** one package-level `TimeProvider` registration with `TimeProvider.System` as the default, injected into time-dependent implementations; add public overloads only where direct construction is supported and needs deterministic tests. Distinguish wall-clock timestamps from monotonic elapsed-time measurement.
 
-**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; non-blocking for the 0.3.0 tag. Existing Cache clock and delay behavior remains unchanged; a consistent injectable `TimeProvider` surface is future architecture work.
+**Status:** DECIDED on 2026-12-02: register one shared `TimeProvider` in Cache DI, defaulting to `TimeProvider.System`, and inject it into time-dependent Cache runtime paths. Preserve existing public constructors; direct-construction test seams, if needed, must be additive and approved. Distinguish wall-clock timestamps from monotonic elapsed-time measurement. The work is assigned to R36.1; no production clock behavior has changed yet.
 
 ## AD-007 — Retention of implicit Redis connection strings
 
