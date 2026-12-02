@@ -57,7 +57,7 @@ Why A: it is the native way, it needs no tool and no code that applications load
 
 ## Decision (option A)
 
-**D1 — Distribution.** One new package, `Naravel.Templates`, package type `Template`, short names `naravel` (the project) and `naravel-<kind>` (item templates). It is versioned in lock-step with every other package (`VersionPrefix` of `Directory.Build.props`), so `Naravel.Templates` 0.3.0 generates an application that uses the 0.3.0 packages. The package id is not checked on nuget.org from the authoring environment (no access); the first publish reserves it.
+**D1 — Distribution.** One new package, `Naravel.Templates`, package type `Template`, short names `naravel` (the project) and `naravel-<kind>` (item templates). It is versioned in lock-step with every other package (`VersionPrefix` of `Directory.Build.props`), so `Naravel.Templates` 0.3.0 generates an application that uses the 0.3.0 packages. At PDR drafting, the authoring environment could not check for a package-id reservation on nuget.org. The package was subsequently published as `Naravel.Templates` 0.3.0; see the release follow-up under D10.
 
 **D2 — Where the project lives.** `templates/Naravel.Templates/`, not under `src/`. The template content is a tree of files under `templates/Naravel.Templates/content/`. `Naravel.Templates.csproj` is the only project; it sets `IncludeBuildOutput` to false, `EnableDefaultItems` to false (no source file of the content may compile into it) and `IncludeSymbols` to false (nothing to symbolize), is listed in `Naravel.slnx` under a `/templates/` folder so that `dotnet pack Naravel.slnx` and the publish job pack it, and is never referenced by another project. Reasons for not putting it under `src/`: the API baseline, the analyzers and the "install every package into one project" consumer smoke are for libraries.
 
@@ -118,7 +118,9 @@ The queue `database` driver is not a choice (needs an EF Core context, see Conte
 
 A combination other than the default is built and tested but not started, because it would need its server; that is a limit of R34, recorded here and in the docs, not a claim. After a release, `package-smoke.yml` gets the same steps against the version on nuget.org.
 
-**D10 — Release.** The template is the 37th packable package and ships with the next minor, 0.3.0 (new package id, so a minor step, as for `Naravel.Routing.Cache` in 0.2.0; OD-09 allows it before 1.0). The release is a separate stage, as R33 was; stage R34 ends with the template merged, proved by CI and documented, and unreleased. The owner checks that the nuget.org publishing policy covers the new package id before the tag, the step R33 had for `Naravel.Routing.Cache`.
+**D10 — Release.** The template is the 37th packable package and shipped with 0.3.0 (new package id, so a minor step, as for `Naravel.Routing.Cache` in 0.2.0; OD-09 allows it before 1.0). The release was a separate stage, as R33 was; R34 ended with the template merged, proved by CI and documented. Before tagging, the owner confirmed that the nuget.org publishing policy covered the new package id.
+
+**Release follow-up (2026-12-01 to 2026-12-02).** PR #356 merged to `main` at `0e69d1382e55e823891db2f5cc914368e6aa4bc4`; annotated tag `v0.3.0` points to that commit. Main CI run [#46654850725](https://github.com/km-arc/Naravel/actions/runs/46654850725) and tag CI run [#46656678880](https://github.com/km-arc/Naravel/actions/runs/46656678880) passed, including the tag's `Publish to NuGet` job. The published-package smoke [#46819634768](https://github.com/km-arc/Naravel/actions/runs/46819634768) installed all 36 source packages together and passed the `Naravel.Templates` 0.3.0 install, generation and build. The published-template smoke built the generated app but did not start it or check `/up` (NOT RUN); startup and `/up` were checked by the packed-template CI smoke in R34's run #46240017717.
 
 ## Where the template meets the existing guards
 
