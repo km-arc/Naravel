@@ -94,7 +94,7 @@ See [OWNER-DECISIONS.md](OWNER-DECISIONS.md). MCD-011 was intentionally an obser
 
 | Finding | Package | Severity | Summary | State | Evidence |
 |---|---|---:|---|---|---|
-| QUE-001 | Naravel.Queue | P2 | BatchAsync can strand an unreachable, permanently pending batch after partial publish (AV-009) | DECIDED, NOT IMPLEMENTED — AD-009 remediation is deferred post-0.3.0; does not block the tag. Partial enqueue recovery is not implemented; see the Unreleased release note. | [Report](reports/06-Naravel.Queue.md) |
+| QUE-001 | Naravel.Queue | P2 | BatchAsync can strand an unreachable, permanently pending batch after partial publish (AV-009) | DECIDED, NOT IMPLEMENTED — AD-009 A1 (typed partial-dispatch exception plus durable reconciliation) was selected on 2026-12-02; API shape and implementation remain open. No atomic cross-driver publication is claimed. | [Report](reports/06-Naravel.Queue.md) |
 | QUE-002 | Naravel.Queue | OBS | Failed-job retry preserves BatchId and can be skipped by a cancelled/terminal batch; owner decision required | OPEN — OWNER DECISION | [Report](reports/06-Naravel.Queue.md) |
 | QUE-003 | Naravel.Queue | OBS | In-memory batch callback failure is not retried although the guide's recovery statement is unqualified | OPEN | [Report](reports/06-Naravel.Queue.md) |
 | QUE-004 | Naravel.Queue | OBS | Empty batches are accepted but have provider-dependent callback behavior | OPEN — OWNER DECISION | [Report](reports/06-Naravel.Queue.md) |

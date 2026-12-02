@@ -125,7 +125,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A is more general because the current API allows per-job connection selection. Use idempotent publication/reconciliation and a typed exception/result that exposes the batch ID. Do not claim atomic publication across arbitrary brokers.
 
-**Status:** DECIDED on 2026-11-22: the owner chose option A in the working session. `BatchAsync` will fail with a typed exception (or result) that carries the batch identity and the state of each planned member, and a reconciliation step will publish again or terminally account for every planned member, so that no batch stays pending without anyone seeing it. No atomic publication across arbitrary brokers is claimed. Not implemented yet: the type is new public API, so its exact name and shape are proposed to the owner and approved before the code is written.
+**Status:** DECIDED on 2026-11-22: the owner chose option A. **Amendment on 2026-12-02 (A1):** use a typed partial-dispatch exception, not a result-returning alternative. It must expose the batch identity and each planned member's dispatch state; durable reconciliation must publish or terminally account for every member so no batch remains invisibly pending. No atomic publication across arbitrary brokers is claimed. Not implemented: the additive public exception's exact name and shape still require approval before code.
 
 ## AD-010 — Retrying a failed job that belonged to a terminal batch
 

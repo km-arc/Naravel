@@ -100,6 +100,10 @@ The following behavior clarifications are still open and are not silently decide
 
 These are recorded in [OWNER-DECISIONS.md](../../audits/package-architecture/OWNER-DECISIONS.md). No implementation or public API change is authorized by this audit entry.
 
+## Owner-approved amendment — AD-009 A1 (2026-12-02)
+
+The owner selects the typed-exception variant of option A. When batch dispatch has registered a batch and a publish/build/cancellation failure leaves partial work, `BatchAsync` must throw an additive typed exception that exposes the batch identity and per-member dispatch states. A durable reconciliation path must eventually publish or terminally account for each planned member. Do not claim atomic publication across arbitrary queue drivers. Keep the existing `IJobDispatcher.BatchAsync` contract intact apart from the new exception type; approve its exact public name and members before implementation. Exception diagnostics must not contain job payloads or secrets.
+
 
 ## Architecture review veto — Naravel.Queue.Memory (2026-11-08)
 
