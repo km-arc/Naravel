@@ -295,3 +295,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 **Fencing limitation:** the existing lease cancellation signal is cooperative. A stale holder that ignores cancellation can continue operating after lease loss. No fencing token is claimed or implemented; any future token must be atomically checked by the protected resource and requires a separate PDR.
 
 **Implementation:** R35, tracked by [ROADMAP.md](../../../ROADMAP.md) and [PDR-026](../../pdr/en/PDR-026-distributed-lock-lease-hardening.md).
+
+## MCD-003 — Signed Cache counters on Memcached (owner decision, 2026-12-02)
+
+Memcached arithmetic must never return a wrapped signed `long` or turn a failed mutation into a success-shaped zero. Reject negative stored counter values and out-of-range unsigned results with an explicit error. Keep negative `by` arguments rejected. Preserve Memcached's native decrement-underflow behavior (floor at zero) and document it as a provider-specific difference from signed subtraction; do not silently change the shared `ICacheStore` contract. R36.1 owns implementation and boundary tests.

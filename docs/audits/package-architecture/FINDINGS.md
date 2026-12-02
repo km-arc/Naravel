@@ -70,7 +70,7 @@ Veto status is separate from finding lifecycle status. Related findings remain O
 
 | MCD-001 | Naravel.Cache.Memcached | P2 | Generic value-type cache misses can be reported as hits | OPEN | [Report](reports/05-Naravel.Cache.Memcached.md) |
 | MCD-002 | Naravel.Cache.Memcached | P2 | Failed cache writes can be reported as success (lock-provider part removed by R35) | OPEN | [Report](reports/05-Naravel.Cache.Memcached.md) |
-| MCD-003 | Naravel.Cache.Memcached | P2 | Unsigned Memcached counter semantics corrupt the signed `long` contract | OPEN | [Report](reports/05-Naravel.Cache.Memcached.md) |
+| MCD-003 | Naravel.Cache.Memcached | P2 | Unsigned Memcached counter semantics corrupt the signed `long` contract | DECIDED, NOT IMPLEMENTED — explicit errors for mutation failures, overflow and negative stored counters; decrement underflow remains floor-at-zero and documented (R36.1) | [Report](reports/05-Naravel.Cache.Memcached.md) |
 | MCD-004 | Naravel.Cache.Memcached | P2 | Cancellation after async I/O starts does not cancel the caller's wait | OPEN | [Report](reports/05-Naravel.Cache.Memcached.md) |
 | MCD-005 | Naravel.Cache.Memcached | P3 | Null nullable-integral values are stored as empty text and cannot be read | OPEN | [Report](reports/05-Naravel.Cache.Memcached.md) |
 

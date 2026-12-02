@@ -93,6 +93,10 @@ The owner chooses option A: require a finite maximum tagged-value lifetime throu
 
 Register a shared `TimeProvider` with Cache DI, defaulting to `TimeProvider.System`, and inject it into production Cache paths that calculate expiry, lease deadlines, waits or retry windows. Preserve current public constructors; any direct-construction clock seam must be an additive overload and separately approved. Use wall-clock UTC only for externally meaningful timestamps and monotonic timestamps for elapsed time. Tests must inject a controllable provider through DI and cover expiry/deadline boundaries without real sleeps. This is assigned to R36.1 and does not change current behavior.
 
+## Owner-approved amendment — MCD-003 (2026-12-02)
+
+For the Memcached provider, do not cast an arbitrary unsigned arithmetic result into the signed `long` contract. Detect and surface failed mutations, unsigned results above `long.MaxValue`, and negative stored counters as explicit errors; retain rejection of negative mutation amounts. Preserve the protocol's decrement-underflow floor at zero, and document this as a provider-specific limitation rather than changing the shared contract. R36.1 must test `long.MaxValue + 1`, negative stored values, mutation failures and decrement underflow against a faithful provider seam and a live Memcached service where configured. No public API change is authorized by this decision.
+
 
 ## Architecture review veto — 2026-11-08 (post-Revert revalidation)
 
