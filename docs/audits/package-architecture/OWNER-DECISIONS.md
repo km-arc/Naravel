@@ -157,7 +157,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** register a shared `TimeProvider` through `AddQueue` with `TimeProvider.System` default and inject it into dispatcher/worker/failed-job manager/provider clock-dependent code. Prefer explicit message creation timestamps over system-clock initializers where compatibility permits. Use monotonic timestamps for elapsed-time measurement.
 
-**Status:** DEFERRED POST-0.3.0 by the owner on 2026-12-01; non-blocking for the 0.3.0 tag. Existing Queue and provider clock/delay behavior remains unchanged; a consistent injectable `TimeProvider` surface is future architecture work.
+**Status:** DECIDED on 2026-12-02: register one shared `TimeProvider` through `AddQueue`, using `TimeProvider.System` only when the host has not supplied one, and use it in Queue runtime and provider paths that need wall-clock time, elapsed-time measurement or delays. Preserve existing public constructors; any test seam must be additive. Use monotonic timestamps for elapsed durations and `GetUtcNow()` for UTC timestamps. Assigned to R36.1; runtime behavior remains unchanged until implementation.
 
 
 ## AD-013 — Atomic registry snapshot for synchronous Manager.Driver

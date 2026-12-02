@@ -96,13 +96,16 @@ The 2026-10-06 approval remains historical and does not waive **AV-009**: `Batch
 The following behavior clarifications are still open and are not silently decided by this review:
 - AD-010: failed-job retry for a member of a terminal batch (independent retry vs reopening original batch accounting).
 - AD-011: empty batch behavior.
-- AD-012: a shared `TimeProvider` injection boundary for Queue runtime/provider clocks.
 
 These are recorded in [OWNER-DECISIONS.md](../../audits/package-architecture/OWNER-DECISIONS.md). No implementation or public API change is authorized by this audit entry.
 
 ## Owner-approved amendment — AD-009 A1 (2026-12-02)
 
 The owner selects the typed-exception variant of option A. When batch dispatch has registered a batch and a publish/build/cancellation failure leaves partial work, `BatchAsync` must throw an additive typed exception that exposes the batch identity and per-member dispatch states. A durable reconciliation path must eventually publish or terminally account for each planned member. Do not claim atomic publication across arbitrary queue drivers. Keep the existing `IJobDispatcher.BatchAsync` contract intact apart from the new exception type; approve its exact public name and members before implementation. Exception diagnostics must not contain job payloads or secrets.
+
+## Owner-approved amendment — AD-012 (2026-12-02)
+
+Register a shared `TimeProvider` through `AddQueue`, respecting a host-provided instance and defaulting to `TimeProvider.System`. Inject it into Queue runtime and provider operations for UTC timestamps, deadlines and delays. Use `GetUtcNow()` for wall-clock timestamps and monotonic timestamps for elapsed time; keep public constructors compatible and add only separately approved overloads where direct construction needs a deterministic test seam. Use controllable-clock tests for retry timing, worker maximum runtime, Kafka polling and provider delay boundaries. This is assigned to R36.1; no runtime behavior changes in this PDR amendment.
 
 
 ## Architecture review veto — Naravel.Queue.Memory (2026-11-08)
