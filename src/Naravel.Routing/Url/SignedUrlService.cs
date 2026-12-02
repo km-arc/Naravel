@@ -20,7 +20,7 @@ internal sealed class SignedUrlService
 
     public string Sign(string url, DateTimeOffset? expiresAt)
     {
-        var (path, query) = SplitUrl(url);
+        var (path, query, fragment) = SplitUrl(url);
         var values = QueryHelpers.ParseQuery(query);
         if (values.ContainsKey(SignatureKey) || values.ContainsKey(ExpirationKey))
         {
@@ -34,7 +34,7 @@ internal sealed class SignedUrlService
 
         var canonical = Canonicalize(path, values);
         values[SignatureKey] = new StringValues(_protector.Protect(canonical));
-        return Canonicalize(path, values);
+        return Canonicalize(path, values) + fragment;
     }
 
     public bool IsValid(HttpContext context)
@@ -67,10 +67,15 @@ internal sealed class SignedUrlService
         }
     }
 
-    private static (string Path, string Query) SplitUrl(string url)
+    private static (string Path, string Query, string Fragment) SplitUrl(string url)
     {
-        var separator = url.IndexOf('?');
-        return separator < 0 ? (url, string.Empty) : (url[..separator], url[(separator + 1)..]);
+        var hash = url.IndexOf('#');
+        var withoutFragment = hash < 0 ? url : url[..hash];
+        var fragment = hash < 0 ? string.Empty : url[hash..];
+        var separator = withoutFragment.IndexOf('?');
+        return separator < 0
+            ? (withoutFragment, string.Empty, fragment)
+            : (withoutFragment[..separator], withoutFragment[(separator + 1)..], fragment);
     }
 
     private static string Canonicalize(string path, IEnumerable<KeyValuePair<string, StringValues>> values)

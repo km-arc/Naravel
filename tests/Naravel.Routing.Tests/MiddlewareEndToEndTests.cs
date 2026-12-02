@@ -114,6 +114,17 @@ public class MiddlewareEndToEndTests
 
         var expiredUrl = app.Urls.TemporarySignedRoute("download", DateTimeOffset.UtcNow.AddMinutes(-1));
         (await app.Client.GetAsync(expiredUrl)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        var signer = app.App.Services.GetRequiredService<SignedUrlService>();
+        var signedWithQueryAndFragment = signer.Sign("/download?file=report.csv#summary", null);
+        signedWithQueryAndFragment.Should().EndWith("#summary");
+        signedWithQueryAndFragment.IndexOf("signature=", StringComparison.Ordinal).Should().BeLessThan(signedWithQueryAndFragment.IndexOf('#'));
+        (await app.Client.GetAsync(signedWithQueryAndFragment)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var signedWithFragmentOnly = signer.Sign("/download#summary", DateTimeOffset.UtcNow.AddMinutes(5));
+        signedWithFragmentOnly.Should().EndWith("#summary");
+        signedWithFragmentOnly.IndexOf("signature=", StringComparison.Ordinal).Should().BeLessThan(signedWithFragmentOnly.IndexOf('#'));
+        (await app.Client.GetAsync(signedWithFragmentOnly)).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]

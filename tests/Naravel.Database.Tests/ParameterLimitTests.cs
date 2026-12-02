@@ -42,4 +42,23 @@ public class ParameterLimitTests
         atLimit.Compile().Bindings.Should().HaveCount(limit);
         ((Action)(() => over.Compile())).Should().Throw<InvalidOperationException>();
     }
+
+    [Fact]
+    public void InsertGetId_enforces_the_parameter_limit_on_expanded_Raw_values()
+    {
+        foreach (var dialect in Enum.GetValues<DatabaseDialect>())
+        {
+            var limit = Grammar.For(dialect).MaxParameters;
+            var atLimitRaw = new Raw(string.Join(", ", Enumerable.Repeat("?", limit)), Enumerable.Range(1, limit).Cast<object?>().ToArray());
+            var compiled = Query.For(dialect).Table("t").CompileInsertGetId(new Dictionary<string, object?> { ["v"] = atLimitRaw }, "id");
+            compiled.Bindings.Should().HaveCount(limit, $"{dialect} with {limit} expanded Raw bindings");
+
+            var overRaw = new Raw(string.Join(", ", Enumerable.Repeat("?", limit + 1)), Enumerable.Range(1, limit + 1).Cast<object?>().ToArray());
+            var overSingle = () => Query.For(dialect).Table("t").CompileInsertGetId(new Dictionary<string, object?> { ["v"] = overRaw }, "id");
+            overSingle.Should().Throw<InvalidOperationException>().WithMessage($"*{dialect}*{limit}*{limit + 1}*");
+
+            var overCombined = () => Query.For(dialect).Table("t").CompileInsertGetId(new Dictionary<string, object?> { ["a"] = 1, ["b"] = atLimitRaw }, "id");
+            overCombined.Should().Throw<InvalidOperationException>().WithMessage($"*{dialect}*{limit}*{limit + 1}*");
+        }
+    }
 }

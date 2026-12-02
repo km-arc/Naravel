@@ -388,10 +388,11 @@ await failed.RetryAsync(records[0].Id, cancellationToken);
 
 `RetryAllAsync` reports successful retries and IDs that could not be published. `ForgetAsync` removes
 one stored failure; `FlushAsync` removes all stored failures without dispatching them. A retry
-publishes the original envelope to its original connection and queue with a new message ID and a
-reset attempt count, then removes the failed record after publish succeeds. This is at-least-once:
-a process crash between publishing and removing the record can cause a duplicate retry. Job handlers
-should remain idempotent.
+publishes the original envelope to its original connection and queue with a new message ID, a
+reset attempt count and a cleared `BatchId`, then removes the failed record after publish succeeds.
+A retried job runs as independent work and does not alter any earlier batch counts or terminal state.
+This is at-least-once: a process crash between publishing and removing the record can cause a
+duplicate retry. Job handlers should remain idempotent.
 
 ## Crash recovery
 

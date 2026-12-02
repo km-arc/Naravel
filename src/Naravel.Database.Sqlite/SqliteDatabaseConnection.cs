@@ -27,9 +27,8 @@ public sealed class SqliteDatabaseConnection : IDatabaseConnection, IDisposable,
 
         Name = name;
         var builder = new SqliteConnectionStringBuilder(connectionString);
-        var privateMemory = string.Equals(builder.DataSource, ":memory:", StringComparison.Ordinal);
-        var memory = privateMemory || builder.Mode == SqliteOpenMode.Memory;
-        if (privateMemory)
+        var memory = string.Equals(builder.DataSource, ":memory:", StringComparison.Ordinal) || builder.Mode == SqliteOpenMode.Memory;
+        if (memory)
         {
             builder.DataSource = $"naravel-{name}-{Guid.NewGuid():N}";
             builder.Mode = SqliteOpenMode.Memory;

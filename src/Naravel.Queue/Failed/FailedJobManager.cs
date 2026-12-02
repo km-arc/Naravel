@@ -82,6 +82,7 @@ public sealed class FailedJobManager
         message.Error = null;
         message.ReservedAt = null;
         message.ReservationId = null;
+        message.BatchId = null;
         message.AvailableAt = DateTimeOffset.UtcNow;
 
         await _queues.Connection(message.Connection).PushAsync(message, cancellationToken);

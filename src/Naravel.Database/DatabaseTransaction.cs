@@ -41,7 +41,24 @@ internal sealed class DatabaseTransaction(IConnectionLease lease, DbTransaction 
 #pragma warning restore CA1031
         }
 
-        await transaction.DisposeAsync().ConfigureAwait(false);
+        try
+        {
+            await transaction.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception primary)
+        {
+            try
+            {
+                await lease.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception secondary)
+            {
+                throw new AggregateException("Disposing the database transaction and its connection lease both failed.", primary, secondary);
+            }
+
+            throw;
+        }
+
         await lease.DisposeAsync().ConfigureAwait(false);
     }
 

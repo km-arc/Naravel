@@ -84,6 +84,78 @@ public class WorkerTests
     }
 
     [Fact]
+    public async Task Retrying_a_failed_job_from_a_cancelled_batch_clears_BatchId_and_executes_independently()
+    {
+        await using var host = new QueueTestHost();
+        var failingId = NewId();
+        var batch = await host.Dispatcher.BatchAsync(
+            new IJob[]
+            {
+                new FailFirstExecutionsJob { RunId = failingId, FailuresBeforeSuccess = 2 }
+            },
+            options => options.OnQueue("q"));
+
+        var failedJobs = host.Services.GetRequiredService<FailedJobManager>();
+        (await Wait.Until(() => batch.IsFinished)).Should().BeTrue();
+        (await Wait.UntilAsync(async () => (await failedJobs.ListAsync()).Count == 1)).Should().BeTrue();
+        batch.IsCancelled.Should().BeTrue();
+        batch.CompletedJobs.Should().Be(0);
+        batch.FailedJobs.Should().Be(1);
+        batch.CancelledJobs.Should().Be(0);
+
+        var failedRecord = (await failedJobs.ListAsync()).Single();
+        failedRecord.BatchId.Should().Be(batch.Id);
+
+        (await failedJobs.RetryAsync(failedRecord.Id)).Should().BeTrue();
+        (await Wait.Until(() => Recorder.Count(failingId, "succeeded") == 1)).Should().BeTrue();
+        batch.CompletedJobs.Should().Be(0);
+        batch.FailedJobs.Should().Be(1);
+        batch.CancelledJobs.Should().Be(0);
+        (await failedJobs.ListAsync()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Retrying_a_failed_job_from_a_finished_AllowFailures_batch_clears_BatchId_and_keeps_batch_counts()
+    {
+        await using var host = new QueueTestHost(additionalConnections: new[] { "capture" });
+        var failingId = NewId();
+        var succeededId = NewId();
+        var batch = await host.Dispatcher.BatchAsync(
+            new IJob[]
+            {
+                new FailFirstExecutionsJob { RunId = failingId, FailuresBeforeSuccess = 2 },
+                new RecordingJob { RunId = succeededId }
+            },
+            options => options.OnQueue("q"),
+            options => options.AllowFailures = true);
+
+        var failedJobs = host.Services.GetRequiredService<FailedJobManager>();
+        (await Wait.Until(() => batch.IsFinished)).Should().BeTrue();
+        (await Wait.UntilAsync(async () => (await failedJobs.ListAsync()).Count == 1)).Should().BeTrue();
+        batch.IsCancelled.Should().BeFalse();
+        batch.CompletedJobs.Should().Be(1);
+        batch.FailedJobs.Should().Be(1);
+
+        var failedRecord = (await failedJobs.ListAsync()).Single();
+        (await failedJobs.RetryAsync(failedRecord.Id)).Should().BeTrue();
+        (await Wait.Until(() => Recorder.Count(failingId, "succeeded") == 1)).Should().BeTrue();
+        batch.CompletedJobs.Should().Be(1);
+        batch.FailedJobs.Should().Be(1);
+
+        var store = host.Services.GetRequiredService<IFailedJobStore>();
+        var captureRecord = QueueEnvelopeJson.Clone(failedRecord);
+        captureRecord.Id = NewId();
+        captureRecord.Connection = "capture";
+        captureRecord.BatchId = batch.Id;
+        await store.RecordAsync(captureRecord, new InvalidOperationException("boom"), CancellationToken.None);
+
+        (await failedJobs.RetryAsync(captureRecord.Id)).Should().BeTrue();
+        var pushed = await host.Services.GetRequiredService<QueueManager>().Connection("capture").PopAsync("q");
+        pushed.Should().NotBeNull();
+        pushed!.BatchId.Should().BeNull();
+    }
+
+    [Fact]
     public async Task A_job_specific_timeout_cancels_a_long_running_job()
     {
         await using var host = new QueueTestHost();

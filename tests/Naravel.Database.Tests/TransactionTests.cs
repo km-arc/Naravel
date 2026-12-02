@@ -1,4 +1,6 @@
+using System.Data;
 using System.Data.Common;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Naravel.Database.Testing;
@@ -419,6 +421,68 @@ public sealed class TransactionTests : IAsyncLifetime
         runs.Should().Be(2);
         fake.TransactionsCommitted.Should().Be(2);
         fake.TransactionsRolledBack.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task DisposeAsync_releases_the_connection_lease_when_provider_transaction_disposal_fails()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var lease = new FaultyLease(connection);
+        var providerTx = new FaultyTransaction(connection, disposeError: new InvalidOperationException("tx-dispose-failed"));
+        var scope = new LeasedTransactionScope(connection, providerTx, DatabaseDialect.Sqlite);
+        var tx = new DatabaseTransaction(lease, providerTx, scope, new DatabaseFake());
+        await tx.CommitAsync();
+
+        var act = async () => await tx.DisposeAsync();
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("tx-dispose-failed");
+        lease.DisposeCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task DisposeAsync_preserves_both_exceptions_deterministically_when_transaction_and_lease_disposal_fail()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var primary = new InvalidOperationException("tx-dispose-failed");
+        var secondary = new IOException("lease-dispose-failed");
+        var lease = new FaultyLease(connection, disposeError: secondary);
+        var providerTx = new FaultyTransaction(connection, disposeError: primary);
+        var scope = new LeasedTransactionScope(connection, providerTx, DatabaseDialect.Sqlite);
+        var tx = new DatabaseTransaction(lease, providerTx, scope, new DatabaseFake());
+        await tx.CommitAsync();
+
+        var act = async () => await tx.DisposeAsync();
+
+        var error = (await act.Should().ThrowAsync<AggregateException>()).Which;
+        lease.DisposeCount.Should().Be(1);
+        error.InnerExceptions.Should().Equal(primary, secondary);
+    }
+
+    private sealed class FaultyLease(DbConnection connection, Exception? disposeError = null) : IConnectionLease
+    {
+        public int DisposeCount { get; private set; }
+        public DbConnection Connection => connection;
+        public DbTransaction? Transaction => null;
+        public bool OwnsConnection => true;
+
+        public ValueTask DisposeAsync()
+        {
+            DisposeCount++;
+            return disposeError is null ? ValueTask.CompletedTask : ValueTask.FromException(disposeError);
+        }
+    }
+
+    private sealed class FaultyTransaction(DbConnection connection, Exception? disposeError = null) : DbTransaction
+    {
+        public override IsolationLevel IsolationLevel => IsolationLevel.Serializable;
+        protected override DbConnection? DbConnection => connection;
+        public override void Commit() { }
+        public override void Rollback() { }
+
+        public override ValueTask DisposeAsync() =>
+            disposeError is null ? ValueTask.CompletedTask : ValueTask.FromException(disposeError);
     }
 
     private sealed class FakeDeadlock : DbException

@@ -180,6 +180,44 @@ public class DatabaseManagerTests
     }
 
     [Fact]
+    public async Task A_named_Mode_Memory_connection_keeps_its_data_across_separate_leases()
+    {
+        using var provider = Build(Config(
+            ("Default", "main"),
+            ("Connections:main:Driver", "sqlite"),
+            ("Connections:main:ConnectionString", "Data Source=memdb;Mode=Memory")));
+        var scope = provider.GetRequiredService<IConnectionScope>();
+
+        await using (var first = await scope.AcquireAsync("main"))
+        {
+            await ExecuteAsync(first.Connection, "CREATE TABLE t (id INTEGER); INSERT INTO t VALUES (1), (2)");
+        }
+
+        await using var second = await scope.AcquireAsync("main");
+        (await CountAsync(second.Connection, "t")).Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData("Data Source=memdb;Mode=Memory")]
+    [InlineData("Data Source=memdb;Mode=Memory;Cache=Shared")]
+    public async Task Two_named_Mode_Memory_connection_names_with_the_same_source_never_share_a_database(string connectionString)
+    {
+        using var provider = Build(Config(
+            ("Connections:one:Driver", "sqlite"), ("Connections:one:ConnectionString", connectionString),
+            ("Connections:two:Driver", "sqlite"), ("Connections:two:ConnectionString", connectionString)));
+        var scope = provider.GetRequiredService<IConnectionScope>();
+
+        await using (var one = await scope.AcquireAsync("one"))
+        {
+            await ExecuteAsync(one.Connection, "CREATE TABLE t (id INTEGER)");
+        }
+
+        await using var two = await scope.AcquireAsync("two");
+        var act = () => CountAsync(two.Connection, "t");
+        await act.Should().ThrowAsync<SqliteException>();
+    }
+
+    [Fact]
     public async Task A_file_database_is_shared_between_leases_and_a_cancelled_token_stops_the_open()
     {
         var path = Path.Combine(Path.GetTempPath(), $"naravel-db-{Guid.NewGuid():N}.db");
