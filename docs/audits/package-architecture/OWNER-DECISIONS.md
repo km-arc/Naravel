@@ -196,7 +196,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A. A named database connection identity is needed to make chain and retry routing deterministic when more than one queue backend/store is configured. Do not simply set Connection to null unless the default-store constraint is explicit and enforced.
 
-**Status:** DECIDED on 2026-11-22: the owner chose option A in the working session. Each transactional enqueuer is bound to one named Database queue connection, that name is written into the stored envelope, and a job or dispatch option that names a different connection is rejected. Not implemented yet: the way the name is given at registration is new public API, so it is proposed to the owner and approved before the code is written.
+**Status:** DECIDED on 2026-11-22: the owner chose option A. **Amendment on 2026-12-02 (A1):** the exact named Database queue store configured for the enqueuer is the single source of connection identity and is persisted into the envelope. A job or dispatch option naming a different connection is rejected; the Queue default is not used to infer the Database identity. Not implemented: the additive registration/overload shape must be specified and approved before code.
 
 ## AD-016 — Approved SQL DDL deliverables for Database queue schema
 
