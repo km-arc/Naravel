@@ -101,6 +101,10 @@ For the Memcached provider, do not cast an arbitrary unsigned arithmetic result 
 
 Each named Memcached store may use its own normalized server topology. A single client may be shared only among stores whose normalized topology is equal; different topology groups receive separate clients. Client ownership must dispose each client exactly once, and a configuration reload must retire only the affected topology after its dependent stores are no longer in use. R36.1 tests must cover normalized-equal sharing, distinct pools, isolated reload and exactly-once disposal. No public API change is authorized.
 
+## Owner-approved amendment — AV-007 / CCH-007 (2026-12-02)
+
+Cache and Lock telemetry must be provider-neutral and bounded. Emit operation/outcome and duration data, with hit/miss and lock acquired/contended/failure distinctions where applicable. Never include keys, values, subjects, tokens, credentials or connection strings. The current rate-limiter's arbitrary `limiter` argument must not appear as a metric or Activity dimension; any policy label must be sourced from an explicitly bounded set. The exact additive instrumentation/policy surface is PDR-gated in R36.2. Require shared listener tests across the contract boundary, including many distinct caller-supplied limiter values to demonstrate bounded dimensions.
+
 
 ## Architecture review veto — 2026-11-08 (post-Revert revalidation)
 

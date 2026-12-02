@@ -311,3 +311,7 @@ Move unreadable/corrupt pending and expired-reserved records to a discoverable q
 ## RQM-002 — RabbitMQ pending size (owner decision, 2026-12-02)
 
 `RabbitMqQueueDriver.SizeAsync` counts ready plus delayed messages as pending work. The result remains an approximate broker snapshot; the method does not promise a cross-queue atomic count. R36.1 owns the implementation and provider regression tests.
+
+## AV-007 / CCH-007 — Bounded Cache and Lock telemetry (owner decision, 2026-12-02)
+
+Provide provider-neutral Cache/Lock operation metrics and activities with bounded operation/outcome dimensions. Never emit cache keys, values, subject identifiers, lock tokens, credentials or connection strings. Do not tag limiter telemetry with the raw caller-controlled limiter string; policy labels must come only from an explicitly bounded source. The precise additive instrumentation and policy-label surface requires PDR-027 approval in R36.2. Shared contract/listener tests must prove bounded cardinality and the absence of sensitive values.
