@@ -399,7 +399,7 @@ public sealed class CacheThrottleStoreTests
         creations.Should().Be(1);
 
         config["Cache:Stores:shared:Prefix"] = "after";
-        config.Reload();
+        ((IConfigurationRoot)config).Reload();
 
         var afterReload = Enumerable.Range(0, 5)
             .Select(_ => store.AttemptAsync("p", 5, Minute, CancellationToken.None).AsTask())
@@ -417,6 +417,6 @@ public sealed class CacheThrottleStoreTests
 
         provider.Dispose();
         config["Cache:Stores:shared:Prefix"] = "after-dispose";
-        config.Reload();
+        ((IConfigurationRoot)config).Reload();
     }
 }

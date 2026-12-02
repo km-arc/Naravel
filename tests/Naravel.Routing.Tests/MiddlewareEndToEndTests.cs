@@ -398,7 +398,7 @@ public class MiddlewareEndToEndTests
         var app = await TestApp.StartAsync(
             routes: r => r.Get("/di-disp", () => "ok").Middleware("di.disp"),
             options: o => o.Middleware.Alias<DiOwnedDisposableMiddleware>("di.disp"),
-            services: s => s.AddSingleton(singleton));
+            services: s => s.AddSingleton<DiOwnedDisposableMiddleware>(_ => singleton));
 
         (await app.GetStringAsync("/di-disp")).Should().Be("ok");
         (await app.GetStringAsync("/di-disp")).Should().Be("ok");
