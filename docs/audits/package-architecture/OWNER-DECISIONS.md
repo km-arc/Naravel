@@ -44,7 +44,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Owner release disposition (2026-12-01):** AV-002 Option A is APPROVED for 0.3.0. Cooperative lease-loss cancellation and the absence of resource-side fencing are documented in the core guides and all four affected NuGet pages, and must be highlighted in the 0.3.0 release notes. AV-002 does not block the 0.3.0 tag under this disposition. AD-002 step 5, resource-side fencing, remains a post-0.3.0 milestone. This release disposition does not claim that stale work is fenced or that AV-002's target-architecture requirement is implemented.
 
-**Owner decision amendment (2026-12-02):** the owner approves step 5 as an optional `IFencedCacheLock` capability implemented by the Redis and Memory providers. This is additive: do not add members to or change the contract of shipped `ICacheLock`, and do not require existing custom lock drivers to implement fencing. A fencing token provides protection only when the protected resource atomically rejects stale tokens; this decision does not claim that arbitrary resources are fenced. The exact interface members, token lifecycle and resource-side contract must be specified in PDR-026 before implementation. This supersedes the earlier deferral of step 5 for post-0.3.0 work; it does not change the 0.3.0 release disposition above.
+**Owner decision amendment (2026-12-02):** the owner approves a direct `ICacheLock` redesign for 0.4.0, superseding the earlier optional `IFencedCacheLock` approach. The lease exposes owner token, fencing token and cooperative loss cancellation. Redis atomically updates lock state and a non-expiring per-name counter through hash-tagged Lua keys; Memory uses an internal lock. The protected resource must atomically reject tokens not greater than its last accepted token. Redis async replication/failover can move the counter backwards; hard guarantees require a database sequence. Dynamic lock names can cause permanent counter-key growth. Memcached fencing is unsupported and must fail explicitly. PDR-027 records the approved design; implementation remains future work.
 
 ## AD-003 — Scope/store flush semantics and Memcached administration
 
@@ -68,7 +68,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A as the smallest safe migration compatible with the current synchronous consumer surface, provided startup failure/cancellation and reload behavior are explicitly defined. B is cleaner if async store resolution is acceptable across the framework.
 
-**Status:** DECIDED on 2026-12-02: use lazy asynchronous connection establishment per named Redis connection, reached by Cache/Queue through an additive asynchronous resolution API. Preserve PDR-010's single manager-owned multiplexer per named connection and sharing across consumers; do not synchronously connect during registration or ordinary synchronous store resolution. The additive API's exact name/signature and the compatibility behavior of the existing synchronous accessor must be approved in the R36.2 implementation PDR before code. This supersedes the 2026-12-01 post-0.3.0 deferral; no connection behavior has changed yet.
+**Status:** DECIDED on 2026-12-02: each Redis-backed store/driver uses an internal `Lazy<Task<IConnectionMultiplexer>>` and awaits it in async operations. Preserve the manager-owned, shared multiplexer per named connection; do not synchronously connect on any path. Faulted tasks are discarded so the next call retries. No new public async store-resolution API is authorized. The existing sync `CacheManager.Store()` path returns the lazy store, while Foundation's async registry factory and `Manager.DriverAsync` provide the internal async path. If implementation proves this impossible, stop and report rather than adding public API. R36.1 owns connection establishment, warm-up and failure behavior.
 
 ## AD-005 — Bounded lifecycle for tag-version metadata
 
@@ -81,7 +81,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A if the owner accepts a documented maximum lifetime for tagged entries; otherwise B requires a durable control plane and more operational complexity. A plain TTL on version keys is not acceptable.
 
-**Status:** DECIDED on 2026-12-02: the owner chooses option A. Tagged writes require a finite maximum lifetime configured through mandatory `MaxTaggedTtl`; tag-version keys use random generation tokens, a retention margin, and sliding refresh on tagged writes so their expiry cannot make still-live values reachable again. This adds configuration/API surface and is moved to R36.2. The exact handling of null or over-limit TTLs and the public option shape must be specified and approved before implementation. The 2026-12-01 deferral was the 0.3.0 release disposition and remains historically correct; the current implementation is unchanged and flushed tag-version keys still have no TTL.
+**Status:** DECIDED on 2026-12-02: add `CacheOptions.MaxTaggedTtl` as an additive `TimeSpan` setting, default 30 days, validated positive. A tagged write without a TTL uses this cap; a TTL above the cap throws `ArgumentOutOfRangeException`. Use a random GUID/ULID token, never a counter. The version-key TTL is the current cap plus one day, refreshed on each tagged write and read from current options so reload applies to the next write. Drivers that cannot safely support this lifecycle reject tags. This is R36.2; current code still uses non-expiring counters and is unchanged.
 
 ## AD-006 — TimeProvider injection surface for Cache
 
@@ -101,7 +101,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** stop retaining the raw string after successful creation while preserving a retry path before success; document the actual in-memory secret lifetime. Do not claim the string is never stored.
 
-**Status:** DECIDED on 2026-12-02: stop retaining the raw connection string after successful connection creation while preserving retry after a failed open; the value must never be logged, placed in exception messages/tags, or used as a generated name. Keep the one shared multiplexer per connection design. This is assigned to R36.1; current source still retains the string for the factory entry's lifetime. The 2026-12-01 post-0.3.0 deferral was the release disposition and remains historically correct.
+**Status:** DECIDED on 2026-12-02: low-priority remediation resolves the connection from `IOptionsMonitor` at connect/reconnect time, builds `ConfigurationOptions`, and keeps no separate raw connection string in the registry closure. Document that the multiplexer and configuration providers necessarily retain credentials in process memory. Attempt this in R36.1 only if trivial; otherwise record the residual as **ACCEPTED RISK** and do not expand scope. Current source still captures the raw string.
 
 ## AD-008 — Scheduling the remediation work
 
@@ -111,7 +111,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** a dedicated, dependency-ordered architecture hardening stage, with AV-001 first, AV-002 second, then the P2 items. Do not start runtime fixes until AD-001 through AD-008 are decided where they affect their scope.
 
-**Status:** DECIDED on 2026-12-02: create one official stage, R36, for the architecture-hardening work. R36.1 (no new public API), R36.2 (additive/PDR-gated API), and R36.3 (fencing) are work packages within R36, not additional roadmap stages. Keep the existing `NEXT` pointer unchanged while R36 is blocked awaiting PDR-027 approval. This decision schedules work; it does not mark any finding implemented or accept the target-architecture risks.
+**Status:** DECIDED on 2026-12-02: R36 is the official architecture-hardening stage, tracked through ordered work packages R36.1 Foundations, R36.2 Cache semantics, R36.3 Locks, and R36.4 Queue. PDR-027 is owner-approved. Set `NEXT` to R36.1. This schedules work and does not mark any finding implemented.
 
 
 ## AD-009 — Partial batch enqueue failure semantics
@@ -125,7 +125,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A is more general because the current API allows per-job connection selection. Use idempotent publication/reconciliation and a typed exception/result that exposes the batch ID. Do not claim atomic publication across arbitrary brokers.
 
-**Status:** DECIDED on 2026-11-22: the owner chose option A. **Amendment on 2026-12-02 (A1):** use a typed partial-dispatch exception, not a result-returning alternative. It must expose the batch identity and each planned member's dispatch state; durable reconciliation must publish or terminally account for every member so no batch remains invisibly pending. No atomic publication across arbitrary brokers is claimed. Not implemented: the additive public exception's exact name and shape still require approval before code.
+**Status:** DECIDED on 2026-11-22: the owner chose option A. **Final amendment on 2026-12-02:** persist batch/member `Dispatching` state before dispatch, use deterministic member IDs, mark dispatched after publication, and throw `PartialBatchDispatchException` on partial failure with batch identity and member states. An idempotent reconciler exposes `ReconcileAsync(batchId)` and publishes or terminally accounts for every member. No atomic publication across arbitrary brokers is claimed. PDR-027 approves the API and behavior for R36.4; no additional PDR gate remains.
 
 ## AD-010 — Retrying a failed job that belonged to a terminal batch
 
@@ -196,7 +196,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A. A named database connection identity is needed to make chain and retry routing deterministic when more than one queue backend/store is configured. Do not simply set Connection to null unless the default-store constraint is explicit and enforced.
 
-**Status:** DECIDED on 2026-11-22: the owner chose option A. **Amendment on 2026-12-02 (A1):** the exact named Database queue store configured for the enqueuer is the single source of connection identity and is persisted into the envelope. A job or dispatch option naming a different connection is rejected; the Queue default is not used to infer the Database identity. Not implemented: the additive registration/overload shape must be specified and approved before code.
+**Status:** DECIDED on 2026-11-22: the owner chose option A. **Amendment on 2026-12-02 (A1):** the connection name comes from the Database store configuration under `NaravelQueue:Stores`, the single source of truth, and is persisted into the envelope. A constructor/DI parameter is only an explicit override and must throw on mismatch. The API is specified in PDR-027; no separate connection override remains in the target design.
 
 ## AD-016 — Approved SQL DDL deliverables for Database queue schema
 
@@ -270,7 +270,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A or B. Prefer B if it can be implemented consistently by Memory, Redis and Memcached without exposing backend-specific behavior. Otherwise use A and make unsupported providers fail explicitly rather than silently weakening uniqueness. Do not select C for production correctness.
 
-**Status:** On 2026-12-01, remediation was deferred until after 0.3.0; QCO-001 was recorded as DECIDED, NOT IMPLEMENTED and non-blocking for that tag. On 2026-12-02, the owner selected option B for R36.2: an additive caller-supplied owner-token capability, with option A as the fallback only if B cannot be implemented safely. The exact API shape is not approved yet. The current separate owner-metadata write/delete race remains until implementation; the 0.3.0 release-note limitation remains historical and unchanged.
+**Status:** On 2026-12-01, remediation was deferred until after 0.3.0; QCO-001 was recorded as DECIDED, NOT IMPLEMENTED and non-blocking for that tag. On 2026-12-02, the owner approved the unified R36.3 lock design in PDR-027: token is `messageId + deliveryAttempt` or a unique nonce, and ownership/fencing metadata is atomic in the lock operation. The gate removes its second owner key. Redis uses hash-tagged Lua keys; Memory uses an internal lock. The previous separate owner-metadata race remains until implementation; the 0.3.0 release-note limitation remains historical.
 
 
 ## AD-022 — Lifetime of ambient transaction state captured by detached tasks
@@ -298,20 +298,20 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 ## MCD-003 — Signed Cache counters on Memcached (owner decision, 2026-12-02)
 
-Memcached arithmetic must never return a wrapped signed `long` or turn a failed mutation into a success-shaped zero. Reject negative stored counter values and out-of-range unsigned results with an explicit error. Keep negative `by` arguments rejected. Preserve Memcached's native decrement-underflow behavior (floor at zero) and document it as a provider-specific difference from signed subtraction; do not silently change the shared `ICacheStore` contract. R36.1 owns implementation and boundary tests.
+Redefine the `ICacheStore` counter contract for all drivers: counters are non-negative, decrement floors at zero, and increment beyond `long.MaxValue` throws an explicit overflow exception. Memory and Redis must match (Redis decrement uses atomic Lua); Memcached reports non-numeric or out-of-range stored values explicitly. Use a shared contract test base class inherited by every driver. Reject signed-value bias encoding because wrap detection is not atomic and breaks interop. R36.2 owns implementation.
 
 ## MCD-008 — Independent Memcached topologies (owner decision, 2026-12-02)
 
-Allow each named Memcached store to use its own normalized server topology. Stores with equal normalized topologies may share one client; differing topologies must use independent clients. Configuration reload retires only the affected topology/client, and each client must be disposed exactly once after dependent stores are retired. R36.1 owns implementation and lifecycle tests.
+Allow one Memcached client per normalized topology, keyed by the sorted normalized server list plus authentication/protocol options. Equivalent topologies share; different ones remain isolated. Use ref-counted ownership, exactly-once disposal and hot-reload-safe retirement. Remove the single-cluster restriction. R36.2 owns implementation and lifecycle tests.
 
 ## FILE-005 — Corrupt File queue records (owner decision, 2026-12-02)
 
-Move unreadable/corrupt pending and expired-reserved records to a discoverable quarantine location instead of silently skipping or allowing them to block healthy polling. Treat JSON `null` as invalid. Use the existing atomic-write/rename pattern for quarantine placement; if same-volume atomic movement cannot be guaranteed for the configured layout, do not claim atomic quarantine and stop for an explicit design revision. Diagnostics may include safe queue/path metadata but must not include payloads or secrets. R36.1 owns implementation and tests.
+First make producer writes atomic with a same-volume temporary file plus `File.Move`. Then move corrupt/null pending or reserved files to `{queue}/quarantine/` with unique collision suffixes. A partially written file must not be quarantined, and one corrupt reserved file must not stop reclaim. Add safe warning logs, a counter metric, configurable size cap and retention, no rescanning, and operator list/requeue/purge APIs. Never expose payloads or secrets. R36.4 owns implementation and tests.
 
 ## RQM-002 — RabbitMQ pending size (owner decision, 2026-12-02)
 
-`RabbitMqQueueDriver.SizeAsync` counts ready plus delayed messages as pending work. The result remains an approximate broker snapshot; the method does not promise a cross-queue atomic count. R36.1 owns the implementation and provider regression tests.
+Add `GetSizesAsync(queue)` to `IQueueDriver`, returning ready, delayed, and nullable reserved counts where the broker cannot report them. `SizeAsync` means ready plus delayed for every driver; RabbitMQ is an approximate non-atomic snapshot. R36.4 owns implementation and shared contract tests.
 
 ## AV-007 / CCH-007 — Bounded Cache and Lock telemetry (owner decision, 2026-12-02)
 
-Provide provider-neutral Cache/Lock operation metrics and activities with bounded operation/outcome dimensions. Never emit cache keys, values, subject identifiers, lock tokens, credentials or connection strings. Do not tag limiter telemetry with the raw caller-controlled limiter string; policy labels must come only from an explicitly bounded source. The precise additive instrumentation and policy-label surface requires PDR-027 approval in R36.2. Shared contract/listener tests must prove bounded cardinality and the absence of sensitive values.
+Provide one Meter and one ActivitySource for `ICacheStore` and `ICacheLock` operations. Tags are only store name, operation and result; never emit keys, values, subjects, tokens or secrets. Rate-limiter telemetry uses registered policy names and maps every other string to the constant `unregistered`. R36.2 owns implementation and tests, including 1,000 distinct unregistered names producing one series.

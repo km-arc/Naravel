@@ -212,6 +212,8 @@ await tenantCache.Tags("orders").FlushAsync(cancellationToken);
 
 Tagging uses version counters stored in the underlying cache. Flushing a tag increments its version, making previous values unreachable without scanning keys. Old values may remain allocated until their TTL expires or the backend evicts them. `CacheManager.FlushTagAsync(tag, storeName)` flushes the tag in the application scope.
 
+**Planned for 0.4.0; not implemented in 0.3.0:** tagged values will have a bounded lifetime through `CacheOptions.MaxTaggedTtl` (30 days by default). A tagged write without a TTL will use that limit; a TTL above it will throw `ArgumentOutOfRangeException`. Tag versions will use random generation tokens and expiring version metadata, not counters. See the [0.3-to-0.4 migration guide](../migration/0.3-to-0.4.md).
+
 A key is joined to the prefix of its scope with a colon and nothing else, the way Laravel joins a cache prefix and a key. `cacheManager.Store().SetAsync("user:7:profile", ...)` and `cacheManager.ForUser(7).SetAsync("profile", ...)` therefore write the same entry. A view only writes keys that start with its own prefix, so it never reaches a sibling scope (`ForUser(7)` cannot reach `ForUser(70)`) or a key outside its prefix; the overlap is between a view and the scopes nested under it. Keep the keys of an outer view free of the names of the scopes nested under it.
 
 ### Flushing a scope
@@ -432,6 +434,8 @@ Foundation's own errors (no default store, a disposed manager) are listed in the
 | Memcached | Typed values via the configured Enyim transcoder; `ttl: null` means no expiry | Cache store only; no lock driver is registered | A scope or `Store()` flush through `CacheManager` throws `NotSupportedException`. `MemcachedCacheStore.FlushAsync` called on the raw driver throws `NotSupportedException` too, because the only flush Memcached has clears every key on every node, including other applications |
 
 Use tag invalidation instead of `FlushAsync` when using Memcached or when only a subset of keys should be invalidated. The existing Memcached increment/decrement operations still require existing numeric values; the TTL increment overload uses atomic add for first creation. Memcached expires keys at one-second granularity, so positive sub-second TTLs are clamped up to one second rather than truncating to permanent storage. The current Enyim client exposes counter commands synchronously; the provider schedules them on the thread pool, and cancellation cannot interrupt a command after it starts.
+
+**Planned for 0.4.0; not implemented in 0.3.0:** Cache counter semantics will be made consistent across providers, and Memcached will use a genuinely non-blocking counter path rather than wrapping synchronous network commands in `Task.Run`. See the [migration guide](../migration/0.3-to-0.4.md); the final Memcached client choice must be documented before implementation.
 
 Memory state is not shared across app instances. Redis is the distributed option for multi-server cache and locks.
 

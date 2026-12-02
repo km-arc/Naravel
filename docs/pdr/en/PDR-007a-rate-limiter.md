@@ -62,4 +62,4 @@ Owner decision AD-002 (see [OWNER-DECISIONS.md](../../audits/package-architectur
 
 ## Owner-approved amendment — AV-007 (2026-12-02)
 
-The raw `limiter` method argument is caller-controlled and must not be copied into metric or Activity dimensions. Telemetry may identify a policy only through an explicitly bounded source; do not silently assume caller strings are low-cardinality. The precise additive policy-label and instrumentation surface is assigned to R36.2 and remains PDR-gated. Preserve the existing public limiter contract unless a separately approved additive overload is required.
+The raw `limiter` method argument is caller-controlled and must not be copied into metric or Activity dimensions. Telemetry may identify a policy only through registered policies; every other name maps to the constant `unregistered`. PDR-027 approves the bounded Cache/Lock telemetry contract for R36.2. No limiter API change is required by this decision.

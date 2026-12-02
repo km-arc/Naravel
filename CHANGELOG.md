@@ -4,7 +4,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 
 ## [Unreleased]
 
-_Nothing yet._
+### Planned for 0.4.0 — not implemented or released
+
+- **Breaking, Cache locks:** redesign the `ICacheLock` contract around atomic owner/fencing state. Custom lock providers and callers that depend on the 0.3.0 interface must migrate against the final 0.4.0 API. Memcached remains cache-only and must fail explicitly for fencing. Lease-loss cancellation remains cooperative; it is not fencing unless the protected resource atomically rejects stale tokens. Redis asynchronous replication/failover may move a fencing counter backwards.
+- **Cache tags:** add `CacheOptions.MaxTaggedTtl` (default 30 days). Tagged writes without a TTL use the cap; values above it throw `ArgumentOutOfRangeException`. Tag versions become random tokens, with version-key retention refreshed on tagged writes. This intentionally ends unbounded tagged-value lifetime.
+- **Cache counters and Memcached:** define non-negative counters across providers, decrement-at-zero and explicit overflow. Memcached topology becomes per normalized server/auth/protocol configuration. Native async counters are required where available; the final nonblocking client path remains to be verified before implementation.
+- **Redis initialization:** move Redis-backed async operations to internal lazy async connection acquisition, add `ConnectOnStartup` (default on) and `FailFast` (default off), and do not add a public async store resolver. AD-007 secret-retention work is low priority and may remain an explicitly recorded accepted risk if not trivial.
+- **Queue batches and Database enqueue:** add durable partial-batch reconciliation with `PartialBatchDispatchException` and `ReconcileAsync(batchId)`. Bind transactional enqueue to the configured Database store under `NaravelQueue:Stores`; remove competing connection override/default inference and add named-store registration.
+- **File and queue sizes:** make File queue producer writes atomic before adding quarantine management. Add `GetSizesAsync` (Ready, Delayed, nullable Reserved) and define `SizeAsync` as Ready + Delayed across drivers; RabbitMQ remains an approximate snapshot.
+- **Telemetry:** add bounded Cache/Lock instruments; arbitrary limiter strings map to the single `unregistered` label. These planned changes target 0.4.0 and are not claims about the released 0.3.0 packages.
 
 ## [0.3.0] - 2026-12-01
 

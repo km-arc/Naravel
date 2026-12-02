@@ -16,7 +16,7 @@ Laravel exposes cache-backed atomic locks, including `lock`, `block`, `refresh`,
 - `CacheLockLease` renews a supported lease, enforces mandatory `MaxHold`, and signals loss through `LostToken`. This is cooperative cancellation, not fencing: a handler that ignores cancellation can continue after expiry.
 - AD-002's scheduler integration (step 4b) is implemented in PR #341. `SchedulerRedisOverlapTests` exercises two scheduler instances against one Redis server, renewal during a running task, and cancellation after lease loss; main CI [run #45800424435](https://github.com/km-arc/Naravel/actions/runs/45800424435) was green for the provider job. Main CI [run #46415126843](https://github.com/km-arc/Naravel/actions/runs/46415126843) on `main` commit `3107dfb751ede678dabefaf89153c02da1c98dd8` passed the Provider integration tests job, the Scheduling integration tests step and the required cross-instance Redis/scheduler test gate, which requires both Redis scheduler tests to be `Passed` in TRX. It also runs Stryker on scheduler overlap/shutdown paths in `Lease mutation tests` and uploads its report. That run does not establish a separate-process test or independent review; a later fresh-session review and final-tree CI closed R35.T06 (see the R35 status in `ROADMAP.md`). Mutation testing is not a substitute for review. Queue `WithoutOverlapping` integration is a separate path.
 - The former Memcached lock implementation had a GET/compare/DELETE release race and could not safely implement refresh/fencing; it was removed under AD-023 / PR #343. MCD-007 is closed by withdrawing the provider, not by fixing its protocol. Memcached cache-store functionality remains supported.
-- At the time of the 0.3.0 release disposition, optional resource-side fencing (step 5) remained deferred. The owner's 2026-12-02 amendment below now authorizes an optional capability for Redis and Memory; no fencing token is implemented or claimed by this record.
+- At the time of the 0.3.0 release disposition, resource-side fencing (step 5) remained deferred. The owner's 2026-12-02 amendment below now approves a direct `ICacheLock` redesign for 0.4.0; no fencing token is implemented or claimed by this record.
 - A monotonic fencing token is useful only when the protected resource atomically rejects stale tokens. A token property on a lease, without enforcement at that resource, would not prevent stale writes.
 
 ## 0.3.0 release disposition
@@ -25,22 +25,22 @@ On 2026-12-01 the owner approved AV-002 Option A for 0.3.0. The cooperative leas
 
 ## Owner-approved amendment — AD-002 step 5 (2026-12-02)
 
-The owner approves an optional `IFencedCacheLock` capability for the Redis and Memory providers. This is additive; `ICacheLock` remains unchanged and custom lock drivers are not required to support fencing. The capability must provide a fencing token that the protected resource can atomically compare and reject when stale. Lease-loss cancellation remains cooperative for resources that do not enforce that check. This work is scheduled in R36.3; before implementation, an approved PDR must specify the exact interface members, per-lock token lifecycle and the resource-side validation contract. A token alone is not advertised as fencing.
+The owner approves a direct `ICacheLock` redesign for 0.4.0, superseding the optional `IFencedCacheLock` proposal. Redis atomically updates lock ownership and a non-expiring per-name fencing counter using hash-tagged Lua keys; Memory uses an internal lock. Leases expose owner token, fencing token and cooperative loss cancellation. A protected resource must atomically reject tokens not greater than its last accepted token. Redis asynchronous replication/failover can move the fencing counter backwards; hard guarantees require a database sequence. Dynamic lock names can cause permanent counter-key growth. Memcached fencing is unsupported and must fail explicitly. PDR-027 records the approved contract; no additional PDR gate remains. Cancellation is not fencing for resources that do not validate tokens.
 
 ## Decision
 
 1. **Memcached is a cache provider only.** Remove the `MemcachedLock` public type, its lock-driver registration and its API-baseline entries. Remove public claims that Memcached provides locks. Keep Memcached cache-store support intact. This is an intentional pre-1.0 breaking change under OD-09 and must be listed in `CHANGELOG.md`.
 2. **No silent fallback.** Do not substitute a process-local lock, fixed lease, or another provider when a Memcached lock is requested. Memcached lock resolution must fail explicitly because no Memcached lock provider is registered.
 3. **Keep the existing lease contract honest.** Review and test renewal deadlines, hung/late provider calls, lease-loss notification, cancellation, maximum hold, release/disposal races, and scheduler overlap integration. A lease is not a fencing mechanism.
-4. **Do not claim fencing without enforcement.** A fencing-token implementation is authorized only as the optional `IFencedCacheLock` capability described in the 2026-12-02 amendment. A protected resource must atomically validate tokens; a token field alone is insufficient. Until implementation and that end-to-end proof exist, lease-loss cancellation remains cooperative and non-fencing.
-5. **Preserve optional capabilities.** Do not add members to shipped `ICacheLock` or require custom lock drivers to implement refresh/fencing. Redis and Memory capabilities remain opt-in and must be documented according to tested behavior.
+4. **Do not claim fencing without enforcement.** Under the later owner-approved PDR-027 amendment, the 0.4.0 target directly redesigns `ICacheLock`; a protected resource must atomically validate tokens. Until implementation and end-to-end proof exist, lease-loss cancellation remains cooperative and non-fencing.
+5. **Breaking lock contract is explicit.** The 0.4.0 target changes `ICacheLock` and requires custom implementations to migrate. Preserve opt-in provider capability only where the final API supports it; Memcached fencing is explicitly unsupported.
 
 ## Rejected alternatives
 
 - Keeping Memcached as a best-effort lock: rejected because its release race can delete a successor's lock and it cannot safely renew ownership.
 - Falling back to Memory or a fixed MaxHold lease: rejected because it silently changes cross-process coordination into weaker semantics.
 - Advertising a fencing token without resource-side validation: rejected because it gives a false correctness guarantee.
-- Adding a member to shipped `ICacheLock`: rejected because it breaks custom implementations unnecessarily.
+- Changing `ICacheLock` without an explicit pre-1.0 migration note: rejected. PDR-027 explicitly approves the breaking redesign for 0.4.0 under OD-09.
 
 ## Compatibility and release
 

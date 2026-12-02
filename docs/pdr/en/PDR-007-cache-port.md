@@ -87,7 +87,7 @@ On 2026-12-01 the owner deferred tag-version metadata reclamation until after 0.
 
 ## Owner-approved amendment — AD-005 (2026-12-02)
 
-The owner chooses option A: require a finite maximum tagged-value lifetime through mandatory `MaxTaggedTtl`, then retain tag-generation state only long enough to outlive every value from the prior generation. Tag versions become random generation tokens rather than unbounded counters; tagged writes refresh the version-key expiry using `MaxTaggedTtl` plus a safety margin. No expired version key may make an invalidated live value reachable. The new setting/API is additive and is scheduled in R36.2. The exact public option shape and behavior for `ttl: null` or a requested TTL beyond the maximum remain to be specified and approved before implementation. The current source still uses non-expiring integer versions; this PDR amendment does not claim that reclamation is implemented.
+The owner approves a positive additive `CacheOptions.MaxTaggedTtl` (`TimeSpan`), default 30 days. A tagged write without a TTL uses the cap; a TTL above it throws `ArgumentOutOfRangeException`. There is no 365-day maximum and no silent clamp. Tag versions are random GUID/ULID tokens, never counters. The version-key TTL is the current cap plus one day, refreshed on every tagged write using current options so reload applies to the next write. The behavior change is intentional: formerly unbounded tagged values now expire at the configured cap. Drivers unable to preserve the lifecycle reject tagged operations. This is R36.2; current code still uses non-expiring integer versions.
 
 ## Owner-approved amendment — AD-006 (2026-12-02)
 
@@ -95,15 +95,15 @@ Register a shared `TimeProvider` with Cache DI, defaulting to `TimeProvider.Syst
 
 ## Owner-approved amendment — MCD-003 (2026-12-02)
 
-For the Memcached provider, do not cast an arbitrary unsigned arithmetic result into the signed `long` contract. Detect and surface failed mutations, unsigned results above `long.MaxValue`, and negative stored counters as explicit errors; retain rejection of negative mutation amounts. Preserve the protocol's decrement-underflow floor at zero, and document this as a provider-specific limitation rather than changing the shared contract. The R36 no-new-public-API work package must test `long.MaxValue + 1`, negative stored values, mutation failures and decrement underflow against a faithful provider seam and a live Memcached service where configured. No public API change is authorized by this decision.
+Across all drivers, counters are non-negative, decrement floors at zero, and increment overflow throws explicitly; Redis decrement uses atomic Lua. Memcached must use native async counter operations if available. If the pinned client has no async API, evaluate true non-blocking alternatives, including replacing the dependency, and record the choice; do not keep synchronous network calls behind `Task.Run`. Negative stored values and failed/out-of-range mutations are explicit errors. A shared contract-test base proves the behavior. This is R36.2.
 
 ## Owner-approved amendment — MCD-008 (2026-12-02)
 
-Each named Memcached store may use its own normalized server topology. A single client may be shared only among stores whose normalized topology is equal; different topology groups receive separate clients. Client ownership must dispose each client exactly once, and a configuration reload must retire only the affected topology after its dependent stores are no longer in use. The R36 no-new-public-API work package must cover normalized-equal sharing, distinct pools, isolated reload and exactly-once disposal in its regression tests. No public API change is authorized.
+Use one Memcached client per normalized topology key, including sorted servers and authentication/protocol settings. Equal topologies share; different ones remain isolated. Use reference-counted ownership, exactly-once disposal and hot-reload-safe retirement. This is assigned to R36.2.
 
 ## Owner-approved amendment — AV-007 / CCH-007 (2026-12-02)
 
-Cache and Lock telemetry must be provider-neutral and bounded. Emit operation/outcome and duration data, with hit/miss and lock acquired/contended/failure distinctions where applicable. Never include keys, values, subjects, tokens, credentials or connection strings. The current rate-limiter's arbitrary `limiter` argument must not appear as a metric or Activity dimension; any policy label must be sourced from an explicitly bounded set. The exact additive instrumentation/policy surface is PDR-gated in R36.2. Require shared listener tests across the contract boundary, including many distinct caller-supplied limiter values to demonstrate bounded dimensions.
+Provide one Meter and one ActivitySource for cache-store and lock operations, with tags limited to store name, operation and result. Never include keys, values, subjects, tokens or secrets. Limiter telemetry uses registered policy names; every other caller-provided name maps to the constant `unregistered`. A listener test with 1,000 distinct unregistered names must produce one series. This is assigned to R36.2.
 
 
 ## Architecture review veto — 2026-11-08 (post-Revert revalidation)

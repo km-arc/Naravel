@@ -101,7 +101,7 @@ These are recorded in [OWNER-DECISIONS.md](../../audits/package-architecture/OWN
 
 ## Owner-approved amendment — AD-009 A1 (2026-12-02)
 
-The owner selects the typed-exception variant of option A. When batch dispatch has registered a batch and a publish/build/cancellation failure leaves partial work, `BatchAsync` must throw an additive typed exception that exposes the batch identity and per-member dispatch states. A durable reconciliation path must eventually publish or terminally account for each planned member. Do not claim atomic publication across arbitrary queue drivers. Keep the existing `IJobDispatcher.BatchAsync` contract intact apart from the new exception type; approve its exact public name and members before implementation. Exception diagnostics must not contain job payloads or secrets.
+Persist batch/member `Dispatching` state before dispatch, use deterministic member IDs, and mark the batch dispatched after publication. If partial failure occurs, throw `PartialBatchDispatchException` with the batch identity and member dispatch states. Add an idempotent reconciler and `ReconcileAsync(batchId)` so every member is published or terminally accounted for. Do not claim atomic publication across arbitrary drivers. The final API and 0.4.0 compatibility change are approved in PDR-027; no additional PDR gate remains. Never include payloads or secrets in diagnostics.
 
 ## Owner-approved amendment — AD-012 (2026-12-02)
 
@@ -109,11 +109,11 @@ Register a shared `TimeProvider` through `AddQueue`, respecting a host-provided 
 
 ## Owner-approved amendment — FILE-005 (2026-12-02)
 
-Corrupt or unreadable pending and expired-reserved records must be discoverable in quarantine and must not silently remain in the active queue or block healthy polling. Treat JSON `null` as malformed. Reuse an atomic same-volume move/rename into a quarantine location; if the actual layout cannot guarantee that operation, stop and revise the design rather than claim atomicity. A diagnostic may identify queue/path and failure category, but must never include record payloads or secrets. Test malformed pending data before valid work, JSON `null`, and malformed expired reservations followed by valid pending work. This operational handling is assigned to R36.1; no public API is authorized.
+Before quarantine is added, producer writes must use a same-volume temporary file followed by `File.Move`. Then move corrupt/null pending or reserved files into `{queue}/quarantine/` with collision-safe names. A partially written file must not be quarantined, and one corrupt reserved file must not stop reclaim. Add safe warnings, a counter metric, configurable size cap/retention, no rescanning, and operator list/requeue/purge APIs. Never expose payloads or secrets. Assigned to R36.4.
 
 ## Owner-approved amendment — RQM-002 (2026-12-02)
 
-`RabbitMqQueueDriver.SizeAsync` must report ready plus delayed messages as pending. The method is an approximate snapshot and must not claim an atomic count across the ready and delay queues. Add RabbitMQ-backed tests for ready+delayed, after ready acknowledgement, and after delay expiry/delivery. This behavior fix is assigned to R36.1; no public API change is authorized.
+Add `GetSizesAsync` with Ready, Delayed and nullable Reserved counts where a driver cannot report reservations. `SizeAsync` means Ready + Delayed for every driver. RabbitMQ remains an approximate, non-atomic snapshot. Add shared contract and RabbitMQ-backed tests. This API and behavior change are assigned to R36.4 and approved in PDR-027.
 
 
 ## Architecture review veto — Naravel.Queue.Memory (2026-11-08)

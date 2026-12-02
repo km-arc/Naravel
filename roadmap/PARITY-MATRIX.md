@@ -340,10 +340,34 @@ Disposition only; each real adoption still needs its PDR. `Native` = .NET alread
 - Value: remove a provider whose release race can delete another holder's lock, prevent silent weakening to a process-local/fixed lease, and make scheduler overlap behavior testable.
 - Native baseline: `SemaphoreSlim` is process-local and cannot coordinate independent hosts; no built-in .NET primitive supplies the required distributed lease. Fencing is deferred until the protected resource can atomically reject stale tokens.
 
-## R36 — Architecture hardening
+## R36.1 — Architecture hardening: foundations
 
-- Laravel surface: Cache tags/locks, queue dispatch and size, and file-backed queue records; this stage closes Naravel-specific correctness and lifecycle gaps rather than cloning Laravel internals.
-- Naravel: the owner-selected R36.1 no-new-public-API behavior fixes, R36.2 additive API decisions, and optional resource-side fencing in R36.3, as scoped by [PDR-027](../docs/pdr/en/PDR-027-architecture-hardening.md).
-- Value: prevent ambiguous cache keys, lossy provider boundaries, stranded/corrupt queue work, unbounded metadata and telemetry, and unsafe lease ownership while preserving truthful provider limits.
-- Native baseline: `TimeProvider`, asynchronous .NET APIs, provider-native atomic operations, same-volume file moves, and bounded `System.Diagnostics` instrumentation.
-- API reference: Laravel Cache and Queue APIs are consulted only for the relevant behavior; implementation must follow the approved PDR and current .NET/provider contracts.
+- Laravel surface: cache expiry and queue timing; this package establishes shared time and non-blocking Redis initialization.
+- Naravel: Cache/Queue `TimeProvider`, Redis lazy async connection initialization, and Redis secret-retention handling.
+- Value: deterministic time behavior and no synchronous Redis connection work on async request paths.
+- Native baseline: `TimeProvider`, async registry factories, `Manager.DriverAsync`, `IOptionsMonitor`, and StackExchange.Redis.
+- Decision: [PDR-027](../docs/pdr/en/PDR-027-architecture-hardening.md).
+
+## R36.2 — Architecture hardening: cache semantics
+
+- Laravel surface: cache tags, counters and cache-backed telemetry.
+- Naravel: bounded random tag generations, shared counter semantics, independent Memcached topologies and bounded Cache/Lock instruments.
+- Value: safe invalidation lifecycle, consistent provider behavior and bounded telemetry cardinality.
+- Native baseline: provider atomic operations and `System.Diagnostics.Metrics`/`ActivitySource`.
+- Decision: [PDR-027](../docs/pdr/en/PDR-027-architecture-hardening.md).
+
+## R36.3 — Architecture hardening: locks
+
+- Laravel surface: atomic cache locks and scheduler/unique-job coordination.
+- Naravel: redesigned owner/fencing lock contract across Redis and Memory, with explicit Memcached limitation.
+- Value: bind ownership and fencing metadata atomically and allow participating resources to reject stale work.
+- Native baseline: Redis Lua and in-process atomic synchronization; cancellation remains cooperative without resource-side validation.
+- Decision: [PDR-027](../docs/pdr/en/PDR-027-architecture-hardening.md).
+
+## R36.4 — Architecture hardening: queue reliability
+
+- Laravel surface: batch dispatch, queue connection selection, file-backed records and queue-size reporting.
+- Naravel: partial-batch reconciliation, configured Database store identity, atomic File writes/quarantine and consistent ready/delayed size contracts.
+- Value: avoid permanently partial batches, misrouted follow-up work, corrupt-record blockage and misleading pending counts.
+- Native baseline: persisted state, same-volume atomic moves and provider snapshots; no claim of cross-provider atomic publication or broker-wide atomic size.
+- Decision: [PDR-027](../docs/pdr/en/PDR-027-architecture-hardening.md).

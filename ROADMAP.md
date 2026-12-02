@@ -20,9 +20,9 @@ Stage template: [roadmap/STAGE-TEMPLATE.md](roadmap/STAGE-TEMPLATE.md).
 
 ## NEXT
 ```text
-NEXT: none
+NEXT: R36.1
 ```
-`NEXT: none` also remains valid during a PDR-batching pause when all unfinished stages are explicitly blocked awaiting
+`NEXT: none` is valid only when all stages are done/declined or every unfinished stage is explicitly blocked awaiting
 owner approval; the checker rejects any other unfinished stage in this state.
 
 ## Stages
@@ -69,7 +69,10 @@ needs the English PDR.
 | R33 | Release 0.2.0: the release gates, the release commit and the published-version smoke | R30, R32 | - | DONE (2026-11-13; T01-T05 complete. T01, PR #266 (merge `2d6e155`): the consumer smoke step of the `fast` job is a gate, with no `continue-on-error`. T02, PR #267 (merge `8dbb1fc`): `.github/scripts/check-api-shipped.py` fails a version-tag build, and with it the publish, while any `PublicAPI.Unshipped.txt` has an entry. T03, PR #269 (merge `133e194`): `VersionPrefix` 0.2.0, every `Unshipped` entry moved to `Shipped`, the changelog section `[0.2.0]`. T04, the owner's: the tag `v0.2.0` is on `60e6452` (the merge of PR #281), a `main` commit after T03's `133e194`, so the published packages also carry the package pages and guides merged after T03; CI [run 43504684334](https://github.com/km-arc/Naravel/actions/runs/43504684334) of the tag passed, and its `Publish to NuGet` job pushed all 36 packages and their symbol packages, `Naravel.Routing.Cache` included (72 pushes, each answered "Your package was pushed."); the release-notes workflow ([run 43504684588](https://github.com/km-arc/Naravel/actions/runs/43504684588)) created the [GitHub release v0.2.0](https://github.com/km-arc/Naravel/releases/tag/v0.2.0) with the `0.2.0` section of the changelog as its notes. T05: `package-smoke` for 0.2.0 without `exclude`, [run 43507160665](https://github.com/km-arc/Naravel/actions/runs/43507160665), passed ("Consumer smoke passed: 36 packages at 0.2.0 installed together and the smoke program ran against them"). A first run, [43505547162](https://github.com/km-arc/Naravel/actions/runs/43505547162), 42 seconds after the publish, failed with NU1102 on every package because nuget.org had not indexed 0.2.0 yet; the run ten minutes later passed, so it is not a defect of a package. The tag, the publishing and the nuget.org settings were the owner's. Build and tests were not possible in the authoring environment (no NuGet access); CI is the verification.) |
 | R34 | Project starter: the `Naravel.Templates` template pack (PDR-025) | R33 | PDR | DONE (2026-11-29; T01-T06 complete. PR #288 (package and guards), #291 (default application and smoke), #302/#303 (parameters and matrix), #306 (item templates), and #310 (docs and published-package smoke). CI [run #46240017717](https://github.com/km-arc/Naravel/actions/runs/46240017717) on `main` at `df8613d` passed; the template-smoke job built all 14 combinations, reported that only the default was started, and generated/built all five item templates. Local .NET 10 pack/guards and the full Windows template smoke also passed; docs and roadmap checks passed. No release was made: `Naravel.Templates` is not on nuget.org; version, tag and publishing policy remain the owner's decisions, and the published-version smoke follows the release.) |
 | R35 | Distributed lock and lease hardening (PDR-026) | R33 | PDR | DONE (2026-12-01; T01-T06 complete. PR #355 was merged into `main` as `66bc135e63de9d69584432b210df2e0345e97fc8`. Main CI [run #46649500878](https://github.com/km-arc/Naravel/actions/runs/46649500878) passed on that merge commit: Ubuntu/macOS/Windows build-and-test, Provider integration (including Cache), MySQL/PostgreSQL/SQL Server, Lease mutation tests, template smoke, service-image pins, consumer smoke on Ubuntu and `ci-ok` all passed; consumer smoke was skipped on macOS/Windows by workflow design, the PublicAPI tag-only check and NuGet publish were skipped because this was not a tag event. PR final-tree CI [run #46648115223](https://github.com/km-arc/Naravel/actions/runs/46648115223) and analysis [run #46648103892](https://github.com/km-arc/Naravel/actions/runs/46648103892) are also recorded in the R35 stage notes. The fresh-session review, mutation results, and local Release build/test and checks are recorded there. Fencing remains unimplemented; cancellation is cooperative. The R35 implementation made no version bump, tag or publish.) |
-| R36 | Architecture hardening (PDR-027) | R35 | PDR | BLOCKED (awaiting PDR approval) |
+| R36.1 | Architecture hardening: foundations (PDR-027) | R35 | PDR | TODO |
+| R36.2 | Architecture hardening: cache semantics (PDR-027) | R36.1 | PDR | TODO |
+| R36.3 | Architecture hardening: locks (PDR-027) | R36.2 | PDR | TODO |
+| R36.4 | Architecture hardening: queue reliability (PDR-027) | R36.1 | PDR | TODO |
 R17 lists every stage in release scope; the owner may mark an out-of-scope stage `DECLINED`/`BLOCKED` to release without it.
 R02 was completed before this roadmap existed; its R00 dependency is nominal and does not invalidate it.
 ## Single source of truth (D-18)
@@ -82,7 +85,7 @@ R02 was completed before this roadmap existed; its R00 dependency is nominal and
 - `roadmap/check.py` enforces this: it fails on a hand-typed test count or a repeated stage status outside those places. Put
   `<!-- check:allow-count -->` on a line only when a number is not a test total (for example HTTP status codes).
 
-**Default order:** R15 → R11 → R12 → R36.
+**Default order:** R15 → R11 → R12 → R36.1 → R36.2 → R36.3 → R36.4.
 Rationale: correctness and proof first (R00, R01); then the two modules that carry the project's value (Queue, Cache);
 then the most Laravel-feeling features (middleware, events, mail); thin or likely-native stages last.
 Never run two stages that edit the same project in parallel. Parallel-safe: R15, R16, R06 touch no other module.
@@ -111,7 +114,7 @@ and stop. The owner approves the wave in one review; afterwards the stages run w
 - **Wave B:** PDR-011 (R06), PDR-013 (R09), PDR-014 (R10), PDR-021 (R18).
 - **Wave C:** PDR-010 (R03), PDR-019, 020, 015, 016, 017, 018.
 - **Wave D:** PDR-022 (R19-R26, query builder; owner pre-decisions 2026-10-16).
-- **Wave E:** PDR-027 (R36; owner-selected decisions are recorded, but implementation remains blocked until this PDR is approved).
+- **Wave E:** PDR-027 (R36.1–R36.4; owner-approved 2026-12-02, implementation proceeds in default order).
 Every PDR opens with a **native-first verdict** (can plain .NET do this in ≤ 3 lines?) and may conclude `DECLINED`.
 
 ## Definition of done (every stage)
