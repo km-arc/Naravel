@@ -155,7 +155,7 @@ Owner decisions AD-015 and AD-016 are recorded in [OWNER-DECISIONS.md](OWNER-DEC
 Owner decisions AD-018 through AD-020 are recorded in [OWNER-DECISIONS.md](OWNER-DECISIONS.md).
 
 
-| QCO-001 | Naravel.Queue.Coordination | P2 | Unique-job owner metadata can overwrite/delete a newer lock owner's record (AV-013) | DECIDED, NOT IMPLEMENTED — AD-021 remediation is deferred post-0.3.0; does not block the tag. The owner-metadata race can strand a key until TTL expiry; see the Unreleased release note. | [Report](reports/13-Naravel.Queue.Coordination.md) |
+| QCO-001 | Naravel.Queue.Coordination | P2 | Unique-job owner metadata can overwrite/delete a newer lock owner's record (AV-013) | DECIDED, NOT IMPLEMENTED — AD-021 option B was selected for R36.2 on 2026-12-02, with option A as the safety fallback if B proves infeasible. Exact API shape and implementation remain open; the race can strand a key until TTL expiry. | [Report](reports/13-Naravel.Queue.Coordination.md) |
 
 Owner decision AD-021 is recorded in [OWNER-DECISIONS.md](OWNER-DECISIONS.md). No Cache API or runtime implementation change is implied.
 

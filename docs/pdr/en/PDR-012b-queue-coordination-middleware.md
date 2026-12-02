@@ -96,4 +96,8 @@ The historical approval and implementation record remain context, not a waiver f
 
 The target design must atomically bind the owner to the lock lease or use a backend-guaranteed compare-and-set/delete operation. See [QCO-001](../../audits/package-architecture/reports/13-Naravel.Queue.Coordination.md) and owner decision [AD-021](../../audits/package-architecture/OWNER-DECISIONS.md). No runtime or Cache API change is authorized by this audit entry.
 
-**0.3.0 release disposition (2026-12-01):** the owner deferred AD-021 remediation until after 0.3.0; QCO-001 is DECIDED, NOT IMPLEMENTED and does not block the tag. The race can strand a unique-job key until TTL expiry; it does not make the documented interleaving admit a duplicate. The technical remediation choice remains open.
+**0.3.0 release disposition (2026-12-01):** the owner deferred AD-021 remediation until after 0.3.0; QCO-001 was DECIDED, NOT IMPLEMENTED and did not block the tag. The race can strand a unique-job key until TTL expiry; it does not make the documented interleaving admit a duplicate.
+
+## Owner-approved amendment — AD-021 (2026-12-02)
+
+For R36.2, the owner selects option B: an additive Cache-lock capability that binds a caller-supplied opaque owner token to the acquired lease, so `CacheUniqueJobGate` does not need a separate mutable owner-metadata key. The token must be checked atomically with the lock operation that releases or changes ownership. Keep shipped `ICacheLock` unchanged; support the existing Memory and Redis lock providers, not Memcached, which remains cache-only under AD-023. If a PDR-backed feasibility review shows B cannot be implemented safely by both supported providers, option A (backend-atomic lock plus owner-metadata operation) is the approved fallback; document that evidence before implementation. This amendment does not close QCO-001 before implementation and regression tests pass. Exact public names and signatures remain to be approved before code.

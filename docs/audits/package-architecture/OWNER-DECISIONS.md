@@ -270,7 +270,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A or B. Prefer B if it can be implemented consistently by Memory, Redis and Memcached without exposing backend-specific behavior. Otherwise use A and make unsupported providers fail explicitly rather than silently weakening uniqueness. Do not select C for production correctness.
 
-**Status:** Remediation DEFERRED POST-0.3.0 by the owner on 2026-12-01; QCO-001 is DECIDED, NOT IMPLEMENTED and does not block the 0.3.0 tag. The technical choice between options A and B remains open. The current separate owner-metadata write/delete race remains, and the 0.3.0 release notes must state that it can strand a unique-job key until its TTL expires.
+**Status:** On 2026-12-01, remediation was deferred until after 0.3.0; QCO-001 was recorded as DECIDED, NOT IMPLEMENTED and non-blocking for that tag. On 2026-12-02, the owner selected option B for R36.2: an additive caller-supplied owner-token capability, with option A as the fallback only if B cannot be implemented safely. The exact API shape is not approved yet. The current separate owner-metadata write/delete race remains until implementation; the 0.3.0 release-note limitation remains historical and unchanged.
 
 
 ## AD-022 — Lifetime of ambient transaction state captured by detached tasks
