@@ -307,3 +307,7 @@ Allow each named Memcached store to use its own normalized server topology. Stor
 ## FILE-005 — Corrupt File queue records (owner decision, 2026-12-02)
 
 Move unreadable/corrupt pending and expired-reserved records to a discoverable quarantine location instead of silently skipping or allowing them to block healthy polling. Treat JSON `null` as invalid. Use the existing atomic-write/rename pattern for quarantine placement; if same-volume atomic movement cannot be guaranteed for the configured layout, do not claim atomic quarantine and stop for an explicit design revision. Diagnostics may include safe queue/path metadata but must not include payloads or secrets. R36.1 owns implementation and tests.
+
+## RQM-002 — RabbitMQ pending size (owner decision, 2026-12-02)
+
+`RabbitMqQueueDriver.SizeAsync` counts ready plus delayed messages as pending work. The result remains an approximate broker snapshot; the method does not promise a cross-queue atomic count. R36.1 owns the implementation and provider regression tests.

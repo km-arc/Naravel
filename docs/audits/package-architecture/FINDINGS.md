@@ -179,7 +179,7 @@ Owner decision AD-021 is recorded in [OWNER-DECISIONS.md](OWNER-DECISIONS.md). N
 ## Findings added by the 2026-11-09 remaining-module review
 
 | RQM-001 | Naravel.Queue.RabbitMQ | P1 | Retry/failure used to acknowledge the original before replacement publication, risking message loss | VERIFIED CLOSED — publish-confirm-before-ack in `ReplaceDeliveryAsync` (commit `ab5b896`, PR #322, merge `b121f50119e271d4649a03d3dc0b91531cd8b1b5`); all seven broker-backed cases passed in main CI run [#45021484416](https://github.com/km-arc/Naravel/actions/runs/45021484416) on that exact merge commit; see the report for every job result | [Report](reports/11-Naravel.Queue.RabbitMQ.md) |
-| RQM-002 | Naravel.Queue.RabbitMQ | P2 | SizeAsync counts ready jobs but omits delayed jobs | OPEN | [Report](reports/11-Naravel.Queue.RabbitMQ.md) |
+| RQM-002 | Naravel.Queue.RabbitMQ | P2 | SizeAsync counts ready jobs but omits delayed jobs | DECIDED, NOT IMPLEMENTED — count ready plus delayed as an approximate non-atomic snapshot (R36.1) | [Report](reports/11-Naravel.Queue.RabbitMQ.md) |
 | KFK-001 | Naravel.Queue.Kafka | P2 | ConsumeException is returned as an empty queue and can stop StopWhenEmpty workers | OPEN | [Report](reports/12-Naravel.Queue.Kafka.md) |
 | PGN-001 | Naravel.Pagination | OBS | Page result constructors retain caller-owned mutable item lists despite immutable wording | OPEN | [Report](reports/23-Naravel.Pagination.md) |
 | PGE-001 | Naravel.Pagination.EntityFrameworkCore | P2 | Nullable cursor keys can produce predicates that skip SQL NULL rows on some providers | OPEN | [Report](reports/24-Naravel.Pagination.EntityFrameworkCore.md) |

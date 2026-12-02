@@ -111,6 +111,10 @@ Register a shared `TimeProvider` through `AddQueue`, respecting a host-provided 
 
 Corrupt or unreadable pending and expired-reserved records must be discoverable in quarantine and must not silently remain in the active queue or block healthy polling. Treat JSON `null` as malformed. Reuse an atomic same-volume move/rename into a quarantine location; if the actual layout cannot guarantee that operation, stop and revise the design rather than claim atomicity. A diagnostic may identify queue/path and failure category, but must never include record payloads or secrets. Test malformed pending data before valid work, JSON `null`, and malformed expired reservations followed by valid pending work. This operational handling is assigned to R36.1; no public API is authorized.
 
+## Owner-approved amendment — RQM-002 (2026-12-02)
+
+`RabbitMqQueueDriver.SizeAsync` must report ready plus delayed messages as pending. The method is an approximate snapshot and must not claim an atomic count across the ready and delay queues. Add RabbitMQ-backed tests for ready+delayed, after ready acknowledgement, and after delay expiry/delivery. This behavior fix is assigned to R36.1; no public API change is authorized.
+
 
 ## Architecture review veto — Naravel.Queue.Memory (2026-11-08)
 
