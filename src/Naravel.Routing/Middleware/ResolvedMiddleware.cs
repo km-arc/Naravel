@@ -58,26 +58,103 @@ public sealed class ResolvedMiddleware
         return context =>
         {
             var services = context.RequestServices;
-            var instance = services.GetService(middlewareType) ?? factory.Value(services, null);
+            var instance = services.GetService(middlewareType);
+            var ownsInstance = false;
+            if (instance is null)
+            {
+                instance = factory.Value(services, null);
+                ownsInstance = instance is IDisposable or IAsyncDisposable;
+            }
 
             if (instance is ITerminableMiddleware terminable)
             {
                 context.Response.OnCompleted(
                     static state =>
                     {
-                        var (t, c, a) = ((ITerminableMiddleware, HttpContext, MiddlewareArguments))state;
-                        return t.TerminateAsync(c, a);
+                        var (t, c, a, dispose) = ((ITerminableMiddleware, HttpContext, MiddlewareArguments, bool))state;
+                        return TerminateAndDisposeAsync(t, c, a, dispose);
                     },
-                    (terminable, context, arguments));
+                    (terminable, context, arguments, ownsInstance));
+            }
+            else if (ownsInstance)
+            {
+                return InvokeAndDisposeAsync(instance, context, next, arguments, middlewareType);
             }
 
-            return instance switch
-            {
-                IRouteMiddleware routeMiddleware => routeMiddleware.InvokeAsync(context, next, arguments),
-                Microsoft.AspNetCore.Http.IMiddleware middleware => middleware.InvokeAsync(context, next),
-                _ => throw new InvalidOperationException(
-                    $"'{middlewareType.FullName}' does not implement IRouteMiddleware or Microsoft.AspNetCore.Http.IMiddleware."),
-            };
+            return InvokeInstance(instance, context, next, arguments, middlewareType);
         };
+    }
+
+    private static Task InvokeInstance(
+        object instance,
+        HttpContext context,
+        RequestDelegate next,
+        MiddlewareArguments arguments,
+        Type middlewareType) =>
+        instance switch
+        {
+            IRouteMiddleware routeMiddleware => routeMiddleware.InvokeAsync(context, next, arguments),
+            Microsoft.AspNetCore.Http.IMiddleware middleware => middleware.InvokeAsync(context, next),
+            _ => throw new InvalidOperationException(
+                $"'{middlewareType.FullName}' does not implement IRouteMiddleware or Microsoft.AspNetCore.Http.IMiddleware."),
+        };
+
+    private static async Task InvokeAndDisposeAsync(
+        object instance,
+        HttpContext context,
+        RequestDelegate next,
+        MiddlewareArguments arguments,
+        Type middlewareType)
+    {
+        try
+        {
+            await InvokeInstance(instance, context, next, arguments, middlewareType).ConfigureAwait(false);
+        }
+        finally
+        {
+            await DisposeInstanceAsync(instance).ConfigureAwait(false);
+        }
+    }
+
+    private static Task TerminateAndDisposeAsync(
+        ITerminableMiddleware terminable,
+        HttpContext context,
+        MiddlewareArguments arguments,
+        bool dispose)
+    {
+        if (!dispose)
+        {
+            return terminable.TerminateAsync(context, arguments);
+        }
+
+        return TerminateThenDisposeAsync(terminable, context, arguments);
+    }
+
+    private static async Task TerminateThenDisposeAsync(
+        ITerminableMiddleware terminable,
+        HttpContext context,
+        MiddlewareArguments arguments)
+    {
+        try
+        {
+            await terminable.TerminateAsync(context, arguments).ConfigureAwait(false);
+        }
+        finally
+        {
+            await DisposeInstanceAsync(terminable).ConfigureAwait(false);
+        }
+    }
+
+    private static ValueTask DisposeInstanceAsync(object instance) => instance switch
+    {
+        IAsyncDisposable asyncDisposable => asyncDisposable.DisposeAsync(),
+        IDisposable disposable => DisposeSynchronously(disposable),
+        _ => ValueTask.CompletedTask,
+    };
+
+    private static ValueTask DisposeSynchronously(IDisposable disposable)
+    {
+        disposable.Dispose();
+        return ValueTask.CompletedTask;
     }
 }

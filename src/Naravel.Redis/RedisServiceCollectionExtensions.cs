@@ -38,6 +38,12 @@ public static class RedisServiceCollectionExtensions
 
         foreach (var store in section.GetSection("Stores").GetChildren())
         {
+            if (store.Key.StartsWith(RedisManager.ImplicitPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"Redis connection name '{store.Key}' is reserved: names starting with '{RedisManager.ImplicitPrefix}' belong to connections created from a connection string.");
+            }
+
             var storeSection = store;
             services.AddNaravelDriver<IRedisConnection>(store.Key, provider => RedisManager.Open(
                 provider,

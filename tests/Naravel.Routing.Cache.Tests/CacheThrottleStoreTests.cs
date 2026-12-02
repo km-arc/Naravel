@@ -355,4 +355,68 @@ public sealed class CacheThrottleStoreTests
         (await AttemptAsync(store, "p", 3)).Allowed.Should().BeTrue("a failed creation is not remembered; this attempt created the store again");
         creations.Should().Be(2);
     }
+
+    [Fact]
+    public async Task After_a_cache_configuration_reload_recreation_runs_off_the_callers_thread_and_returns_to_zero_hop()
+    {
+        using var reopenEntered = new ManualResetEventSlim();
+        using var reopenRelease = new ManualResetEventSlim();
+        var creations = 0;
+        var clock = new ManualClock(Backends.MidMinute);
+        var first = new CacheFake("first", clock);
+        var reloaded = new CacheFake("reloaded", clock);
+        var config = new ConfigurationManager();
+        config.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Cache:Stores:shared:Driver"] = "custom",
+            ["Cache:Stores:shared:Prefix"] = "before"
+        });
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddNaravelCache(config);
+        services.AddNaravelDriver<ICacheStore>(Backends.StoreName, _ =>
+        {
+            if (Interlocked.Increment(ref creations) == 1)
+            {
+                return first;
+            }
+
+            reopenEntered.Set();
+            reopenRelease.Wait(TimeSpan.FromSeconds(10));
+            return reloaded;
+        });
+        services.AddNaravelSharedThrottle(Backends.StoreName);
+        var provider = services.BuildServiceProvider();
+        var store = Backends.Throttle(provider);
+
+        var firstWarm = store.AttemptAsync("p", 5, Minute, CancellationToken.None);
+        (await firstWarm).Allowed.Should().BeTrue();
+        var secondWarm = store.AttemptAsync("p", 5, Minute, CancellationToken.None);
+        secondWarm.IsCompleted.Should().BeTrue("once opened, calls complete synchronously before reload");
+        (await secondWarm).Allowed.Should().BeTrue();
+        creations.Should().Be(1);
+
+        config["Cache:Stores:shared:Prefix"] = "after";
+        config.Reload();
+
+        var afterReload = Enumerable.Range(0, 5)
+            .Select(_ => store.AttemptAsync("p", 5, Minute, CancellationToken.None).AsTask())
+            .ToArray();
+        afterReload.Should().OnlyContain(attempt => !attempt.IsCompleted, "after reload every request waits off-thread for one recreation");
+        reopenEntered.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue("recreation runs on a pool thread after reload");
+
+        reopenRelease.Set();
+        var decisions = await Task.WhenAll(afterReload);
+        creations.Should().Be(2, "burst after reload shares one store recreation");
+        decisions.Should().OnlyContain(d => d.Allowed);
+
+        var steady = store.AttemptAsync("p", 5, Minute, CancellationToken.None);
+        steady.IsCompleted.Should().BeTrue("once recreated, calls again complete on the caller's thread");
+
+        provider.Dispose();
+        config["Cache:Stores:shared:Prefix"] = "after-dispose";
+        config.Reload();
+    }
 }

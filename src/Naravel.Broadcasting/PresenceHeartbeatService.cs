@@ -11,26 +11,99 @@ internal sealed class PresenceHeartbeatService(
     TimeProvider time,
     ILogger<PresenceHeartbeatService> logger) : BackgroundService
 {
+    private static TimeSpan Period(BroadcastingOptions value)
+    {
+        var ttl = value.PresenceEntryTtl;
+        if (ttl < TimeSpan.FromSeconds(3))
+        {
+            ttl = TimeSpan.FromSeconds(3);
+        }
+
+        return ttl / 3;
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var ttl = options.CurrentValue.PresenceEntryTtl;
-        if (ttl < TimeSpan.FromSeconds(3)) ttl = TimeSpan.FromSeconds(3);
-        using var timer = new PeriodicTimer(ttl / 3, time);
-        try
+        var gate = new object();
+        var currentPeriod = Period(options.CurrentValue);
+        CancellationTokenSource? periodCts = null;
+
+        void ReplaceTimer(TimeSpan period)
         {
-            while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
+            lock (gate)
             {
+                if (period == currentPeriod)
+                {
+                    return;
+                }
+
+                currentPeriod = period;
                 try
                 {
-                    await presence.RefreshAllAsync(stoppingToken).ConfigureAwait(false);
+                    periodCts?.Cancel();
                 }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                catch (ObjectDisposedException)
                 {
-                    throw;
                 }
-                catch (Exception ex)
+            }
+        }
+
+        using var subscription = options.OnChange((updated, name) =>
+        {
+            if (string.IsNullOrEmpty(name))
+            {
+                ReplaceTimer(Period(updated));
+            }
+        });
+
+        try
+        {
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                TimeSpan activePeriod;
+                CancellationTokenSource currentPeriodCts;
+                lock (gate)
                 {
-                    logger.LogWarning(ex, "Refreshing the presence entries failed; the next tick tries again.");
+                    activePeriod = currentPeriod;
+                    currentPeriodCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                    periodCts = currentPeriodCts;
+                }
+
+                using (currentPeriodCts)
+                using (var timer = new PeriodicTimer(activePeriod, time))
+                {
+                    try
+                    {
+                        while (await timer.WaitForNextTickAsync(currentPeriodCts.Token).ConfigureAwait(false))
+                        {
+                            try
+                            {
+                                await presence.RefreshAllAsync(stoppingToken).ConfigureAwait(false);
+                            }
+                            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                            {
+                                throw;
+                            }
+                            catch (Exception ex)
+                            {
+                                logger.LogWarning(ex, "Refreshing the presence entries failed; the next tick tries again.");
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
+                    {
+                        // PresenceEntryTtl changed: recreate the timer with the updated period.
+                    }
+                    finally
+                    {
+                        lock (gate)
+                        {
+                            if (ReferenceEquals(periodCts, currentPeriodCts))
+                            {
+                                periodCts = null;
+                            }
+                        }
+                    }
                 }
             }
         }

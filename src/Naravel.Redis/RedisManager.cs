@@ -22,6 +22,8 @@ public sealed class RedisManager : Manager<IRedisConnection, RedisOptions>
 
     private readonly IDriverRegistry<IRedisConnection> _registry;
     private readonly object _implicitGate = new();
+    private readonly byte[] _implicitKey = RandomNumberGenerator.GetBytes(32);
+    private readonly Dictionary<string, string> _implicitNames = new(StringComparer.Ordinal);
 
     /// <summary>Creates the manager. Normally resolved from DI after <c>AddNaravelRedis</c>.</summary>
     /// <param name="provider">Service provider handed to connection factories.</param>
@@ -46,11 +48,23 @@ public sealed class RedisManager : Manager<IRedisConnection, RedisOptions>
     public IRedisConnection FromConnectionString(string connectionString)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        var name = ImplicitPrefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(connectionString)))[..16].ToLowerInvariant();
+        var utf8 = Encoding.UTF8.GetBytes(connectionString);
+        var identityKey = Convert.ToHexStringLower(HMACSHA256.HashData(_implicitKey, utf8));
+        string? name;
         lock (_implicitGate)
         {
-            if (!_registry.IsRegistered(name))
+            if (!_implicitNames.TryGetValue(identityKey, out name))
             {
+                var baseName = ImplicitPrefix + Convert.ToHexStringLower(SHA256.HashData(utf8));
+                var candidate = baseName;
+                var suffix = 0;
+                while (_registry.IsRegistered(candidate))
+                {
+                    candidate = $"{baseName}-{++suffix}";
+                }
+
+                name = candidate;
+                _implicitNames.Add(identityKey, name);
                 _registry.Register(name, provider => Open(provider, name, connectionString));
             }
         }

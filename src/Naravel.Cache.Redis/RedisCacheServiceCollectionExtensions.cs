@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Naravel.Cache.Extensions;
@@ -26,19 +27,44 @@ public static class RedisCacheServiceCollectionExtensions
 
         services.AddNaravelRedis(configuration);
         return services.AddCacheDriver(configuration, "redis",
-            (provider, store) => new RedisCacheStore(
-                store.Key,
-                Resolve(provider, store).Multiplexer,
-                store["Prefix"] ?? store.Key,
-                int.TryParse(store["Database"], out var database) ? database : -1,
-                ownsConnection: false,
-                serializerOptions: provider.GetKeyedService<System.Text.Json.JsonSerializerOptions>(SerializerOptionsKey)),
-            (provider, store) => new RedisLock(
-                Resolve(provider, store).Multiplexer,
-                store["Prefix"] ?? store.Key,
-                int.TryParse(store["Database"], out var database) ? database : -1,
-                ownsConnection: false),
+            (provider, store) =>
+            {
+                var database = ParseDatabase(store);
+                return new RedisCacheStore(
+                    store.Key,
+                    Resolve(provider, store).Multiplexer,
+                    store["Prefix"] ?? store.Key,
+                    database,
+                    ownsConnection: false,
+                    serializerOptions: provider.GetKeyedService<System.Text.Json.JsonSerializerOptions>(SerializerOptionsKey));
+            },
+            (provider, store) =>
+            {
+                var database = ParseDatabase(store);
+                return new RedisLock(
+                    Resolve(provider, store).Multiplexer,
+                    store["Prefix"] ?? store.Key,
+                    database,
+                    ownsConnection: false);
+            },
             sectionName);
+    }
+
+    private static int ParseDatabase(IConfigurationSection store)
+    {
+        var raw = store["Database"];
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return -1;
+        }
+
+        if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var database) && database >= -1)
+        {
+            return database;
+        }
+
+        throw new InvalidOperationException(
+            $"Redis store '{store.Key}' has invalid Database '{raw}'; expected an integer greater than or equal to -1.");
     }
 
     private static IRedisConnection Resolve(IServiceProvider provider, IConfigurationSection store)

@@ -79,7 +79,8 @@ public sealed class MemcachedCacheStore : ICacheStore
             : value is not null && TryGetTextType(typeof(T), out _)
                 ? EncodeText(value)
                 : value!;
-        await _client.SetAsync(Key(key), stored, ttl ?? TimeSpan.Zero).ConfigureAwait(false);
+        var expiration = ttl is { } positive ? NormalizeExpiry(positive) : TimeSpan.Zero;
+        await _client.SetAsync(Key(key), stored, expiration).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -113,11 +114,17 @@ public sealed class MemcachedCacheStore : ICacheStore
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(by);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ttl, TimeSpan.Zero);
         var fullKey = Key(key);
-        if (await _client.AddAsync(fullKey, Counter(by), ttl).ConfigureAwait(false)) return by;
+        var effectiveTtl = NormalizeExpiry(ttl);
+        if (await _client.AddAsync(fullKey, Counter(by), effectiveTtl).ConfigureAwait(false)) return by;
         // The key may expire between the add and the increment. Increment then creates it, and without a ttl the
         // new counter would never expire (a permanently rejected rate-limit subject), so pass the same ttl here.
-        return await Task.Run(() => (long)_client.Increment(fullKey, (ulong)by, (ulong)by, ttl), cancellationToken).ConfigureAwait(false);
+        return await Task.Run(() => (long)_client.Increment(fullKey, (ulong)by, (ulong)by, effectiveTtl), cancellationToken).ConfigureAwait(false);
     }
+
+    // EnyimMemcachedCore converts a TimeSpan expiry via (uint)validFor.TotalSeconds, which truncates any positive
+    // sub-second duration to 0 (no expiry in Memcached). Clamp positive durations below 1s up to 1s.
+    private static TimeSpan NormalizeExpiry(TimeSpan ttl) =>
+        ttl < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : ttl;
 
     /// <inheritdoc />
     public async Task<long> DecrementAsync(string key, long by, CancellationToken cancellationToken = default)

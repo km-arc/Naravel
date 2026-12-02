@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using Naravel.Cache;
 using Naravel.Cache.Abstractions;
 using Naravel.Foundation;
@@ -48,7 +49,11 @@ public static class NaravelRoutingCacheServiceCollectionExtensions
                 throw new DriverNotRegisteredException(storeName, nameof(ICacheStore), registry.Names);
             }
 
-            return new CacheThrottleStore(caches, storeName, provider.GetService<TimeProvider>() ?? TimeProvider.System);
+            return new CacheThrottleStore(
+                caches,
+                storeName,
+                provider.GetService<TimeProvider>() ?? TimeProvider.System,
+                provider.GetService<IOptionsMonitor<CacheOptions>>());
         }));
         return services;
     }

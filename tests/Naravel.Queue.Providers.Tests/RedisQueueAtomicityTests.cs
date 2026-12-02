@@ -95,6 +95,21 @@ public sealed class RedisQueueAtomicityTests
         database.LastValues![1].ToString().Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task Batch_register_uses_one_atomic_script_for_hash_and_index()
+    {
+        var (multiplexer, database) = CreateRedisProxy();
+        var repository = new RedisBatchRepository(multiplexer, new Naravel.Queue.Batching.BatchCallbackRegistry(), "netqueue:tests:batches");
+        var batch = new Naravel.Queue.Batching.QueueBatch { TotalJobs = 3 };
+
+        await repository.RegisterAsync(batch, new Naravel.Queue.Batching.BatchOptions { AllowFailures = true }, CancellationToken.None);
+
+        database.ScriptCalls.Should().Be(1);
+        database.LastScript.Should().Contain("redis.call('HSET', KEYS[1]");
+        database.LastScript.Should().Contain("redis.call('SADD', KEYS[2], ARGV[1])");
+        database.LastValues![0].ToString().Should().Be(batch.Id);
+    }
+
     private static (IConnectionMultiplexer Multiplexer, RedisDatabaseProxy Database) CreateRedisProxy()
     {
         var database = DispatchProxy.Create<IDatabase, RedisDatabaseProxy>();
