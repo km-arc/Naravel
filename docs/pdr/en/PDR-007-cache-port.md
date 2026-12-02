@@ -97,6 +97,10 @@ Register a shared `TimeProvider` with Cache DI, defaulting to `TimeProvider.Syst
 
 For the Memcached provider, do not cast an arbitrary unsigned arithmetic result into the signed `long` contract. Detect and surface failed mutations, unsigned results above `long.MaxValue`, and negative stored counters as explicit errors; retain rejection of negative mutation amounts. Preserve the protocol's decrement-underflow floor at zero, and document this as a provider-specific limitation rather than changing the shared contract. R36.1 must test `long.MaxValue + 1`, negative stored values, mutation failures and decrement underflow against a faithful provider seam and a live Memcached service where configured. No public API change is authorized by this decision.
 
+## Owner-approved amendment — MCD-008 (2026-12-02)
+
+Each named Memcached store may use its own normalized server topology. A single client may be shared only among stores whose normalized topology is equal; different topology groups receive separate clients. Client ownership must dispose each client exactly once, and a configuration reload must retire only the affected topology after its dependent stores are no longer in use. R36.1 tests must cover normalized-equal sharing, distinct pools, isolated reload and exactly-once disposal. No public API change is authorized.
+
 
 ## Architecture review veto — 2026-11-08 (post-Revert revalidation)
 

@@ -299,3 +299,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 ## MCD-003 — Signed Cache counters on Memcached (owner decision, 2026-12-02)
 
 Memcached arithmetic must never return a wrapped signed `long` or turn a failed mutation into a success-shaped zero. Reject negative stored counter values and out-of-range unsigned results with an explicit error. Keep negative `by` arguments rejected. Preserve Memcached's native decrement-underflow behavior (floor at zero) and document it as a provider-specific difference from signed subtraction; do not silently change the shared `ICacheStore` contract. R36.1 owns implementation and boundary tests.
+
+## MCD-008 — Independent Memcached topologies (owner decision, 2026-12-02)
+
+Allow each named Memcached store to use its own normalized server topology. Stores with equal normalized topologies may share one client; differing topologies must use independent clients. Configuration reload retires only the affected topology/client, and each client must be disposed exactly once after dependent stores are retired. R36.1 owns implementation and lifecycle tests.
