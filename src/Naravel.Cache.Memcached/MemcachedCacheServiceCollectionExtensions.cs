@@ -3,7 +3,8 @@ using Enyim.Caching.Configuration;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Naravel.Cache.Abstractions;
 using Naravel.Foundation;
 
@@ -53,6 +54,7 @@ public static class MemcachedCacheServiceCollectionExtensions
             }
         }
 
+        var packageRegistrationStart = services.Count;
         services.AddMemcached(options =>
         {
             foreach (var server in servers)
@@ -61,15 +63,21 @@ public static class MemcachedCacheServiceCollectionExtensions
             }
         }, addInstanceOfIDistributedCache: false);
 
-        var packageClientRegistration = services.LastOrDefault(descriptor => descriptor.ServiceType == typeof(IMemcachedClient));
-        if (packageClientRegistration is not null)
+        foreach (var registration in services.Skip(packageRegistrationStart)
+            .Where(descriptor => descriptor.ServiceType == typeof(IMemcachedClient)
+                || descriptor.ServiceType == typeof(IMemcachedClientConfiguration))
+            .ToArray())
         {
-            services.Remove(packageClientRegistration);
+            services.Remove(registration);
         }
 
+        services.AddSingleton<IMemcachedClientConfiguration>(provider =>
+            new MemcachedClientConfiguration(
+                NullLoggerFactory.Instance,
+                provider.GetRequiredService<IOptions<MemcachedClientOptions>>()));
         services.AddSingleton<IMemcachedClient>(provider =>
             new MemcachedClient(
-                provider.GetService<ILoggerFactory>(),
+                NullLoggerFactory.Instance,
                 provider.GetRequiredService<IMemcachedClientConfiguration>()));
         services.AddSingleton<IDistributedCache>(provider =>
             new NonOwningDistributedCache((IDistributedCache)provider.GetRequiredService<IMemcachedClient>()));

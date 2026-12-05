@@ -1,5 +1,6 @@
 using System.Reflection;
 using Enyim.Caching;
+using Enyim.Caching.Configuration;
 using Enyim.Caching.Memcached;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Configuration;
@@ -113,16 +114,23 @@ public sealed class MemcachedProviderTests
     [Fact]
     public async Task Memcached_clients_are_independent_across_service_providers()
     {
-        await using var firstProvider = BuildMemcachedProvider();
+        IMemcachedClient firstClient;
+        await using (var firstProvider = BuildMemcachedProvider())
+        {
+            firstClient = firstProvider.GetRequiredService<IMemcachedClient>();
+        }
+
         await using var secondProvider = BuildMemcachedProvider();
 
-        var firstClient = firstProvider.GetRequiredService<IMemcachedClient>();
         var secondClient = secondProvider.GetRequiredService<IMemcachedClient>();
+        secondProvider.GetRequiredService<IMemcachedClientConfiguration>().Servers
+            .Select(server => server.ToString())
+            .Should().Equal("127.0.0.1:11211");
 
         secondClient.Should().NotBeSameAs(firstClient);
-        var distributedCache = firstProvider.GetRequiredService<IDistributedCache>();
+        var distributedCache = secondProvider.GetRequiredService<IDistributedCache>();
         distributedCache.Should().NotBeSameAs(firstClient);
-        firstProvider.GetRequiredService<IDistributedCache>().Should().BeSameAs(distributedCache);
+        secondProvider.GetRequiredService<IDistributedCache>().Should().BeSameAs(distributedCache);
     }
 
     [Fact]

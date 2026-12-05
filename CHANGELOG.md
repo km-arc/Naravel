@@ -17,7 +17,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 
 ### Fixed
 
-- **Memcached client lifetime:** create a client per service-provider root instead of sharing the package's process-wide static instance, so disposing one host cannot invalidate another host's Memcached client.
+- **Memcached client lifetime:** create a client per service-provider root instead of sharing the package's process-wide static instance, so disposing one host cannot invalidate another host's Memcached client. Use a no-op logger for the package's process-wide logger because it retains only the first logger factory, which otherwise becomes disposed with its host.
 
 ### Planned for 0.4.0 — not implemented or released
 

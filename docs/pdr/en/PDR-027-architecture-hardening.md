@@ -87,10 +87,15 @@ Owner-approved constructor-signature breaks are allowed for this stage; do not r
    **Client lifetime correction from provider integration CI:** upstream `AddMemcached` registers
    `MemcachedClient.GetInstance(IServiceProvider)`, which returns a process-wide static instance. Disposing one DI root
    disposes that instance and sets its `Pool` to null, so another root can receive the disposed client and fail in
-   `PerformStoreAsync`. Naravel keeps the upstream options/configuration registration but constructs one client per DI
-   root and exposes `IDistributedCache` through a non-owning adapter over that client, avoiding duplicate disposal;
-   configured stores in the root continue sharing one client.
-   Evidence: [VIEApps client construction and disposal](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/MemcachedClient.cs)
+   `PerformStoreAsync`. The package also caches the first `ILoggerFactory` process-wide, and its configuration/client
+   constructors assign the host-owned factory there; disposing that host makes later client creation fail with
+   `ObjectDisposedException`. Naravel now constructs the package configuration and client with
+   `NullLoggerFactory.Instance`, avoiding retention of a disposed host factory. This means upstream client-internal
+   logs are not forwarded through the host logger. Naravel constructs one client per DI root and exposes
+   `IDistributedCache` through a non-owning adapter over that client, avoiding duplicate disposal; configured stores
+   in the root continue sharing one client.
+   Evidence: [VIEApps client construction and disposal](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/MemcachedClient.cs),
+   [VIEApps static logger](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/Enyim.Utils.cs),
    and [VIEApps DI registration](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/Utils.cs).
    Evidence: [VIEApps package metadata](https://api.nuget.org/v3-flatcontainer/vieapps.enyim.caching/10.10.2609.2/vieapps.enyim.caching.nuspec),
    [VIEApps async client API](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/IMemcachedClient.cs),

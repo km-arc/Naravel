@@ -1,9 +1,11 @@
 using System.Collections;
 using System.Reflection;
 using Enyim.Caching;
+using Enyim.Caching.Configuration;
 using Enyim.Caching.Memcached;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Naravel.Cache;
 using Naravel.Cache.Memcached;
 using Naravel.Testing;
@@ -29,6 +31,12 @@ public sealed class MemcachedFocusedDiagnosticTests(ITestOutputHelper output)
         await using var provider = services.BuildServiceProvider();
 
         var client = Assert.IsType<MemcachedClient>(provider.GetRequiredService<IMemcachedClient>());
+        var clientConfiguration = provider.GetRequiredService<IMemcachedClientConfiguration>();
+        var configuredServers = string.Join(",", clientConfiguration.Servers);
+        var optionServers = string.Join(",", provider.GetRequiredService<IOptions<MemcachedClientOptions>>().Value.Servers
+            .Select(server => $"{server.Address}:{server.Port}"));
+        output.WriteLine($"clientServerCount={clientConfiguration.Servers.Count}; clientServers={configuredServers}");
+        output.WriteLine($"optionServerCount={provider.GetRequiredService<IOptions<MemcachedClientOptions>>().Value.Servers.Count}; optionServers={optionServers}");
         DumpClientGraph(client);
 
         try
