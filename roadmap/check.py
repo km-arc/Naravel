@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ROADMAP = ROOT / "ROADMAP.md"
 MATRIX = ROOT / "roadmap" / "PARITY-MATRIX.md"
 STAGES = ROOT / "roadmap" / "stages"
-EXPECTED_IDS = {f"R{i:02}" for i in range(36)}
+STAGE_ID = r"R\d{2}(?:\.\d+)?"
+EXPECTED_IDS = {f"R{i:02}" for i in range(36)} | {f"R36.{i}" for i in range(1, 5)}
 
 def fail(errors: list[str]) -> int:
     for error in errors:
@@ -44,7 +45,7 @@ def main() -> int:
                 f"tracked build artifacts found (bin/, obj/, BenchmarkDotNet.Artifacts/, .vscode/): {generated_files}"
             )
 
-    next_match = re.search(r"(?m)^NEXT:\s*(R\d{2}|none)\s*$", roadmap)
+    next_match = re.search(rf"(?m)^NEXT:\s*({STAGE_ID}|none)\s*$", roadmap)
     if not next_match:
         errors.append("ROADMAP.md must contain exactly one NEXT: R## (or none) pointer.")
         next_id = None
@@ -60,10 +61,10 @@ def main() -> int:
         if not line.startswith("| R"):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if len(cells) != 5 or not re.fullmatch(r"R\d{2}", cells[0]):
+        if len(cells) != 5 or not re.fullmatch(STAGE_ID, cells[0]):
             continue
         stage_id, _, dep_text, _, status = cells
-        dependencies = set(re.findall(r"R\d{2}", dep_text))
+        dependencies = set(re.findall(rf"(?<![A-Z0-9.]){STAGE_ID}(?![A-Z0-9.])", dep_text))
         if stage_id in rows:
             errors.append(f"duplicate roadmap table row: {stage_id}")
         rows[stage_id] = (dependencies, status)
@@ -75,8 +76,8 @@ def main() -> int:
         )
 
     files_by_id: dict[str, list[Path]] = {}
-    for path in STAGES.glob("R??-*.md"):
-        match = re.match(r"(R\d{2})-", path.name)
+    for path in STAGES.glob("R??*.md"):
+        match = re.match(rf"({STAGE_ID})-", path.name)
         if match:
             files_by_id.setdefault(match.group(1), []).append(path)
     for stage_id in sorted(EXPECTED_IDS):
@@ -85,12 +86,12 @@ def main() -> int:
             errors.append(f"{stage_id} must have exactly one stage file; found {len(files)}")
             continue
         content = files[0].read_text(encoding="utf-8")
-        if not re.search(rf"(?m)^# {stage_id}\b", content):
+        if not re.search(rf"(?m)^# {re.escape(stage_id)}\b", content):
             errors.append(f"{files[0].relative_to(ROOT)} must have a matching {stage_id} heading")
-        parity = re.search(r"(?m)^Parity section:\s*`(R\d{2})`", content)
+        parity = re.search(rf"(?m)^Parity section:\s*`({STAGE_ID})`", content)
         if not parity or parity.group(1) != stage_id:
             errors.append(f"{files[0].relative_to(ROOT)} must name its own parity section")
-        elif not re.search(rf"(?m)^## {stage_id}\b", matrix):
+        elif not re.search(rf"(?m)^## {re.escape(stage_id)}\b", matrix):
             errors.append(f"PARITY-MATRIX.md is missing section {stage_id}")
 
     for stage_id, (dependencies, _) in rows.items():
@@ -119,8 +120,19 @@ def main() -> int:
 
     if next_is_none:
         unfinished = [stage for stage, (_, status) in rows.items() if not status.startswith(("DONE", "DECLINED"))]
-        if unfinished:
-            errors.append(f"NEXT is none but these stages are not DONE/DECLINED: {', '.join(unfinished)}")
+        approval_blocked = [
+            stage
+            for stage in unfinished
+            if re.search(r"(?i)^BLOCKED \(awaiting (PDR|GO) approval\)$", rows[stage][1])
+        ]
+        actionable = [stage for stage in unfinished if stage not in approval_blocked]
+        if actionable:
+            errors.append(
+                f"NEXT is none but these stages are not DONE/DECLINED or approval-blocked: {', '.join(actionable)}"
+            )
+        elif approval_blocked:
+            # Keep NEXT unset when every unfinished stage is waiting on owner approval.
+            print(f"NOTICE: NEXT is none; approval-blocked stages: {', '.join(approval_blocked)}")
     if next_id and next_id not in rows:
         errors.append(f"NEXT points to unknown stage {next_id}")
     elif next_id and rows[next_id][1].startswith("DONE"):
@@ -143,7 +155,10 @@ def main() -> int:
         r"(?i)\b\d+\s+(?:[a-z-]+\s+){0,2}(?:tests?|passed|skipped|succeeded|failed)\b|(?<![A-Za-z\d])\d+\s+\u062a\u0633\u062a"
     )
     mentions_tests = re.compile(r"(?i)test|passed|skipped|\u062a\u0633\u062a")
-    status_claim = re.compile(r"\bR\d{2}\b.*\b(?:DONE|TODO|DOING|BLOCKED|DECLINED)\b|\b(?:DONE|TODO|DOING|BLOCKED|DECLINED)\b.*\bR\d{2}\b")
+    status_claim = re.compile(
+        rf"\b{STAGE_ID}\b.*\b(?:DONE|TODO|DOING|BLOCKED|DECLINED)\b|"
+        rf"\b(?:DONE|TODO|DOING|BLOCKED|DECLINED)\b.*\b{STAGE_ID}\b"
+    )
     historical = {
         "PROGRESS.md",
         "PROGRESS-ROUTING.md",
@@ -251,7 +266,7 @@ def main() -> int:
             for line in re.findall(r"(?m)^- \[[ x]\] .*(?:\n  .*)*", text):
                 if "**Accept:**" not in line:
                     errors.append(f"{files[0].name}: task without **Accept:** -> {line[:50]!r}")
-            for tid in re.findall(r"\*\*(R\d{2}\.T\d{2})", text):
+            for tid in re.findall(r"\*\*(R\d{2}(?:\.\d+)?\.T\d{2})", text):
                 if not tid.startswith(stage_id + "."):
                     errors.append(f"{files[0].name}: task id {tid} does not belong to {stage_id}")
 
@@ -261,7 +276,7 @@ def main() -> int:
         errors.append("ROADMAP.md must contain a '**Default order:**' paragraph")
     else:
         first_line = order_m.group(1).split("Rationale")[0]
-        order = re.findall(r"R\d{2}", first_line)
+        order = re.findall(STAGE_ID, first_line)
         pending = {sid for sid, (_, st) in rows.items() if not st.startswith("DONE")}
         if sorted(order) != sorted(pending):
             errors.append(f"Default order must list every non-DONE stage exactly once; diff={sorted(set(order) ^ pending)}")
