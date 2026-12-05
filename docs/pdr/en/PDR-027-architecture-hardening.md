@@ -161,7 +161,7 @@ Owner-approved constructor-signature breaks are allowed for this stage; do not r
    `System.Text.Json` UTF-8 bytes and are deserialized as the caller-supplied `T`. This avoids resolving a CLR type from
    stored data and makes existence checks type-independent. This changes the Memcached wire format; existing entries
    written by 0.3.0 may not be readable and applications should use a new store/application prefix or let old entries
-   expire. No new cache operation or serialization dependency is introduced; the changed constructor signature is
+   expire. No new public cache API or serialization dependency is introduced; the changed constructor signature is
    recorded in the public API baseline above.
    **Prior VIEApps failure evidence:** CI run [47489759087](https://github.com/km-arc/Naravel/actions/runs/47489759087)
    reports `NullReferenceException` through `MemcachedClient.PerformStoreAsync` →
@@ -309,7 +309,6 @@ The owner approved PDR-027 and the R36 plan on 2026-12-02, including the amendme
 R36.1 implementation instruction also authorizes the development-only banned-API analyzer and test-only
 `Microsoft.Extensions.TimeProvider.Testing` dependency described above. No additional PDR approval gate remains for
 R36.1–R36.4. This approval does not authorize pushing, PR creation, version changes, tagging or publishing.
-
 The Owner waived AGENTS.md's 500-line PR limit for all of Stage R36 (R36.1–R36.4) on 2026-12-05 because its
 interdependent breaking changes cannot be reviewed as isolated, behaviorally complete slices. This waiver does not
 change the repository-wide rule or apply outside R36.
