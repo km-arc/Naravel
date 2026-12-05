@@ -20,7 +20,7 @@ public abstract class RateLimiterServerTests
     protected abstract string Driver { get; }
     protected abstract string EnvironmentVariable { get; }
 
-    protected ServiceProvider Replica(string prefix)
+    private protected async Task<CacheProviderTestHost> Replica(string prefix)
     {
         var endpoint = Environment.GetEnvironmentVariable(EnvironmentVariable)!;
         var values = new Dictionary<string, string?>
@@ -32,13 +32,27 @@ public abstract class RateLimiterServerTests
             [Driver == Driver_Redis ? "Cache:Stores:shared:ConnectionString" : "Cache:Stores:shared:Servers"] = endpoint,
         };
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
-        var services = new ServiceCollection();
-        services.AddLogging();
-        var cache = services.AddNaravelCache(configuration);
-        if (Driver == Driver_Redis) cache.AddNaravelRedisCache(configuration);
-        else cache.AddNaravelMemcachedCache(configuration);
-        cache.AddNaravelRateLimiter("shared");
-        return services.BuildServiceProvider();
+        var host = await CacheProviderTestHost.StartAsync(services =>
+        {
+            var cache = services.AddNaravelCache(configuration);
+            if (Driver == Driver_Redis) cache.AddNaravelRedisCache(configuration);
+            else cache.AddNaravelMemcachedCache(configuration);
+            cache.AddNaravelRateLimiter("shared");
+        });
+        if (Driver != Driver_Redis)
+        {
+            try
+            {
+                await host.WaitForMemcachedNodesAsync();
+            }
+            catch
+            {
+                await host.DisposeAsync();
+                throw;
+            }
+        }
+
+        return host;
     }
 
     protected static string NewPrefix() => "rl-test:" + Guid.NewGuid().ToString("N");
@@ -46,9 +60,13 @@ public abstract class RateLimiterServerTests
     protected async Task Two_replicas_share_one_limit_under_concurrency()
     {
         var prefix = NewPrefix();
-        await using var a = Replica(prefix);
-        await using var b = Replica(prefix);
-        var limiters = new[] { a.GetRequiredService<IRateLimiter>(), b.GetRequiredService<IRateLimiter>() };
+        await using var a = await Replica(prefix);
+        await using var b = await Replica(prefix);
+        var limiters = new[]
+        {
+            a.Services.GetRequiredService<IRateLimiter>(),
+            b.Services.GetRequiredService<IRateLimiter>(),
+        };
 
         var decisions = await Task.WhenAll(Enumerable.Range(0, 20)
             .Select(i => Task.Run(() => limiters[i % 2].AttemptAsync("burst", "subject", 10, TimeSpan.FromMinutes(1)))));
@@ -61,8 +79,8 @@ public abstract class RateLimiterServerTests
 
     protected async Task The_window_expires_on_the_server_and_a_new_one_starts()
     {
-        await using var replica = Replica(NewPrefix());
-        var limiter = replica.GetRequiredService<IRateLimiter>();
+        await using var replica = await Replica(NewPrefix());
+        var limiter = replica.Services.GetRequiredService<IRateLimiter>();
         var window = TimeSpan.FromSeconds(2);
 
         (await limiter.AttemptAsync("login", "u", 1, window)).Allowed.Should().BeTrue();
@@ -81,8 +99,8 @@ public abstract class RateLimiterServerTests
     // a window slid forward by the attempt at 2 s would last until 5 s, and the last attempt is made at 4.4 s.
     protected async Task Attempts_inside_the_window_do_not_extend_it_on_the_server()
     {
-        await using var replica = Replica(NewPrefix());
-        var limiter = replica.GetRequiredService<IRateLimiter>();
+        await using var replica = await Replica(NewPrefix());
+        var limiter = replica.Services.GetRequiredService<IRateLimiter>();
         var window = TimeSpan.FromSeconds(3);
         var clock = Stopwatch.StartNew();
 
@@ -103,10 +121,10 @@ public abstract class RateLimiterServerTests
     protected async Task Clear_on_one_replica_resets_the_bucket_for_the_other()
     {
         var prefix = NewPrefix();
-        await using var a = Replica(prefix);
-        await using var b = Replica(prefix);
-        var first = a.GetRequiredService<IRateLimiter>();
-        var second = b.GetRequiredService<IRateLimiter>();
+        await using var a = await Replica(prefix);
+        await using var b = await Replica(prefix);
+        var first = a.Services.GetRequiredService<IRateLimiter>();
+        var second = b.Services.GetRequiredService<IRateLimiter>();
 
         (await first.AttemptAsync("login", "u", 1, TimeSpan.FromMinutes(1))).Allowed.Should().BeTrue();
         (await second.AttemptAsync("login", "u", 1, TimeSpan.FromMinutes(1))).Allowed.Should().BeFalse();
@@ -118,8 +136,8 @@ public abstract class RateLimiterServerTests
 
     protected async Task Subjects_and_limiters_are_isolated_on_the_server()
     {
-        await using var replica = Replica(NewPrefix());
-        var limiter = replica.GetRequiredService<IRateLimiter>();
+        await using var replica = await Replica(NewPrefix());
+        var limiter = replica.Services.GetRequiredService<IRateLimiter>();
 
         (await limiter.AttemptAsync("login", "u1", 1, TimeSpan.FromMinutes(1))).Allowed.Should().BeTrue();
         (await limiter.AttemptAsync("login", "u2", 1, TimeSpan.FromMinutes(1))).Allowed.Should().BeTrue();
@@ -173,8 +191,8 @@ public sealed class MemcachedRateLimiterServerTests : RateLimiterServerTests
     public async Task A_ttl_increment_expires_on_the_server_instead_of_becoming_permanent()
     {
         var prefix = NewPrefix();
-        await using var replica = Replica(prefix);
-        var store = replica.GetRequiredService<CacheManager>().Store("shared");
+        await using var replica = await Replica(prefix);
+        var store = replica.Services.GetRequiredService<CacheManager>().Store("shared");
 
         (await store.IncrementAsync("c", 1, TimeSpan.FromSeconds(2))).Should().Be(1);
         (await store.IncrementAsync("c", 1, TimeSpan.FromSeconds(2))).Should().Be(2);

@@ -178,11 +178,10 @@ public sealed class MemcachedProviderTests
             ["Cache:Stores:memcached:Driver"] = "memcached",
             ["Cache:Stores:memcached:Servers"] = endpoint,
         }).Build();
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration);
-        await using var provider = services.BuildServiceProvider();
-        var store = provider.GetRequiredService<CacheManager>().Store("memcached");
+        await using var host = await CacheProviderTestHost.StartAsync(services =>
+            services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration));
+        await host.WaitForMemcachedNodesAsync();
+        var store = host.Services.GetRequiredService<CacheManager>().Store("memcached");
 
         var value = Guid.NewGuid().ToString("N");
         var key = "set-get:" + Guid.NewGuid().ToString("N");

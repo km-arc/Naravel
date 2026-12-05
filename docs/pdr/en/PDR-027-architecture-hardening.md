@@ -175,6 +175,18 @@ Owner-approved constructor-signature breaks are allowed for this stage; do not r
    found no key; `MemcachedCacheStore.FlushAsync` throws before contacting the client, so neither `flush_all` timing nor
    tag/version keys caused that failure. Aerx's own `FlushAsync` sends a cluster-wide flush, but Naravel must not call it.
    Naravel now surfaces unsuccessful client results instead of silently treating them as successful cache operations.
+   **Aerx provider-test lifecycle evidence:** CI run [47513113626](https://github.com/km-arc/Naravel/actions/runs/47513113626)
+   exposed a separate fixture issue. The real-server tests built a bare `ServiceProvider` without starting an `IHost`,
+   so Aerx's registered `MemcachedMaintainer<Pod>` hosted service never populated `INodeLocator<Pod>`; operations
+   consequently failed because no node was available. Starting the host runs the maintainer, but its initial rebuild
+   is scheduled asynchronously, so the tests now wait with a bounded timeout for the locator to contain a node before
+   exercising the provider. This is a test-harness correction, not a runtime client change. The fix covers the shared
+   cache contract, serializer round trips, set/get/counter smoke test, Memcached rate-limiter tests, and scoped-flush
+   tests. Source evidence: the pinned
+   [Aerx service registration](https://github.com/aliexpressru/memcached/blob/d3447bce7d32427a1090a89008b559b9bb2abe67/src/Aer.Memcached/ServiceCollectionExtensions.cs)
+   registers the
+   [maintainer lifecycle](https://github.com/aliexpressru/memcached/blob/d3447bce7d32427a1090a89008b559b9bb2abe67/src/Aer.Memcached/Infrastructure/MemcachedMaintainer.cs),
+   whose startup schedules the initial node rebuild.
 3. **AD-007 — Redis secret retention:** resolve configured Redis settings from `IOptionsMonitor` at connect/reconnect
    time, build `ConfigurationOptions`, and avoid retaining a separate raw connection string in a registry closure.
    `FromConnectionString` retains parsed `ConfigurationOptions` to support a caller-supplied connection and retry, not

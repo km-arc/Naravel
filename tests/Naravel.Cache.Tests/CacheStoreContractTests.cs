@@ -95,11 +95,10 @@ public sealed class MemcachedCacheStoreContractTests : CacheStoreContractTests
             ["Cache:Stores:memcached:Driver"] = "memcached",
             ["Cache:Stores:memcached:Servers"] = endpoint,
         }).Build();
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration);
-        await using var provider = services.BuildServiceProvider();
-        var store = provider.GetRequiredService<CacheManager>().Store("memcached");
+        await using var host = await CacheProviderTestHost.StartAsync(services =>
+            services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration));
+        await host.WaitForMemcachedNodesAsync();
+        var store = host.Services.GetRequiredService<CacheManager>().Store("memcached");
         await AssertBasicOperationsAsync(store);
     }
 }
@@ -122,20 +121,16 @@ public sealed class MemcachedSerializerRoundTripTests
         public Dictionary<string, int> Counters { get; set; } = new();
     }
 
-    private static ServiceProvider BuildProvider()
+    private static IConfiguration BuildConfiguration()
     {
         var endpoint = Environment.GetEnvironmentVariable("NARAVEL_TEST_MEMCACHED")!;
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        return new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Cache:Default"] = "memcached",
             ["Cache:AppPrefix"] = "naravel-serializer:" + Guid.NewGuid().ToString("N"),
             ["Cache:Stores:memcached:Driver"] = "memcached",
             ["Cache:Stores:memcached:Servers"] = endpoint,
         }).Build();
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration);
-        return services.BuildServiceProvider();
     }
 
     private static async Task CheckAsync<T>(ICacheStore store, string name, T value)
@@ -156,8 +151,11 @@ public sealed class MemcachedSerializerRoundTripTests
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]
     public async Task Common_value_types_round_trip_through_the_real_server()
     {
-        await using var provider = BuildProvider();
-        var store = provider.GetRequiredService<CacheManager>().Store("memcached");
+        var configuration = BuildConfiguration();
+        await using var host = await CacheProviderTestHost.StartAsync(services =>
+            services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration));
+        await host.WaitForMemcachedNodesAsync();
+        var store = host.Services.GetRequiredService<CacheManager>().Store("memcached");
 
         // One scope: every value type that does not survive is reported together instead of stopping at the first.
         using (new AssertionScope())
@@ -180,8 +178,11 @@ public sealed class MemcachedSerializerRoundTripTests
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]
     public async Task A_plain_object_with_collections_round_trips_through_the_real_server()
     {
-        await using var provider = BuildProvider();
-        var store = provider.GetRequiredService<CacheManager>().Store("memcached");
+        var configuration = BuildConfiguration();
+        await using var host = await CacheProviderTestHost.StartAsync(services =>
+            services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration));
+        await host.WaitForMemcachedNodesAsync();
+        var store = host.Services.GetRequiredService<CacheManager>().Store("memcached");
         {
             var profile = new Profile
             {
