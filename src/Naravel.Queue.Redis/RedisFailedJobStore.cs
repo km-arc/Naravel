@@ -11,29 +11,42 @@ namespace Naravel.Queue.Redis;
 /// <remarks><b>Laravel equivalent:</b> failed-jobs provider. It provides restart-safe retry records without resolving types from stored payloads.</remarks>
 public sealed class RedisFailedJobStore : IFailedJobStore
 {
-    private readonly IDatabase _database;
+    private readonly Func<CancellationToken, Task<IConnectionMultiplexer>> _getMultiplexer;
     private readonly RedisKey _key;
 
     /// <summary>Initializes a new instance of the <see cref="RedisFailedJobStore"/> class that stores records in the Redis hash <paramref name="key"/>.</summary>
     public RedisFailedJobStore(IConnectionMultiplexer multiplexer, string key = "netqueue:failed-jobs")
     {
-        _database = multiplexer.GetDatabase();
+        ArgumentNullException.ThrowIfNull(multiplexer);
+        _getMultiplexer = _ => Task.FromResult(multiplexer);
         _key = key;
     }
+
+    internal RedisFailedJobStore(Func<CancellationToken, Task<IConnectionMultiplexer>> getMultiplexer, string key)
+    {
+        ArgumentNullException.ThrowIfNull(getMultiplexer);
+        _getMultiplexer = getMultiplexer;
+        _key = key;
+    }
+
+    private async Task<IDatabase> GetDatabaseAsync(CancellationToken cancellationToken) =>
+        (await _getMultiplexer(cancellationToken).ConfigureAwait(false)).GetDatabase();
 
     /// <inheritdoc />
     public async Task RecordAsync(QueuedMessage message, Exception exception, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         message.Error = exception.ToString();
-        await _database.HashSetAsync(_key, message.Id, QueueEnvelopeJson.Serialize(message));
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        await database.HashSetAsync(_key, message.Id, QueueEnvelopeJson.Serialize(message));
     }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<QueuedMessage>> ListAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var records = await _database.HashGetAllAsync(_key);
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        var records = await database.HashGetAllAsync(_key);
         return records.Select(record => QueueEnvelopeJson.Deserialize((string)record.Value!)!).ToList();
     }
 
@@ -41,15 +54,17 @@ public sealed class RedisFailedJobStore : IFailedJobStore
     public async Task<bool> ForgetAsync(string id, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return await _database.HashDeleteAsync(_key, id);
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        return await database.HashDeleteAsync(_key, id);
     }
 
     /// <inheritdoc />
     public async Task<int> FlushAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var count = await _database.HashLengthAsync(_key);
-        await _database.KeyDeleteAsync(_key);
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        var count = await database.HashLengthAsync(_key);
+        await database.KeyDeleteAsync(_key);
         return checked((int)count);
     }
 }
@@ -67,7 +82,7 @@ public static class FailedJobStoreServiceCollectionExtensions
         {
             var driver = sp.GetRequiredService<QueueManager>().Connection(connectionName) as RedisQueueDriver
                 ?? throw new InvalidOperationException("The selected queue connection does not use the Redis driver.");
-            return new RedisFailedJobStore(driver.Multiplexer, key);
+            return new RedisFailedJobStore(driver.GetMultiplexerAsync, key);
         }));
         return services;
     }

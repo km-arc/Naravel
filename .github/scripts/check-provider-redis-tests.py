@@ -9,6 +9,13 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REQUIRED = {
+    "RedisLifecycle/RedisLifecycle.trx": (
+        "GetMultiplexerAsync_connects_to_the_configured_real_server",
+        "A_failed_connection_retries_after_the_same_endpoint_becomes_reachable",
+        "Concurrent_first_calls_share_one_real_multiplexer",
+        "Disposing_during_a_gated_real_connect_disposes_the_late_multiplexer",
+        "FromConnectionString_does_not_connect_until_first_use",
+    ),
     "QueueCoordination/QueueCoordination.trx": (
         "Redis_lock_stops_two_workers_from_running_the_same_key_at_once",
         "Redis_gate_rejects_a_duplicate_dispatched_from_another_worker",

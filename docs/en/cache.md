@@ -212,6 +212,8 @@ await tenantCache.Tags("orders").FlushAsync(cancellationToken);
 
 Tagging uses version counters stored in the underlying cache. Flushing a tag increments its version, making previous values unreachable without scanning keys. Old values may remain allocated until their TTL expires or the backend evicts them. `CacheManager.FlushTagAsync(tag, storeName)` flushes the tag in the application scope.
 
+**Planned for 0.4.0; not implemented in 0.3.0:** tagged values will have a bounded lifetime through `CacheOptions.MaxTaggedTtl` (30 days by default). A tagged write without a TTL will use that limit; a TTL above it will throw `ArgumentOutOfRangeException`. Tag versions will use random generation tokens and expiring version metadata, not counters. See the [0.3-to-0.4 migration guide](../migration/0.3-to-0.4.md).
+
 A key is joined to the prefix of its scope with a colon and nothing else, the way Laravel joins a cache prefix and a key. `cacheManager.Store().SetAsync("user:7:profile", ...)` and `cacheManager.ForUser(7).SetAsync("profile", ...)` therefore write the same entry. A view only writes keys that start with its own prefix, so it never reaches a sibling scope (`ForUser(7)` cannot reach `ForUser(70)`) or a key outside its prefix; the overlap is between a view and the scopes nested under it. Keep the keys of an outer view free of the names of the scopes nested under it.
 
 ### Flushing a scope
@@ -429,9 +431,11 @@ Foundation's own errors (no default store, a disposed manager) are listed in the
 |---|---|---|---|
 | Memory | Typed in-process values | Process-local token locks; can refresh and force release | Removes keys tracked by that store instance, or only those under a prefix |
 | Redis | JSON via `System.Text.Json` | Distributed; token release and refresh are atomic; can force release | Scans and deletes only keys under the configured prefix, or under the scope's prefix; never the keys of locks; throws when a primary is not connected |
-| Memcached | Typed values via the configured Enyim transcoder; `ttl: null` means no expiry | Cache store only; no lock driver is registered | A scope or `Store()` flush through `CacheManager` throws `NotSupportedException`. `MemcachedCacheStore.FlushAsync` called on the raw driver throws `NotSupportedException` too, because the only flush Memcached has clears every key on every node, including other applications |
+| Memcached | Integral values use invariant UTF-8 bytes; other values use `System.Text.Json` UTF-8 bytes; `ttl: null` means no expiry | Cache store only; no lock driver is registered | A scope or `Store()` flush through `CacheManager` throws `NotSupportedException`. `MemcachedCacheStore.FlushAsync` called on the raw driver throws `NotSupportedException` too, because the only flush Memcached has clears every key on every node, including other applications |
 
-Use tag invalidation instead of `FlushAsync` when using Memcached or when only a subset of keys should be invalidated. The existing Memcached increment/decrement operations still require existing numeric values; the TTL increment overload uses atomic add for first creation. Memcached expires keys at one-second granularity, so positive sub-second TTLs are clamped up to one second rather than truncating to permanent storage. The current Enyim client exposes counter commands synchronously; the provider schedules them on the thread pool, and cancellation cannot interrupt a command after it starts.
+Use tag invalidation instead of `FlushAsync` when using Memcached or when only a subset of keys should be invalidated. The TTL increment overload uses atomic add for first creation, and counters use the client's native asynchronous commands. Memcached expires keys at one-second granularity, so positive sub-second TTLs are clamped up to one second rather than truncating to permanent storage. The provider uses Aerx 3.4.4 and registers Naravel's `ICacheStore`; it does not register `IDistributedCache`. Its wire representation differs from the 0.3.0 Enyim transcoder format, so use a new key prefix or allow existing entries to expire when upgrading.
+
+**Planned for 0.4.0; not implemented in 0.3.0:** Cache counter semantics will be made consistent across providers. See the [migration guide](../migration/0.3-to-0.4.md).
 
 Memory state is not shared across app instances. Redis is the distributed option for multi-server cache and locks.
 

@@ -1,1 +1,3 @@
 #nullable enable
+Naravel.Queue.Database.DatabaseFailedJobStore<TContext>.DatabaseFailedJobStore(Microsoft.EntityFrameworkCore.IDbContextFactory<TContext!>! contextFactory, System.TimeProvider? timeProvider = null) -> void
+Naravel.Queue.Database.DatabaseQueueDriver<TContext>.DatabaseQueueDriver(Microsoft.EntityFrameworkCore.IDbContextFactory<TContext!>! contextFactory, System.TimeSpan? visibilityTimeout = null, System.TimeProvider? timeProvider = null) -> void

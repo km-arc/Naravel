@@ -38,6 +38,7 @@ public class KafkaQueueDriver : IQueueDriver, IDisposable
 {
     private readonly string _bootstrapServers;
     private readonly string _groupId;
+    private readonly TimeProvider _timeProvider;
     private readonly IProducer<string, string> _producer;
     private readonly ConcurrentDictionary<string, KafkaConsumerState> _consumers = new();
     private readonly ConcurrentDictionary<string, TopicPartitionOffset> _pendingOffsets = new();
@@ -56,10 +57,12 @@ public class KafkaQueueDriver : IQueueDriver, IDisposable
     /// <summary>Creates a driver that produces to and consumes from the given Kafka cluster.</summary>
     /// <param name="bootstrapServers">The Kafka bootstrap servers.</param>
     /// <param name="groupId">The consumer-group prefix; each queue uses its own group "{groupId}-{queue}".</param>
-    public KafkaQueueDriver(string bootstrapServers, string groupId)
+    /// <param name="timeProvider">The clock used for queue availability and poll timing.</param>
+    public KafkaQueueDriver(string bootstrapServers, string groupId, TimeProvider? timeProvider = null)
     {
         _bootstrapServers = bootstrapServers;
         _groupId = groupId;
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _producer = new ProducerBuilder<string, string>(new ProducerConfig
         {
             BootstrapServers = bootstrapServers,
@@ -86,18 +89,18 @@ public class KafkaQueueDriver : IQueueDriver, IDisposable
     /// Waits up to <paramref name="window"/> for one record without blocking a thread: it polls with a zero timeout
     /// and awaits a short delay between polls, so cancellation takes effect within one interval (AUDIT D-21).
     /// </summary>
-    private static async Task<ConsumeResult<string, string>?> PollAsync(IConsumer<string, string> consumer, TimeSpan window, CancellationToken cancellationToken)
+    private async Task<ConsumeResult<string, string>?> PollAsync(IConsumer<string, string> consumer, TimeSpan window, CancellationToken cancellationToken)
     {
-        var deadline = DateTime.UtcNow + window;
+        var started = _timeProvider.GetTimestamp();
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var result = consumer.Consume(TimeSpan.Zero);
             if (result is not null) return result;
 
-            var remaining = deadline - DateTime.UtcNow;
+            var remaining = window - _timeProvider.GetElapsedTime(started);
             if (remaining <= TimeSpan.Zero) return null;
-            await Task.Delay(remaining < PollInterval ? remaining : PollInterval, cancellationToken);
+            await Task.Delay(remaining < PollInterval ? remaining : PollInterval, _timeProvider, cancellationToken);
         }
     }
 
@@ -118,7 +121,11 @@ public class KafkaQueueDriver : IQueueDriver, IDisposable
     /// <inheritdoc />
     public async Task PushAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
-        if (message.AvailableAt - DateTimeOffset.UtcNow > DelayTolerance)
+        var now = _timeProvider.GetUtcNow();
+        if (message.CreatedAt == default) message.CreatedAt = now;
+        if (message.AvailableAt == default) message.AvailableAt = now;
+
+        if (message.AvailableAt - now > DelayTolerance)
         {
             throw new NotSupportedException(
                 $"The Kafka queue driver does not support delayed delivery (message '{message.Id}' for queue '{message.Queue}' is available at {message.AvailableAt:O}). " +
@@ -169,7 +176,7 @@ public class KafkaQueueDriver : IQueueDriver, IDisposable
                 .ThenBy(item => item.Sequence)
                 .First();
             state.BufferedMessages.Remove(selected);
-            selected.Message.ReservedAt = DateTimeOffset.UtcNow;
+            selected.Message.ReservedAt = _timeProvider.GetUtcNow();
             return selected.Message;
         }
         finally
@@ -181,7 +188,7 @@ public class KafkaQueueDriver : IQueueDriver, IDisposable
     private bool BufferIfReady(KafkaConsumerState state, ConsumeResult<string, string> result)
     {
         var message = QueueEnvelopeJson.Deserialize(result.Message.Value)!;
-        if (message.AvailableAt > DateTimeOffset.UtcNow) return false;
+        if (message.AvailableAt > _timeProvider.GetUtcNow()) return false;
 
         if (!state.OffsetTrackers.TryGetValue(result.TopicPartition, out var tracker))
         {
@@ -205,7 +212,7 @@ public class KafkaQueueDriver : IQueueDriver, IDisposable
     {
         // PDR-012a: the delay is deliberately ignored; a future AvailableAt would block the partition head-of-line.
         message.ReservedAt = null;
-        message.AvailableAt = DateTimeOffset.UtcNow;
+        message.AvailableAt = _timeProvider.GetUtcNow();
         await _producer.ProduceAsync(TopicFor(message.Queue),
             new Message<string, string> { Key = message.Id, Value = QueueEnvelopeJson.Serialize(message) },
             cancellationToken);
@@ -309,10 +316,10 @@ public static class ServiceCollectionExtensions
     /// See the driver's class-level docs for Kafka-specific semantics.
     /// </summary>
     public static IServiceCollection AddKafkaDriver(this IServiceCollection services, IConfiguration configuration, string sectionName = "NaravelQueue")
-        => services.AddQueueDriver(configuration, "kafka", (_, store) =>
+        => services.AddQueueDriver(configuration, "kafka", (provider, store) =>
         {
             var bootstrapServers = store.GetRequired("BootstrapServers");
             var groupId = store.GetOrDefault("GroupId", "netqueue-workers");
-            return new KafkaQueueDriver(bootstrapServers, groupId);
+            return new KafkaQueueDriver(bootstrapServers, groupId, provider.GetRequiredService<TimeProvider>());
         }, sectionName);
 }

@@ -1,4 +1,9 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Naravel.Queue;
 using Naravel.Queue.Drivers;
+using Naravel.Queue.Extensions;
 using Naravel.Queue.File;
 using Naravel.Queue.Memory;
 
@@ -89,6 +94,22 @@ public abstract class QueueDriverContractTests : IDisposable
             (await driver.PopAsync(ackQueue)).Should().BeNull();
             if (SupportsSize)
                 (await driver.SizeAsync(ackQueue)).Should().Be(0);
+
+            var timestampQueue = QueueName("default-timestamps");
+            await WarmUpQueueAsync(driver, timestampQueue);
+            var beforePush = DateTimeOffset.UtcNow;
+            var defaultTimestamps = new QueuedMessage
+            {
+                Queue = timestampQueue,
+                JobType = "x",
+                Payload = "{}"
+            };
+            await driver.PushAsync(defaultTimestamps);
+            var timestamped = await PopEventuallyAsync(driver, timestampQueue);
+            timestamped.Should().NotBeNull();
+            timestamped!.CreatedAt.Should().BeOnOrAfter(beforePush);
+            timestamped.AvailableAt.Should().BeOnOrAfter(beforePush);
+            await driver.AckAsync(timestamped);
 
             var delayedQueue = QueueName("delayed");
             await WarmUpQueueAsync(driver, delayedQueue);
@@ -225,6 +246,75 @@ public sealed class MemoryQueueDriverContractTests : QueueDriverContractTests
 
     protected override IQueueDriver CreateDriver()
         => new MemoryQueueDriver("contract-" + Guid.NewGuid().ToString("N"));
+}
+
+public sealed class MemoryQueueTimeProviderTests
+{
+    [Fact]
+    public async Task Direct_push_fills_missing_timestamps_from_the_injected_time_provider()
+    {
+        var now = new DateTimeOffset(2025, 1, 2, 3, 4, 5, TimeSpan.Zero);
+        var timeProvider = new FakeTimeProvider(now);
+        var driver = new MemoryQueueDriver("clock-" + Guid.NewGuid().ToString("N"), timeProvider);
+        var message = new QueuedMessage { Queue = "timestamps", JobType = "test", Payload = "{}" };
+
+        await driver.PushAsync(message);
+
+        message.CreatedAt.Should().Be(now);
+        message.AvailableAt.Should().Be(now);
+    }
+
+    [Fact]
+    public async Task Delayed_message_becomes_available_when_the_injected_clock_advances()
+    {
+        var timeProvider = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var driver = new MemoryQueueDriver("clock-" + Guid.NewGuid().ToString("N"), timeProvider);
+        var queue = "delayed";
+        var message = new QueuedMessage
+        {
+            Queue = queue,
+            JobType = "test",
+            Payload = "{}",
+            AvailableAt = timeProvider.GetUtcNow() + TimeSpan.FromSeconds(5),
+        };
+        await driver.PushAsync(message);
+
+        (await driver.PopAsync(queue)).Should().BeNull();
+        timeProvider.Advance(TimeSpan.FromSeconds(5));
+
+        (await driver.PopAsync(queue)).Should().BeSameAs(message);
+    }
+
+    [Fact]
+    public async Task Queue_registration_uses_a_host_supplied_time_provider()
+    {
+        var timeProvider = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["NaravelQueue:Stores:clock:Driver"] = "memory",
+            })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(timeProvider);
+        services.AddQueue(configuration).AddMemoryDriver(configuration);
+        using var provider = services.BuildServiceProvider();
+        var driver = provider.GetRequiredService<QueueManager>().Connection("clock");
+        var queue = "di-delayed";
+        var message = new QueuedMessage
+        {
+            Queue = queue,
+            JobType = "test",
+            Payload = "{}",
+            AvailableAt = timeProvider.GetUtcNow() + TimeSpan.FromSeconds(5),
+        };
+        await driver.PushAsync(message);
+
+        (await driver.PopAsync(queue)).Should().BeNull();
+        timeProvider.Advance(TimeSpan.FromSeconds(5));
+
+        (await driver.PopAsync(queue)).Should().BeSameAs(message);
+    }
 }
 
 public sealed class FileQueueDriverContractTests : QueueDriverContractTests

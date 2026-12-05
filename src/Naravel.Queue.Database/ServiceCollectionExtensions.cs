@@ -28,8 +28,11 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddDatabaseFailedJobStore<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.NonPublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties)] TContext>(this IServiceCollection services)
         where TContext : DbContext
     {
+        services.TryAddSingleton(TimeProvider.System);
         services.Replace(ServiceDescriptor.Singleton<IFailedJobStore>(sp =>
-            new DatabaseFailedJobStore<TContext>(sp.GetRequiredService<IDbContextFactory<TContext>>())));
+            new DatabaseFailedJobStore<TContext>(
+                sp.GetRequiredService<IDbContextFactory<TContext>>(),
+                sp.GetRequiredService<TimeProvider>())));
         return services;
     }
 
@@ -71,6 +74,6 @@ public static class ServiceCollectionExtensions
                     $"The Database queue store '{store.Key}' has VisibilityTimeoutSeconds '{configured}', which is not greater than zero. " +
                     "Set it above the longest job; the default is 300.");
             var contextFactory = sp.GetRequiredService<IDbContextFactory<TContext>>();
-            return new DatabaseQueueDriver<TContext>(contextFactory, TimeSpan.FromSeconds(visibilitySeconds));
+            return new DatabaseQueueDriver<TContext>(contextFactory, TimeSpan.FromSeconds(visibilitySeconds), sp.GetRequiredService<TimeProvider>());
         }, sectionName);
 }

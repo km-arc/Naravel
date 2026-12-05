@@ -34,7 +34,7 @@ await db.SaveChangesAsync();                          // order and job commit to
 
 - The context must map `JobRecord` (`ConfigureQueueJobs`). The job is committed with whatever transaction `SaveChanges` uses, including an explicit `BeginTransactionAsync` and the EF adapter's shared connection.
 - `IUniqueJob` is **rejected** (`ArgumentException`): its gate lives in the cache and cannot join a database transaction. Chains and batches are not supported by this method.
-- `options.Connection` is ignored: the job is stored in this database; a worker must consume the `database` connection and the chosen queue.
+- At original approval, `options.Connection` was to be ignored because the job is stored in this database. This is superseded by the 2026-12-02 AD-015 A1 amendment below: the enqueuer's explicit named Database store identity is persisted, and conflicting per-job connection overrides are rejected.
 - Delivery stays at-least-once. This closes the lost-message and phantom-message rows above, not redelivery; jobs stay idempotent (`queue.md`).
 - Nothing changes for existing callers of `DispatchAsync`.
 
@@ -58,3 +58,7 @@ Tests on SQLite: committed together (job visible to the driver only after `SaveC
 The implementation currently builds the stored envelope through the ordinary `IJobMessageFactory`, which copies `Job.Connection`, `DispatchOptions.OnConnection` or the QueueManager default into `QueuedMessage.Connection`. This contradicts the Contract above that Connection is ignored for transactional enqueue. The persisted value is later used by chain continuation and FailedJobManager retry, so a transactional row can be consumed by a Database worker but route follow-up/retry work to a different backend.
 
 This gap is recorded as **DBQ-003** in the [Database queue review](../../audits/package-architecture/reports/09-Naravel.Queue.Database.md). The owner must choose how the enqueuer binds a transaction to the exact named Database queue connection under [AD-015](../../audits/package-architecture/OWNER-DECISIONS.md) before an implementation/API change is made. No corrective runtime change is authorized by this audit entry.
+
+## Owner-approved amendment — AD-015 A1 (2026-12-02)
+
+The connection name comes from the Database store configuration under `NaravelQueue:Stores`, the single source of truth, and is persisted in `QueuedMessage.Connection` so chain continuation and failed-job retry stay on the same backend. Remove separate connection overrides and default-store inference. Add `AddNaravelDatabaseEnqueuer(storeName)`; the no-argument registration uses the default only if it is a Database store and otherwise fails fast. Multiple Database stores require an explicit name. This API/behavior is approved in PDR-027 for R36.4; no additional PDR gate remains.

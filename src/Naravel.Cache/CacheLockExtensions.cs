@@ -19,26 +19,42 @@ public static class CacheLockExtensions
     }
 
     /// <summary>Waits for a lock, runs the callback, and releases it when the callback finishes.</summary>
+    /// <param name="cacheLock">The lock driver.</param>
+    /// <param name="name">The lock name.</param>
+    /// <param name="ttl">The lock lease duration.</param>
+    /// <param name="wait">The maximum time to wait for the lock.</param>
+    /// <param name="callback">The work to run while holding the lock.</param>
+    /// <param name="cancellationToken">Cancels waiting and the callback.</param>
+    /// <param name="timeProvider">The clock used for the wait; defaults to <see cref="TimeProvider.System"/>.</param>
     public static Task<bool> BlockAsync(
         this ICacheLock cacheLock,
         string name,
         TimeSpan ttl,
         TimeSpan wait,
         Func<Task> callback,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(callback);
-        return cacheLock.BlockAsync(name, ttl, wait, _ => callback(), cancellationToken);
+        return cacheLock.BlockAsync(name, ttl, wait, _ => callback(), cancellationToken, timeProvider);
     }
 
     /// <summary>Waits for a lock, runs the cancellable callback, and releases it when the callback finishes.</summary>
+    /// <param name="cacheLock">The lock driver.</param>
+    /// <param name="name">The lock name.</param>
+    /// <param name="ttl">The lock lease duration.</param>
+    /// <param name="wait">The maximum time to wait for the lock.</param>
+    /// <param name="callback">The cancellable work to run while holding the lock.</param>
+    /// <param name="cancellationToken">Cancels waiting and the callback.</param>
+    /// <param name="timeProvider">The clock used for the wait; defaults to <see cref="TimeProvider.System"/>.</param>
     public static async Task<bool> BlockAsync(
         this ICacheLock cacheLock,
         string name,
         TimeSpan ttl,
         TimeSpan wait,
         Func<CancellationToken, Task> callback,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(cacheLock);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -46,15 +62,16 @@ public static class CacheLockExtensions
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ttl, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThan(wait, TimeSpan.Zero);
 
-        var deadline = DateTime.UtcNow + wait;
+        var time = timeProvider ?? TimeProvider.System;
+        var started = time.GetTimestamp();
         string? token;
         do
         {
             cancellationToken.ThrowIfCancellationRequested();
             token = await cacheLock.AcquireAsync(name, ttl, cancellationToken).ConfigureAwait(false);
             if (token is not null) break;
-            if (DateTime.UtcNow >= deadline) return false;
-            await Task.Delay(TimeSpan.FromMilliseconds(150), cancellationToken).ConfigureAwait(false);
+            if (time.GetElapsedTime(started) >= wait) return false;
+            await Task.Delay(TimeSpan.FromMilliseconds(150), time, cancellationToken).ConfigureAwait(false);
         } while (true);
 
         try

@@ -30,14 +30,17 @@ namespace Naravel.Queue.Redis;
 /// </summary>
 public class RedisQueueDriver : IQueueDriver, IDisposable
 {
-    private readonly bool _ownsConnection;
-    private readonly IConnectionMultiplexer _mux;
+    private readonly Func<CancellationToken, Task<IConnectionMultiplexer>> _getMultiplexer;
+    private readonly IConnectionMultiplexer? _ownedMultiplexer;
+    private readonly int _databaseNumber;
+    private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _visibilityTimeout;
     /// <inheritdoc />
     public TimeSpan? VisibilityTimeout => _visibilityTimeout;
 
     /// <summary>Creates the driver.</summary>
     /// <param name="mux">The Redis connection.</param>
+    /// <param name="timeProvider">The clock used for queue availability and reservation timestamps.</param>
     /// <param name="visibilityTimeout">How long a popped message stays reserved before it can be reclaimed. It must be greater than zero: with zero or a negative value
     /// every reservation would count as expired at once, and a second worker could take a message while the first still runs it.</param>
     /// <param name="ownsConnection">
@@ -46,30 +49,48 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     /// </param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="visibilityTimeout"/> is zero or negative. No driver is created, so <paramref name="mux"/> is not
     /// disposed even when <paramref name="ownsConnection"/> is <see langword="true"/>; the caller still owns it.</exception>
-    public RedisQueueDriver(IConnectionMultiplexer mux, TimeSpan visibilityTimeout, bool ownsConnection = false)
+    public RedisQueueDriver(IConnectionMultiplexer mux, TimeSpan visibilityTimeout, bool ownsConnection = false, TimeProvider? timeProvider = null)
     {
         if (visibilityTimeout <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(
                 nameof(visibilityTimeout), visibilityTimeout, "The visibility timeout must be greater than zero.");
 
-        _ownsConnection = ownsConnection;
-        _mux = mux;
+        _ownedMultiplexer = ownsConnection ? mux : null;
+        _getMultiplexer = _ => Task.FromResult(mux);
+        _databaseNumber = -1;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _visibilityTimeout = visibilityTimeout;
+    }
+
+    internal RedisQueueDriver(
+        Func<CancellationToken, Task<IConnectionMultiplexer>> getMultiplexer,
+        TimeSpan visibilityTimeout,
+        TimeProvider timeProvider)
+    {
+        if (visibilityTimeout <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(
+                nameof(visibilityTimeout), visibilityTimeout, "The visibility timeout must be greater than zero.");
+
+        ArgumentNullException.ThrowIfNull(getMultiplexer);
+        _getMultiplexer = getMultiplexer;
+        _databaseNumber = -1;
+        _timeProvider = timeProvider;
         _visibilityTimeout = visibilityTimeout;
     }
 
     /// <summary>Disposes the connection when the driver owns it; a borrowed connection is left to its owner.</summary>
     public void Dispose()
     {
-        if (_ownsConnection)
-        {
-            _mux.Dispose();
-        }
+        _ownedMultiplexer?.Dispose();
 
         GC.SuppressFinalize(this);
     }
 
-    private IDatabase Db => _mux.GetDatabase();
-    internal IConnectionMultiplexer Multiplexer => _mux;
+    internal Task<IConnectionMultiplexer> GetMultiplexerAsync(CancellationToken cancellationToken = default) =>
+        _getMultiplexer(cancellationToken);
+
+    private async Task<IDatabase> GetDatabaseAsync(CancellationToken cancellationToken) =>
+        (await _getMultiplexer(cancellationToken).ConfigureAwait(false)).GetDatabase(_databaseNumber);
 
     private static string MessagesKey(string q) => $"netqueue:{q}:messages";
     private static string DelayedKey(string q) => $"netqueue:{q}:delayed";
@@ -182,8 +203,12 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     public async Task PushAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var db = Db;
-        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var now = _timeProvider.GetUtcNow();
+        if (message.CreatedAt == default) message.CreatedAt = now;
+        if (message.AvailableAt == default) message.AvailableAt = now;
+
+        var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        var nowMs = now.ToUnixTimeMilliseconds();
         await db.ScriptEvaluateAsync(PushScript,
             [MessagesKey(message.Queue), DelayedKey(message.Queue), ReadyKey(message.Queue, message.Priority)],
             [message.Id, QueueEnvelopeJson.Serialize(message), message.AvailableAt.ToUnixTimeMilliseconds(), nowMs]);
@@ -193,13 +218,14 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     public async Task<QueuedMessage?> PopAsync(string queue, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var db = Db;
-        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        var now = _timeProvider.GetUtcNow();
+        var nowMs = now.ToUnixTimeMilliseconds();
         var result = await db.ScriptEvaluateAsync(PopScript,
             [MessagesKey(queue), DelayedKey(queue), ReservedKey(queue),
                 ReadyKey(queue, 9), ReadyKey(queue, 8), ReadyKey(queue, 7), ReadyKey(queue, 6), ReadyKey(queue, 5),
                 ReadyKey(queue, 4), ReadyKey(queue, 3), ReadyKey(queue, 2), ReadyKey(queue, 1), ReadyKey(queue, 0)],
-            [nowMs, (DateTimeOffset.UtcNow + _visibilityTimeout).ToUnixTimeMilliseconds(), DateTimeOffset.UtcNow.ToString("O"),
+            [nowMs, (now + _visibilityTimeout).ToUnixTimeMilliseconds(), now.ToString("O"),
                 Guid.NewGuid().ToString("N")]);
         if (result.IsNull) return null;
         return QueueEnvelopeJson.Deserialize((string)result!);
@@ -209,7 +235,7 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     public async Task AckAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var db = Db;
+        var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         await db.ScriptEvaluateAsync(AckScript,
             [ReservedKey(message.Queue), MessagesKey(message.Queue)], [message.Id, message.ReservationId ?? string.Empty]);
     }
@@ -218,10 +244,11 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     public async Task ReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var db = Db;
+        var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         message.ReservedAt = null;
-        message.AvailableAt = DateTimeOffset.UtcNow + delay;
-        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var now = _timeProvider.GetUtcNow();
+        message.AvailableAt = now + delay;
+        var nowMs = now.ToUnixTimeMilliseconds();
         var (reservationId, envelope) = SerializeWithoutReservation(message);
         await db.ScriptEvaluateAsync(ReleaseScript,
             [ReservedKey(message.Queue), MessagesKey(message.Queue), DelayedKey(message.Queue), ReadyKey(message.Queue, message.Priority)],
@@ -236,7 +263,7 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     public async Task<bool> TryFailAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var db = Db;
+        var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         var result = await db.ScriptEvaluateAsync(FailScript,
             [ReservedKey(message.Queue), MessagesKey(message.Queue)],
             [message.Id, message.ReservationId ?? string.Empty]);
@@ -264,7 +291,7 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     public async Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var db = Db;
+        var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         long total = 0;
         for (var p = 0; p <= 9; p++)
         {
@@ -303,7 +330,10 @@ public static class ServiceCollectionExtensions
             var connection = store["Connection"] is { Length: > 0 } name
                 ? redis.Connection(name)
                 : redis.FromConnectionString(store.GetRequired("ConnectionString"));
-            return new RedisQueueDriver(connection.Multiplexer, TimeSpan.FromSeconds(visibilitySeconds), ownsConnection: false);
+            return new RedisQueueDriver(
+                cancellationToken => redis.GetMultiplexerAsync(connection.Name, cancellationToken),
+                TimeSpan.FromSeconds(visibilitySeconds),
+                provider.GetRequiredService<TimeProvider>());
         }, sectionName);
     }
 }

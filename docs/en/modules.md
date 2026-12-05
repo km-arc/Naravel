@@ -122,7 +122,7 @@ Named, shared Redis connections: one StackExchange.Redis multiplexer per name (t
 
 ```csharp
 builder.Services.AddNaravelRedis(builder.Configuration);   // Redis:Default, Redis:Stores:<name>:ConnectionString
-var multiplexer = redis.Connection("main").Multiplexer;
+var multiplexer = await redis.Connection("main").GetMultiplexerAsync();
 ```
 
 ## Naravel.Notifications

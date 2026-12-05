@@ -1,7 +1,7 @@
+using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using System.Diagnostics;
 using System.Collections.Concurrent;
 using Naravel.Queue.Batching;
 using Naravel.Queue.Dispatch;
@@ -31,11 +31,12 @@ public class QueueWorkerService : BackgroundService
     private readonly IFailedJobStore _failedJobStore;
     private readonly IServiceProvider _rootProvider;
     private readonly ILogger<QueueWorkerService> _logger;
+    private readonly TimeProvider _timeProvider;
     private readonly ConcurrentDictionary<string, byte> _visibilityWarnings = new(StringComparer.OrdinalIgnoreCase);
-    private DateTimeOffset _startedAt;
+    private long _startedAt;
     private int _jobsClaimed;
 
-    /// <summary>Initializes a new instance of the <see cref="QueueWorkerService"/> class with its options and the queue, serialization, dispatch, batch and failed-job services it needs.</summary>
+    /// <summary>Initializes a new instance of the <see cref="QueueWorkerService"/> class with its options, queue services and clock.</summary>
     public QueueWorkerService(
         QueueWorkerOptions options,
         QueueManager manager,
@@ -44,7 +45,8 @@ public class QueueWorkerService : BackgroundService
         IBatchRepository batchRepository,
         IFailedJobStore failedJobStore,
         IServiceProvider rootProvider,
-        ILogger<QueueWorkerService> logger)
+        ILogger<QueueWorkerService> logger,
+        TimeProvider? timeProvider = null)
     {
         _options = options;
         _manager = manager;
@@ -54,6 +56,7 @@ public class QueueWorkerService : BackgroundService
         _failedJobStore = failedJobStore;
         _rootProvider = rootProvider;
         _logger = logger;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     /// <summary>
@@ -71,7 +74,7 @@ public class QueueWorkerService : BackgroundService
     /// <summary>Resumes pending batch callbacks, then runs <see cref="QueueWorkerOptions.Concurrency"/> polling loops until the host stops or a worker limit is reached.</summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _startedAt = DateTimeOffset.UtcNow;
+        _startedAt = _timeProvider.GetTimestamp();
         try
         {
             await _batchRepository.ResumePendingCallbacksAsync(stoppingToken);
@@ -117,7 +120,7 @@ public class QueueWorkerService : BackgroundService
             if (message == null)
             {
                 if (_options.StopWhenEmpty) break;
-                try { await Task.Delay(_options.Rest, stoppingToken); } catch (OperationCanceledException) { }
+                try { await Task.Delay(_options.Rest, _timeProvider, stoppingToken); } catch (OperationCanceledException) { }
                 continue;
             }
 
@@ -156,7 +159,7 @@ public class QueueWorkerService : BackgroundService
                 // an unhandled exception here would stop the whole host (BackgroundService default behaviour).
                 // ProcessCoreAsync has already handed the message back if it was still reserved.
                 _logger.LogError(ex, "Naravel.Queue: unexpected error while processing job {JobId}; the worker keeps running.", message.Id);
-                try { await Task.Delay(_options.Rest, stoppingToken); } catch (OperationCanceledException) { }
+                try { await Task.Delay(_options.Rest, _timeProvider, stoppingToken); } catch (OperationCanceledException) { }
             }
         }
     }
@@ -166,7 +169,7 @@ public class QueueWorkerService : BackgroundService
            IsRuntimeExpired();
 
     private bool IsRuntimeExpired()
-        => _options.MaxRuntime.HasValue && DateTimeOffset.UtcNow - _startedAt >= _options.MaxRuntime.Value;
+        => _options.MaxRuntime.HasValue && _timeProvider.GetElapsedTime(_startedAt) >= _options.MaxRuntime.Value;
 
     private async Task ProcessAsync(IQueueDriver driver, QueuedMessage message, CancellationToken stoppingToken)
     {
@@ -176,14 +179,14 @@ public class QueueWorkerService : BackgroundService
         using var activity = QueueTelemetry.ActivitySource.StartActivity("queue.process", ActivityKind.Consumer, parent);
         activity?.SetTag("messaging.destination.name", message.Queue);
         activity?.SetTag("naravel.queue.connection", message.Connection);
-        var startedAt = Stopwatch.GetTimestamp();
+        var startedAt = _timeProvider.GetTimestamp();
         try
         {
             await ProcessCoreAsync(driver, message, stoppingToken);
         }
         finally
         {
-            QueueTelemetry.ProcessingDuration.Record(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
+            QueueTelemetry.ProcessingDuration.Record(_timeProvider.GetElapsedTime(startedAt).TotalMilliseconds);
         }
     }
 

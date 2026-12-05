@@ -12,13 +12,15 @@ Memcached cache-store provider for Naravel.Cache. This package does not provide 
 | **Install** | `dotnet add package Naravel.Cache.Memcached` |
 | **Targets** | .NET 10 |
 | **Needs** | `Naravel.Cache`, which NuGet installs with it |
-| **Client** | `EnyimMemcachedCore`, one shared client for every Memcached store |
+| **Client** | Aerx 3.4.4, one shared client for every Memcached store in a service-provider root |
 
 ## What you get
 
 - **Memcached behind the same cache.** Name `"Driver": "memcached"` in a store, and the cache calls you already use read and write Memcached.
 - **Counters with a TTL.** `IncrementAsync` and `DecrementAsync`, plus an overload that sets the expiry when it creates the counter.
+- **Native asynchronous counter I/O.** Counter operations use the client's asynchronous commands directly; they do not wrap synchronous network calls in `Task.Run`.
 - **One client for every store.** All Memcached stores share one server pool, so they must list the same servers; registration throws otherwise, and changing the list needs a restart.
+- **Provider-owned wire format.** Integral values use invariant UTF-8 bytes; other values use `System.Text.Json` UTF-8 bytes. Existing entries written by 0.3.0 may not be readable; use a new key prefix or let them expire.
 
 ## Quick start
 
@@ -31,6 +33,8 @@ builder.Services.AddNaravelCache(builder.Configuration).AddNaravelMemcachedCache
 ```
 
 Inject `ICacheStore` as usual; it now reads and writes Memcached. Memcached cannot delete by prefix, so `FlushAsync` on a scope or on `Store()` throws `NotSupportedException` instead of clearing the cluster; invalidate a subset with tags. `MemcachedCacheStore.FlushAsync` called on the raw driver throws as well; nothing in this package clears the cluster. Memcached is not registered as a lock provider; use `Naravel.Cache.Redis` for distributed locks.
+
+This provider registers Naravel's `ICacheStore` only; it does not register `IDistributedCache`. Applications that directly depended on the old transitive Enyim package must add their own dependency or migrate to Aerx.
 
 ## Related packages
 

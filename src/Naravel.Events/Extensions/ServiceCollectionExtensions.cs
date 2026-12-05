@@ -20,6 +20,7 @@ public static class NaravelEventsServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
+        services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<Naravel.Events.IEventDispatcher, Naravel.Events.EventDispatcher>();
         services.TryAddScoped<Naravel.Events.IEventListenerInvoker, DirectEventListenerInvoker>();
         return services;

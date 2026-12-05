@@ -37,7 +37,7 @@ public static class SchedulingServiceCollectionExtensions
         services.AddSingleton(schedule);
         services.AddSingleton(provider => new Scheduler(
             provider.GetRequiredService<Schedule>(),
-            provider.GetService<ICacheLock>() ?? new MemoryLock("schedule"),
+            provider.GetService<ICacheLock>() ?? new MemoryLock("schedule", provider.GetRequiredService<TimeProvider>()),
             provider,
             provider.GetRequiredService<IOptions<SchedulingOptions>>().Value,
             provider.GetRequiredService<TimeProvider>(),

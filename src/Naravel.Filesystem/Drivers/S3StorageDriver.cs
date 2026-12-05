@@ -9,20 +9,22 @@ public sealed class S3StorageDriver : IStorageDriver, IDisposable
     private readonly IAmazonS3 _s3Client;
     private readonly string _bucketName;
     private readonly string _serviceUrl;
+    private readonly TimeProvider _timeProvider;
 
-    /// <summary>Creates a driver that talks to an S3-compatible bucket using the given credentials, optional custom endpoint and optional region.</summary>
-    public S3StorageDriver(string key, string secret, string bucket, string? endpoint, string? region = null)
-        : this(new AmazonS3Client(key, secret, CreateConfig(endpoint, region)), bucket, endpoint ?? "https://s3.amazonaws.com")
+    /// <summary>Creates a driver that talks to an S3-compatible bucket using the given credentials, clock, optional custom endpoint and optional region.</summary>
+    public S3StorageDriver(string key, string secret, string bucket, string? endpoint, string? region = null, TimeProvider? timeProvider = null)
+        : this(new AmazonS3Client(key, secret, CreateConfig(endpoint, region)), bucket, endpoint ?? "https://s3.amazonaws.com", timeProvider)
     {
     }
 
-    internal S3StorageDriver(IAmazonS3 s3Client, string bucket, string serviceUrl = "https://s3.amazonaws.com")
+    internal S3StorageDriver(IAmazonS3 s3Client, string bucket, string serviceUrl = "https://s3.amazonaws.com", TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(s3Client);
         ArgumentException.ThrowIfNullOrWhiteSpace(bucket);
         ArgumentException.ThrowIfNullOrWhiteSpace(serviceUrl);
         _bucketName = bucket;
         _s3Client = s3Client;
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _serviceUrl = serviceUrl;
     }
 
@@ -150,7 +152,7 @@ public sealed class S3StorageDriver : IStorageDriver, IDisposable
             {
                 BucketName = _bucketName,
                 Key = path,
-                Expires = DateTime.UtcNow.Add(expiration.Value)
+                Expires = _timeProvider.GetUtcNow().UtcDateTime.Add(expiration.Value)
             };
             return Task.FromResult(_s3Client.GetPreSignedURL(request));
         }

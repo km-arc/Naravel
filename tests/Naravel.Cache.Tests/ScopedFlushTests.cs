@@ -1,4 +1,4 @@
-using Enyim.Caching;
+using Aer.Memcached.Client.Interfaces;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -262,11 +262,10 @@ public sealed class ScopedFlushMemcachedServerTests
             ["Cache:Stores:memcached:Driver"] = "memcached",
             ["Cache:Stores:memcached:Servers"] = Environment.GetEnvironmentVariable("NARAVEL_TEST_MEMCACHED")!,
         }).Build();
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration);
-        await using var provider = services.BuildServiceProvider();
-        var client = provider.GetRequiredService<IMemcachedClient>();
+        await using var host = await CacheProviderTestHost.StartAsync(services =>
+            services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration));
+        await host.WaitForMemcachedNodesAsync();
+        var client = host.Services.GetRequiredService<IMemcachedClient>();
         var raw = new MemcachedCacheStore("raw", client, "naravel-test:" + Guid.NewGuid().ToString("N"));
         var neighbour = new MemcachedCacheStore("neighbour", client, "naravel-test:" + Guid.NewGuid().ToString("N"));
         await raw.SetAsync("k", "v", TimeSpan.FromMinutes(1));
@@ -289,11 +288,10 @@ public sealed class ScopedFlushMemcachedServerTests
             ["Cache:Stores:memcached:Driver"] = "memcached",
             ["Cache:Stores:memcached:Servers"] = Environment.GetEnvironmentVariable("NARAVEL_TEST_MEMCACHED")!,
         }).Build();
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration);
-        await using var provider = services.BuildServiceProvider();
-        var manager = provider.GetRequiredService<CacheManager>();
+        await using var host = await CacheProviderTestHost.StartAsync(services =>
+            services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration));
+        await host.WaitForMemcachedNodesAsync();
+        var manager = host.Services.GetRequiredService<CacheManager>();
         var a = manager.ForUser(1, "memcached");
         var b = manager.ForUser(2, "memcached");
         await a.SetAsync("k", "v", TimeSpan.FromMinutes(1));

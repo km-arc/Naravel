@@ -14,11 +14,10 @@ public sealed class RedisLock : ICacheLock, IRefreshableCacheLock, IForceReleasa
 
     // The expiry is set only while the key still holds the caller's token, so a lease that ended is not revived and a lock that another holder took is not touched.
     private const string RefreshScript = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end";
-    private readonly IConnectionMultiplexer _multiplexer;
-    private readonly IDatabase _database;
+    private readonly Func<CancellationToken, Task<IConnectionMultiplexer>> _getMultiplexer;
+    private readonly IConnectionMultiplexer? _ownedMultiplexer;
+    private readonly int _databaseNumber;
     private readonly string _keyPrefix;
-
-    private readonly bool _ownsConnection;
 
     /// <summary>Creates a Redis lock provider.</summary>
     /// <param name="multiplexer">The Redis connection.</param>
@@ -29,13 +28,28 @@ public sealed class RedisLock : ICacheLock, IRefreshableCacheLock, IForceReleasa
     /// </param>
     public RedisLock(IConnectionMultiplexer multiplexer, string prefix, int database = -1, bool ownsConnection = true)
     {
-        _ownsConnection = ownsConnection;
         ArgumentNullException.ThrowIfNull(multiplexer);
         ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
-        _multiplexer = multiplexer;
-        _database = multiplexer.GetDatabase(database);
+        _ownedMultiplexer = ownsConnection ? multiplexer : null;
+        _getMultiplexer = _ => Task.FromResult(multiplexer);
+        _databaseNumber = database;
         _keyPrefix = prefix.TrimEnd(':') + ":" + KeyNamespace;
     }
+
+    internal RedisLock(
+        Func<CancellationToken, Task<IConnectionMultiplexer>> getMultiplexer,
+        string prefix,
+        int database = -1)
+    {
+        ArgumentNullException.ThrowIfNull(getMultiplexer);
+        ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
+        _getMultiplexer = getMultiplexer;
+        _databaseNumber = database;
+        _keyPrefix = prefix.TrimEnd(':') + ":" + KeyNamespace;
+    }
+
+    private async Task<IDatabase> GetDatabaseAsync(CancellationToken cancellationToken) =>
+        (await _getMultiplexer(cancellationToken).ConfigureAwait(false)).GetDatabase(_databaseNumber);
 
     /// <inheritdoc />
     public async Task<string?> AcquireAsync(string name, TimeSpan ttl, CancellationToken cancellationToken = default)
@@ -43,8 +57,9 @@ public sealed class RedisLock : ICacheLock, IRefreshableCacheLock, IForceReleasa
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ttl, TimeSpan.Zero);
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         var token = Guid.NewGuid().ToString("N");
-        var acquired = await _database.StringSetAsync(_keyPrefix + name, token, ttl, When.NotExists).ConfigureAwait(false);
+        var acquired = await database.StringSetAsync(_keyPrefix + name, token, ttl, When.NotExists).ConfigureAwait(false);
         return acquired ? token : null;
     }
 
@@ -54,7 +69,8 @@ public sealed class RedisLock : ICacheLock, IRefreshableCacheLock, IForceReleasa
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
-        var result = (long)await _database.ScriptEvaluateAsync(ReleaseScript,
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        var result = (long)await database.ScriptEvaluateAsync(ReleaseScript,
             new RedisKey[] { _keyPrefix + name }, new RedisValue[] { token }).ConfigureAwait(false);
         return result == 1;
     }
@@ -66,8 +82,9 @@ public sealed class RedisLock : ICacheLock, IRefreshableCacheLock, IForceReleasa
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ttl, TimeSpan.Zero);
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         var milliseconds = Math.Max(1L, (long)Math.Ceiling(ttl.TotalMilliseconds));
-        var result = (long)await _database.ScriptEvaluateAsync(RefreshScript,
+        var result = (long)await database.ScriptEvaluateAsync(RefreshScript,
             new RedisKey[] { _keyPrefix + name }, new RedisValue[] { token, milliseconds }).ConfigureAwait(false);
         return result == 1;
     }
@@ -77,15 +94,13 @@ public sealed class RedisLock : ICacheLock, IRefreshableCacheLock, IForceReleasa
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        return await _database.KeyDeleteAsync(_keyPrefix + name).ConfigureAwait(false);
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        return await database.KeyDeleteAsync(_keyPrefix + name).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public void Dispose()
     {
-        if (_ownsConnection)
-        {
-            _multiplexer.Dispose();
-        }
+        _ownedMultiplexer?.Dispose();
     }
 }

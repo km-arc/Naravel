@@ -32,10 +32,10 @@ public class QueuedMessage
     public int Priority { get; set; } = 0;
 
     /// <summary>Time at which the message was created.</summary>
-    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset CreatedAt { get; set; }
 
     /// <summary>The job will not be handed out by PopAsync before this time (used for delayed dispatch and retries).</summary>
-    public DateTimeOffset AvailableAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset AvailableAt { get; set; }
 
     /// <summary>Set by a driver when a worker reserves the message. Null means "not currently being processed".</summary>
     public DateTimeOffset? ReservedAt { get; set; }

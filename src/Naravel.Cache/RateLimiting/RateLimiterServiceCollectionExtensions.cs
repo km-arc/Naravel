@@ -15,7 +15,8 @@ public static class RateLimiterServiceCollectionExtensions
         services.TryAddSingleton<IRateLimiter>(provider => new CacheRateLimiter(
             provider.GetRequiredService<Naravel.Cache.CacheManager>(),
             provider.GetRequiredService<Naravel.Cache.LockManager>(),
-            storeName));
+            storeName,
+            provider.GetRequiredService<TimeProvider>()));
         return services;
     }
 }

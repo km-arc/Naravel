@@ -3,7 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Naravel.Notifications;
 
-internal sealed class NotificationSender(IServiceProvider provider) : INotificationSender
+internal sealed class NotificationSender(IServiceProvider provider, TimeProvider timeProvider) : INotificationSender
 {
     public async Task SendAsync<TNotification>(object recipient, TNotification notification, IReadOnlyList<string> channels, CancellationToken cancellationToken = default)
     {
@@ -14,7 +14,7 @@ internal sealed class NotificationSender(IServiceProvider provider) : INotificat
         var resolved = Resolve<TNotification>(channels);
 
         using var activity = NotificationTelemetry.ActivitySource.StartActivity("notifications.send", ActivityKind.Internal);
-        var startedAt = Stopwatch.GetTimestamp();
+        var startedAt = timeProvider.GetTimestamp();
         var delivered = new List<string>(resolved.Length);
         try
         {
@@ -53,7 +53,7 @@ internal sealed class NotificationSender(IServiceProvider provider) : INotificat
         }
         finally
         {
-            NotificationTelemetry.DispatchDuration.Record(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
+            NotificationTelemetry.DispatchDuration.Record(timeProvider.GetElapsedTime(startedAt).TotalMilliseconds);
         }
     }
 

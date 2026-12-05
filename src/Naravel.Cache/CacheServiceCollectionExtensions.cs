@@ -21,15 +21,17 @@ public static class CacheServiceCollectionExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(sectionName);
 
         services.AddMemoryCache();
+        services.TryAddSingleton(TimeProvider.System);
         services.AddNaravelDriver<ICacheStore>("memory", provider => new MemoryCacheStore(
-            "memory", provider.GetRequiredService<IMemoryCache>()));
-        services.AddNaravelDriver<ICacheLock>("memory", _ => new MemoryLock("memory"));
+            "memory", provider.GetRequiredService<IMemoryCache>(), timeProvider: provider.GetRequiredService<TimeProvider>()));
+        services.AddNaravelDriver<ICacheLock>("memory", provider => new MemoryLock("memory", provider.GetRequiredService<TimeProvider>()));
         services.AddCacheDriver(configuration, "memory",
             (provider, store) => new MemoryCacheStore(
                 store.Key,
                 provider.GetRequiredService<IMemoryCache>(),
-                store["Prefix"] ?? store.Key),
-            (_, store) => new MemoryLock(store["LockPrefix"] ?? store["Prefix"] ?? store.Key),
+                store["Prefix"] ?? store.Key,
+                provider.GetRequiredService<TimeProvider>()),
+            (provider, store) => new MemoryLock(store["LockPrefix"] ?? store["Prefix"] ?? store.Key, provider.GetRequiredService<TimeProvider>()),
             sectionName);
 
         services.TryAddSingleton<ICacheStore>(provider => provider.GetRequiredService<CacheManager>().Store());

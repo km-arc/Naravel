@@ -16,10 +16,11 @@ Named, shared Redis connections for Naravel modules: one StackExchange.Redis mul
 
 ## What you get
 
-- **Named connections.** Each store under `Redis:Stores:<name>` is a `ConnectionString`; `Connection()` returns the default and `Connection("name")` another.
-- **The real StackExchange.Redis.** You get the `IConnectionMultiplexer`; commands are never wrapped.
+- **Named connections.** Each store under `Redis:Stores:<name>` is a `ConnectionString`; `Connection()` returns a lazy handle for the default and `Connection("name")` another.
+- **The real StackExchange.Redis.** `await connection.GetMultiplexerAsync(ct)` returns the `IConnectionMultiplexer`; commands are never wrapped.
 - **One owner.** One multiplexer per name, owned and disposed by one manager.
-- **Connection-string retention.** An implicit connection created from a raw string retains it in a factory closure for the registry entry's lifetime, including after a successful connection. It is not logged or used as the generated name. The owner deferred reducing this in-memory retention until after 0.3.0 (AD-007); see the changelog.
+- **Async initialization.** Configured stores warm at host startup by default. `ConnectOnStartup: false` defers connection until first async use; `FailFastOnStartup: true` makes warm-up failures fail host startup.
+- **Credential handling.** Configured connection strings are read from `IOptionsMonitor` when opening. `FromConnectionString` retains parsed options, not the raw input string instance. The multiplexer and configuration providers still hold credentials in process memory.
 
 ## Quick start
 
@@ -34,7 +35,8 @@ builder.Services.AddNaravelRedis(builder.Configuration);
 
 app.MapPost("/visits", async (RedisManager redis) =>
 {
-    var db = redis.Connection().Multiplexer.GetDatabase();   // the real StackExchange.Redis IDatabase
+    var multiplexer = await redis.Connection().GetMultiplexerAsync();
+    var db = multiplexer.GetDatabase();   // the real StackExchange.Redis IDatabase
     return Results.Ok(new { count = await db.StringIncrementAsync("visits") });
 });
 ```

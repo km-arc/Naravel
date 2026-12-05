@@ -4,16 +4,17 @@ using System.Runtime.CompilerServices;
 namespace Naravel.Database;
 
 /// <summary>Wraps one command with an activity, metrics and the registered <see cref="IQueryListener"/>s.</summary>
-internal sealed class QueryObserver(IEnumerable<IQueryListener> listeners)
+internal sealed class QueryObserver(IEnumerable<IQueryListener> listeners, TimeProvider timeProvider)
 {
     private readonly IQueryListener[] _listeners = listeners.ToArray();
+    private readonly TimeProvider _timeProvider = timeProvider;
 
-    public static QueryObserver None { get; } = new([]);
+    public static QueryObserver None { get; } = new([], TimeProvider.System);
 
     public async Task<T> ObserveAsync<T>(string connection, QueryOperation operation, string sql, IReadOnlyList<object?> bindings, Func<Task<T>> action)
     {
         var operationName = operation.ToString().ToLowerInvariant();
-        var started = Stopwatch.GetTimestamp();
+        var started = _timeProvider.GetTimestamp();
         using var activity = DatabaseTelemetry.ActivitySource.StartActivity("naravel.database.query");
         activity?.SetTag("naravel.database.connection", connection);
         activity?.SetTag("naravel.database.operation", operationName);
@@ -31,7 +32,7 @@ internal sealed class QueryObserver(IEnumerable<IQueryListener> listeners)
         }
         finally
         {
-            var elapsed = Stopwatch.GetElapsedTime(started);
+            var elapsed = _timeProvider.GetElapsedTime(started);
             var tags = new TagList { { "connection", connection }, { "operation", operationName } };
             DatabaseTelemetry.Queries.Add(1, tags);
             DatabaseTelemetry.Duration.Record(elapsed.TotalMilliseconds, tags);
@@ -47,7 +48,7 @@ internal sealed class QueryObserver(IEnumerable<IQueryListener> listeners)
     public async IAsyncEnumerable<T> ObserveStreamAsync<T>(string connection, QueryOperation operation, string sql, IReadOnlyList<object?> bindings, Func<IAsyncEnumerable<T>> source, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var operationName = operation.ToString().ToLowerInvariant();
-        var started = Stopwatch.GetTimestamp();
+        var started = _timeProvider.GetTimestamp();
         using var activity = DatabaseTelemetry.ActivitySource.StartActivity("naravel.database.query");
         activity?.SetTag("naravel.database.connection", connection);
         activity?.SetTag("naravel.database.operation", operationName);
@@ -76,7 +77,7 @@ internal sealed class QueryObserver(IEnumerable<IQueryListener> listeners)
         }
         finally
         {
-            var elapsed = Stopwatch.GetElapsedTime(started);
+            var elapsed = _timeProvider.GetElapsedTime(started);
             var tags = new TagList { { "connection", connection }, { "operation", operationName } };
             DatabaseTelemetry.Queries.Add(1, tags);
             DatabaseTelemetry.Duration.Record(elapsed.TotalMilliseconds, tags);

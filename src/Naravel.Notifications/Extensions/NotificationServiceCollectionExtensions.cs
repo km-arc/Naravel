@@ -19,6 +19,7 @@ public static class NotificationServiceCollectionExtensions
     public static IServiceCollection AddNaravelNotifications(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+        services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<INotificationSender, NotificationSender>();
         return services;
     }

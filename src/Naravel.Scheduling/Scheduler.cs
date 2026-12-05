@@ -108,7 +108,7 @@ public sealed class Scheduler
 
     private async Task RunAsync(ScheduledTask task, DateTimeOffset minute, CancellationToken cancellationToken)
     {
-        var started = Stopwatch.GetTimestamp();
+        var started = _time.GetTimestamp();
         using var activity = SchedulingTelemetry.ActivitySource.StartActivity("naravel.scheduling.task");
         activity?.SetTag("task", task.Name);
         CacheLockLease? lease = null;
@@ -187,7 +187,7 @@ public sealed class Scheduler
 
             var tags = new KeyValuePair<string, object?>[] { new("task", task.Name), new("outcome", outcome) };
             SchedulingTelemetry.Runs.Add(1, tags);
-            SchedulingTelemetry.Duration.Record(Stopwatch.GetElapsedTime(started).TotalMilliseconds, tags);
+            SchedulingTelemetry.Duration.Record(_time.GetElapsedTime(started).TotalMilliseconds, tags);
             activity?.SetTag("outcome", outcome);
             _observer?.Invoke(task.Name, outcome);
         }

@@ -4,7 +4,6 @@ Naravel.Events.EventDispatchContext.EventDispatchContext() -> void
 Naravel.Events.EventDispatchContext.Stop() -> void
 Naravel.Events.EventDispatchContext.StopPropagation.get -> bool
 Naravel.Events.EventDispatcher
-Naravel.Events.EventDispatcher.EventDispatcher(System.IServiceProvider! provider, Naravel.Events.IEventListenerInvoker! listenerInvoker) -> void
 Naravel.Events.EventDispatcher.DispatchAsync<TEvent>(TEvent evt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Naravel.Events.EventDispatcher.Listen<TEvent>(System.Func<TEvent, Naravel.Events.EventDispatchContext!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! listener) -> System.IDisposable!
 Naravel.Events.IEventDispatcher

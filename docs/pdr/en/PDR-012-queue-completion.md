@@ -86,7 +86,7 @@ b. **IMPLEMENTED (D-13, R07.T03).** `QueueWorkerService.StartAsync` throws befor
 c. **IMPLEMENTED.** Trace fields are nullable/additive, and the worker restores trace context. `Old_chain_envelope_without_connection_continues_on_the_worker_connection` processes an envelope serialized without nullable fields, including the trace fields; it does not explicitly assert their absence. Evidence: `src/Naravel.Queue/Drivers/QueuedMessage.cs:49`, `src/Naravel.Queue/Drivers/QueuedMessage.cs:52`, `src/Naravel.Queue/Worker/QueueWorkerService.cs:157`, `tests/Naravel.Queue.Tests/WorkerTests.cs:229`.
 d. **IMPLEMENTED for SQLite Development/Test; production provider DDL remains consumer-managed.** `src/Naravel.Queue.Database/Schema/sqlite.sql` is embedded and shipped as a plain file; `QueueSchema.SqliteScript` exposes it and `EnsureSqliteSchemaAsync` applies it only in Development/Test/Testing. `docs/en/queue.md` documents EF Core migrations as the production path for all providers and documents the UTC-ticks converter needed by the SQLite script. No SQL Server, PostgreSQL or MySQL scripts are shipped, and the owner decided on 2026-11-22 (AD-016, option A) that they are not part of the accepted deliverable: "SQL scripts" in the approval above means the SQLite script and the opt-in development/test helper, and production schema for every provider stays with the application's own EF Core migrations. Evidence: `src/Naravel.Queue.Database/QueueSchema.cs`, `src/Naravel.Queue.Database/Schema/sqlite.sql`, `tests/Naravel.Queue.Providers.Tests/DatabaseSchemaTests.cs`.
 e. **IMPLEMENTED (D-21, R17).** Kafka `PopAsync` calls `IConsumer.Consume(TimeSpan.Zero)` and awaits a short cancellable delay between polls; an idle poll does not block a worker thread. The roadmap audit records D-21 closed, and `docs/en/queue.md` documents the non-blocking 20 ms polling interval and cancellation behavior. Evidence: `src/Naravel.Queue.Kafka/KafkaQueueDriver.cs`, `tests/Naravel.Queue.Providers.Tests/QueueProviderContractTests.cs`, `roadmap/AUDIT.md` D-21.
-f. **IMPLEMENTED package bump; indirect behavior coverage exists through Enyim.** The current central pin is `MessagePack` 3.1.12 with `EnyimMemcachedCore` 3.5.2 (D-65). Naravel does not expose MessagePack as its own serialization API; the Memcached provider uses Enyim's transcoder. `MemcachedSerializerRoundTripTests` exercises that transcoder against a real Memcached service for common CLR types and objects. This is indirect Enyim integration coverage, not a direct MessagePack API test. Evidence: `Directory.Packages.props`, `roadmap/AUDIT.md` D-65, `tests/Naravel.Cache.Tests/CacheStoreContractTests.cs` (Memcached serializer round-trip tests).
+f. **Historical package fix; provider client replaced for 0.4.0.** The 0.3.0 train pinned `MessagePack` 3.1.12 with `EnyimMemcachedCore` 3.5.2 to address D-65. Naravel does not expose MessagePack as its own serialization API; the Memcached provider uses its client's transcoder. R36.1 replaces that client with `VIEApps.Enyim.Caching` 10.10.2609.2, whose transcoder uses `MsgPack.Cli`; the direct `MessagePack` pin is no longer needed. `MemcachedSerializerRoundTripTests` continues to exercise the provider transcoder against a real Memcached service for common CLR types and objects. This is indirect client integration coverage, not a direct serializer-library API test. Evidence: `Directory.Packages.props`, `roadmap/AUDIT.md` D-65, `tests/Naravel.Cache.Tests/CacheStoreContractTests.cs` (Memcached serializer round-trip tests), and the R36.1 dependency decision in PDR-027.
 
 
 ## Architecture review veto — 2026-11-08 (post-Revert revalidation)
@@ -96,9 +96,24 @@ The 2026-10-06 approval remains historical and does not waive **AV-009**: `Batch
 The following behavior clarifications are still open and are not silently decided by this review:
 - AD-010: failed-job retry for a member of a terminal batch (independent retry vs reopening original batch accounting).
 - AD-011: empty batch behavior.
-- AD-012: a shared `TimeProvider` injection boundary for Queue runtime/provider clocks.
 
 These are recorded in [OWNER-DECISIONS.md](../../audits/package-architecture/OWNER-DECISIONS.md). No implementation or public API change is authorized by this audit entry.
+
+## Owner-approved amendment — AD-009 A1 (2026-12-02)
+
+Persist batch/member `Dispatching` state before dispatch, use deterministic member IDs, and mark the batch dispatched after publication. If partial failure occurs, throw `PartialBatchDispatchException` with the batch identity and member dispatch states. Add an idempotent reconciler and `ReconcileAsync(batchId)` so every member is published or terminally accounted for. Do not claim atomic publication across arbitrary drivers. The final API and 0.4.0 compatibility change are approved in PDR-027; no additional PDR gate remains. Never include payloads or secrets in diagnostics.
+
+## Owner-approved amendment — AD-012 (2026-12-02)
+
+Register a shared `TimeProvider` through `AddQueue`, respecting a host-provided instance and defaulting to `TimeProvider.System`. Inject it into Queue runtime and provider operations for UTC timestamps, deadlines and delays. Use `GetUtcNow()` for wall-clock timestamps and monotonic timestamps for elapsed time; keep public constructors compatible and add only separately approved overloads where direct construction needs a deterministic test seam. Use controllable-clock tests for retry timing, worker maximum runtime, Kafka polling and provider delay boundaries. This is assigned to R36.1; no runtime behavior changes in this PDR amendment.
+
+## Owner-approved amendment — FILE-005 (2026-12-02)
+
+Before quarantine is added, producer writes must use a same-volume temporary file followed by `File.Move`. Then move corrupt/null pending or reserved files into `{queue}/quarantine/` with collision-safe names. A partially written file must not be quarantined, and one corrupt reserved file must not stop reclaim. Add safe warnings, a counter metric, configurable size cap/retention, no rescanning, and operator list/requeue/purge APIs. Never expose payloads or secrets. Assigned to R36.4.
+
+## Owner-approved amendment — RQM-002 (2026-12-02)
+
+Add `GetSizesAsync` with Ready, Delayed and nullable Reserved counts where a driver cannot report reservations. `SizeAsync` means Ready + Delayed for every driver. RabbitMQ remains an approximate, non-atomic snapshot. Add shared contract and RabbitMQ-backed tests. This API and behavior change are assigned to R36.4 and approved in PDR-027.
 
 
 ## Architecture review veto — Naravel.Queue.Memory (2026-11-08)

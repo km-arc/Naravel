@@ -1,1 +1,3 @@
 #nullable enable
+Naravel.Queue.RabbitMQ.RabbitMqQueueDriver.RabbitMqQueueDriver(string! hostName, int port, string? userName, string? password, string? virtualHost, System.TimeProvider? timeProvider = null) -> void
+Naravel.Queue.RabbitMQ.RabbitMqQueueDriver.RabbitMqQueueDriver(string! hostName, int port, string? userName, string? password, string? virtualHost, Naravel.Queue.RabbitMQ.RabbitMqQueueType queueType, int? deliveryLimit, System.TimeProvider? timeProvider = null) -> void

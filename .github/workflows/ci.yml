@@ -255,7 +255,7 @@ jobs:
       NARAVEL_TEST_REDIS: localhost:6379
       NARAVEL_TEST_RABBITMQ: amqp://naravel:naravel@localhost:5672/%2f
       NARAVEL_TEST_KAFKA: localhost:9092
-      NARAVEL_TEST_MEMCACHED: localhost:11211
+      NARAVEL_TEST_MEMCACHED: 127.0.0.1:11211
       NARAVEL_TEST_S3: "http://localhost:9090;naravel;naravel;naravel-test"
     steps:
       - name: Check out repository
@@ -279,9 +279,11 @@ jobs:
           fi
 
       - name: Build
+        id: build
         run: dotnet build Naravel.slnx -c Release --no-restore
 
       - name: Provider integration tests
+        if: always() && steps.build.outcome == 'success'
         run: >-
           dotnet test tests/Naravel.Queue.Providers.Tests/Naravel.Queue.Providers.Tests.csproj
           -c Release --no-build --no-restore
@@ -289,7 +291,17 @@ jobs:
           --results-directory TestResults/Providers/Queue
           --collect:"XPlat Code Coverage"
 
+      - name: Redis connection lifecycle integration tests
+        if: always() && steps.build.outcome == 'success'
+        run: >-
+          dotnet test tests/Naravel.Redis.Tests/Naravel.Redis.Tests.csproj
+          -c Release --no-build --no-restore
+          --filter "FullyQualifiedName~RedisLifecycleServiceTests"
+          --logger "trx;LogFileName=RedisLifecycle.trx"
+          --results-directory TestResults/Providers/RedisLifecycle
+
       - name: Cache provider integration tests
+        if: always() && steps.build.outcome == 'success'
         run: >-
           dotnet test tests/Naravel.Cache.Tests/Naravel.Cache.Tests.csproj
           -c Release --no-build --no-restore
@@ -298,6 +310,7 @@ jobs:
           --collect:"XPlat Code Coverage"
 
       - name: Queue coordination integration tests
+        if: always() && steps.build.outcome == 'success'
         run: >-
           dotnet test tests/Naravel.Queue.Coordination.Tests/Naravel.Queue.Coordination.Tests.csproj
           -c Release --no-build --no-restore
@@ -306,6 +319,7 @@ jobs:
           --collect:"XPlat Code Coverage"
 
       - name: Scheduling integration tests
+        if: always() && steps.build.outcome == 'success'
         run: >-
           dotnet test tests/Naravel.Scheduling.Tests/Naravel.Scheduling.Tests.csproj
           -c Release --no-build --no-restore
@@ -314,6 +328,7 @@ jobs:
           --collect:"XPlat Code Coverage"
 
       - name: Shared route throttle on Redis
+        if: always() && steps.build.outcome == 'success'
         run: >-
           dotnet test tests/Naravel.Routing.Cache.Tests/Naravel.Routing.Cache.Tests.csproj
           -c Release --no-build --no-restore
@@ -323,6 +338,7 @@ jobs:
           --collect:"XPlat Code Coverage"
 
       - name: S3 storage integration tests
+        if: always() && steps.build.outcome == 'success'
         run: >-
           dotnet test tests/Naravel.Filesystem.Tests/Naravel.Filesystem.Tests.csproj
           -c Release --no-build --no-restore
@@ -332,6 +348,7 @@ jobs:
           --collect:"XPlat Code Coverage"
 
       - name: Broadcasting presence on Redis
+        if: always() && steps.build.outcome == 'success'
         run: >-
           dotnet test tests/Naravel.Broadcasting.Tests/Naravel.Broadcasting.Tests.csproj
           -c Release --no-build --no-restore

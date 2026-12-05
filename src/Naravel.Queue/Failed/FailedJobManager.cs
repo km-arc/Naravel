@@ -16,12 +16,17 @@ public sealed class FailedJobManager
 {
     private readonly IFailedJobStore _store;
     private readonly QueueManager _queues;
+    private readonly TimeProvider _timeProvider;
 
     /// <summary>Initializes a new instance of the <see cref="FailedJobManager"/> class.</summary>
-    public FailedJobManager(IFailedJobStore store, QueueManager queues)
+    /// <param name="store">The failed-job store.</param>
+    /// <param name="queues">The queue manager.</param>
+    /// <param name="timeProvider">The clock used when retrying failed jobs.</param>
+    public FailedJobManager(IFailedJobStore store, QueueManager queues, TimeProvider? timeProvider = null)
     {
         _store = store;
         _queues = queues;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     /// <summary>Lists the recorded failed messages.</summary>
@@ -83,7 +88,7 @@ public sealed class FailedJobManager
         message.ReservedAt = null;
         message.ReservationId = null;
         message.BatchId = null;
-        message.AvailableAt = DateTimeOffset.UtcNow;
+        message.AvailableAt = _timeProvider.GetUtcNow();
 
         await _queues.Connection(message.Connection).PushAsync(message, cancellationToken);
         await _store.ForgetAsync(failedMessage.Id, cancellationToken);

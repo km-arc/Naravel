@@ -20,10 +20,16 @@ public class MemoryQueueDriver : IQueueDriver
     private static readonly ConcurrentDictionary<string, QueuedMessage> Failed = new();
 
     private readonly string _connectionName;
+    private readonly TimeProvider _timeProvider;
 
     /// <summary>Creates an in-process driver whose state is private to this instance.</summary>
     /// <param name="connectionName">The configured store name this driver serves.</param>
-    public MemoryQueueDriver(string connectionName) => _connectionName = connectionName;
+    /// <param name="timeProvider">The clock used for delayed jobs and reservation timestamps.</param>
+    public MemoryQueueDriver(string connectionName, TimeProvider? timeProvider = null)
+    {
+        _connectionName = connectionName;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+    }
 
     private string Key(string queue) => $"{_connectionName}::{queue}";
     private List<QueuedMessage> GetQueue(string queue) => Queues.GetOrAdd(Key(queue), _ => new List<QueuedMessage>());
@@ -32,6 +38,10 @@ public class MemoryQueueDriver : IQueueDriver
     /// <inheritdoc />
     public Task PushAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
+        var now = _timeProvider.GetUtcNow();
+        if (message.CreatedAt == default) message.CreatedAt = now;
+        if (message.AvailableAt == default) message.AvailableAt = now;
+
         lock (GetLock(message.Queue)) { GetQueue(message.Queue).Add(message); }
         return Task.CompletedTask;
     }
@@ -39,7 +49,7 @@ public class MemoryQueueDriver : IQueueDriver
     /// <inheritdoc />
     public Task<QueuedMessage?> PopAsync(string queue, CancellationToken cancellationToken = default)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = _timeProvider.GetUtcNow();
         lock (GetLock(queue))
         {
             var candidate = GetQueue(queue)
@@ -70,7 +80,7 @@ public class MemoryQueueDriver : IQueueDriver
             existing.Attempts = message.Attempts;
             existing.Error = message.Error;
             existing.ReservedAt = null;
-            existing.AvailableAt = DateTimeOffset.UtcNow + delay;
+            existing.AvailableAt = _timeProvider.GetUtcNow() + delay;
         }
         return Task.CompletedTask;
     }
@@ -98,5 +108,5 @@ public static class ServiceCollectionExtensions
     /// No settings are read beyond the store's own name (used to keep each store's state separate).
     /// </summary>
     public static IServiceCollection AddMemoryDriver(this IServiceCollection services, IConfiguration configuration, string sectionName = "NaravelQueue")
-        => services.AddQueueDriver(configuration, "memory", (_, store) => new MemoryQueueDriver(store.Key), sectionName);
+        => services.AddQueueDriver(configuration, "memory", (provider, store) => new MemoryQueueDriver(store.Key, provider.GetRequiredService<TimeProvider>()), sectionName);
 }

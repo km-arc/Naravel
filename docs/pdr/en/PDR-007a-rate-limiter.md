@@ -59,3 +59,7 @@ Owner approved this proposal on 2026-10-06. The Cache-lock-based fixed-window sc
 ## Update of 2026-11-22
 
 Owner decision AD-002 (see [OWNER-DECISIONS.md](../../audits/package-architecture/OWNER-DECISIONS.md)) replaced the lock in `CacheRateLimiter` with one atomic `IncrementAsync(key, 1, window)` per attempt on the selected store. That call is part of the existing Cache store contract, so this is not the provider-specific fast path that alternative 3 rejects. The approved fixed-window semantics, the burst of up to 2x the limit across adjacent windows and the scope (any Cache store) are unchanged. The wording above about one lock (alternative 4) and about the lock guarantees of a provider describes the design as it was approved on 2026-10-06.
+
+## Owner-approved amendment — AV-007 (2026-12-02)
+
+The raw `limiter` method argument is caller-controlled and must not be copied into metric or Activity dimensions. Telemetry may identify a policy only through registered policies; every other name maps to the constant `unregistered`. PDR-027 approves the bounded Cache/Lock telemetry contract for R36.2. No limiter API change is required by this decision.

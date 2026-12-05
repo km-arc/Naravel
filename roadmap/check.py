@@ -286,6 +286,24 @@ def main() -> int:
                 for d in deps:
                     if sid in pos and d in pos and pos[d] > pos[sid]:
                         errors.append(f"Default order puts {sid} before its dependency {d}")
+            if not next_is_none:
+                expected_next = next(
+                    (
+                        sid
+                        for sid in order
+                        if sid in rows
+                        and not rows[sid][1].startswith(("DONE", "DECLINED"))
+                        and all(
+                            dependency in rows and rows[dependency][1].startswith(("DONE", "DECLINED"))
+                            for dependency in rows[sid][0]
+                        )
+                    ),
+                    None,
+                )
+                if next_id != expected_next:
+                    errors.append(
+                        f"NEXT={next_id} must point to the first ready stage in Default order ({expected_next})"
+                    )
 
     for od in range(1, 10):
         if f"OD-0{od}" not in roadmap:

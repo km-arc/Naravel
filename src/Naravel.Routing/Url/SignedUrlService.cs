@@ -14,9 +14,13 @@ internal sealed class SignedUrlService
     private const string SignatureKey = "signature";
     private const string ExpirationKey = "expires";
     private readonly IDataProtector _protector;
+    private readonly TimeProvider _timeProvider;
 
-    public SignedUrlService(IDataProtectionProvider provider) =>
+    public SignedUrlService(IDataProtectionProvider provider, TimeProvider timeProvider)
+    {
         _protector = provider.CreateProtector("Naravel.Routing.SignedUrls.v1");
+        _timeProvider = timeProvider;
+    }
 
     public string Sign(string url, DateTimeOffset? expiresAt)
     {
@@ -47,7 +51,7 @@ internal sealed class SignedUrlService
         if (expirations.Count > 1) return false;
         if (expirations.Count == 1 &&
             (!long.TryParse(expirations[0], NumberStyles.None, CultureInfo.InvariantCulture, out var expiresAt) ||
-             DateTimeOffset.UtcNow.ToUnixTimeSeconds() >= expiresAt))
+             _timeProvider.GetUtcNow().ToUnixTimeSeconds() >= expiresAt))
         {
             return false;
         }

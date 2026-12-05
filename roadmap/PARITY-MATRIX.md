@@ -343,7 +343,7 @@ Disposition only; each real adoption still needs its PDR. `Native` = .NET alread
 ## R36.1 — Architecture hardening: foundations
 
 - Laravel surface: cache expiry and queue timing; this package establishes shared time and non-blocking Redis initialization.
-- Naravel: Cache/Queue `TimeProvider`, Redis lazy async connection initialization, and Redis secret-retention handling.
+- Naravel: Cache/Queue `TimeProvider`, Redis lazy async connection initialization and secret-retention handling, plus native async Memcached counter operations through the evaluated Aerx client.
 - Value: deterministic time behavior and no synchronous Redis connection work on async request paths.
 - Native baseline: `TimeProvider`, `Manager.DriverAsync` for cheap handle resolution, an async-lazy `IRedisConnection.GetMultiplexerAsync`, `IOptionsMonitor`, and StackExchange.Redis `ConnectAsync`.
 - Decision: [PDR-027](../docs/pdr/en/PDR-027-architecture-hardening.md).

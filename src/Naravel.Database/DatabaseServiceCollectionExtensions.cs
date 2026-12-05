@@ -24,13 +24,14 @@ public static class DatabaseServiceCollectionExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(sectionName);
 
         services.Configure<DatabaseOptions>(configuration.GetSection(sectionName));
+        services.TryAddSingleton(TimeProvider.System);
         services.AddNaravelManager<DatabaseManager, IDatabaseConnection, DatabaseOptions>();
         services.TryAddSingleton<IConnectionScope, PooledConnectionScope>();
         services.TryAddSingleton<IDatabase>(provider => new DatabaseService(
             provider.GetRequiredService<DatabaseManager>(),
             new AmbientConnectionScope(provider.GetRequiredService<IConnectionScope>(), provider.GetRequiredService<DatabaseManager>()),
             null,
-            new QueryObserver(provider.GetServices<IQueryListener>())));
+            new QueryObserver(provider.GetServices<IQueryListener>(), provider.GetRequiredService<TimeProvider>())));
         return services;
     }
 

@@ -4,6 +4,8 @@ Status: **Accepted 2026-10-04; implemented and verified 2026-10-05.** The owner 
 
 **Superseded for Memcached locking (2026-11-26):** the historical decision below to ship `MemcachedLock` is no longer current. Under owner-approved PDR-026 / AD-023, `Naravel.Cache.Memcached` is cache-only; its lock type and registration are removed because release is not atomic. This amendment supersedes only Memcached lock support; Memcached cache-store support remains. Fencing is not implemented, and lease-loss cancellation remains cooperative.
 
+**Superseded for the Memcached client and wire format (R36.1):** the original Enyim implementation details below are historical. Owner-approved PDR-027 replaces that client with Aerx 3.4.4, uses a provider-owned byte representation, and records the public API and registration changes.
+
 ## Context
 
 The approved source is [km-arc/LaravelCacheNet](https://github.com/km-arc/LaravelCacheNet). Its public scope includes cache values, `Remember`, per-user/per-tenant key scoping, tag-based invalidation and locks. It also contains a Queue implementation, but Naravel already has `Naravel.Queue`; that code must not be copied.
@@ -57,8 +59,8 @@ Example configuration:
 - Redis values use `System.Text.Json`; memory stores typed objects in process; Memcached passes typed values through Enyim's configured transcoder. Document serialization compatibility and expiration behavior per provider.
 - Memcached cannot flush a key prefix: `FlushAsync` clears the entire configured cluster. Document this destructive scope and direct callers to tag invalidation for scoped removal.
 - Named Memory stores default to their store name as a prefix so the shared `IMemoryCache` does not make their keys overlap.
-- Tag version keys are treated as version `0` until the first flush. Reads and writes do not initialize them, avoiding a race between concurrent first use; flush atomically increments the version.
-- For simplicity and connection-pool efficiency, all configured Memcached stores share one Enyim client and must use the same normalized server list. A different list is rejected at registration instead of silently merging clusters. Server topology changes require a host restart; ordinary store configuration values still reload through Foundation.
+- Current implementation: tag version keys are treated as version `0` until the first flush. Reads and writes do not initialize them; flush atomically increments the version. The 2026-12-02 AD-005 amendment below replaces this unbounded-counter lifecycle with expiring random generation tokens.
+- The original design shared one Enyim client across all configured Memcached stores and rejected differing normalized server lists. The owner-approved MCD-008 amendment below supersedes that topology constraint: each normalized topology gets an independent client group, while equal topologies may share.
 - A null Memcached TTL is passed as zero expiration (the Memcached protocol's no-expiry value), not silently capped at 30 days.
 - Enyim's current client exposes atomic increment/decrement only as synchronous methods. The provider may isolate these calls on the thread pool to preserve the async store contract; document that cancellation can prevent queued work but cannot interrupt a counter operation already in progress.
 - Async I/O APIs accept `CancellationToken`; do not introduce sync-over-async APIs.
@@ -83,7 +85,27 @@ The owner approved the PDR on 2026-10-04, including separate `CacheManager` and 
 
 ## Release disposition — AD-005
 
-On 2026-12-01 the owner deferred tag-version metadata reclamation until after 0.3.0; this does not block the 0.3.0 tag. The implementation remains unchanged: each flushed tag can leave a non-expiring version key, so metadata can accumulate; expiring it without a safe lifecycle could make older live tagged values reachable again. The technical reclamation design remains undecided.
+On 2026-12-01 the owner deferred tag-version metadata reclamation until after 0.3.0; this did not block the 0.3.0 tag. The implementation remained unchanged at release: each flushed tag could leave a non-expiring version key, so metadata can accumulate; expiring it without a safe lifecycle could make older live tagged values reachable again.
+
+## Owner-approved amendment — AD-005 (2026-12-02)
+
+The owner approves a positive additive `CacheOptions.MaxTaggedTtl` (`TimeSpan`), default 30 days. A tagged write without a TTL uses the cap; a TTL above it throws `ArgumentOutOfRangeException`. There is no 365-day maximum and no silent clamp. Tag versions are random GUID/ULID tokens, never counters. The version-key TTL is the current cap plus one day, refreshed on every tagged write using current options so reload applies to the next write. The behavior change is intentional: formerly unbounded tagged values now expire at the configured cap. Drivers unable to preserve the lifecycle reject tagged operations. This is R36.2; current code still uses non-expiring integer versions.
+
+## Owner-approved amendment — AD-006 (2026-12-02)
+
+Register a shared `TimeProvider` with Cache DI, defaulting to `TimeProvider.System`, and inject it into production Cache paths that calculate expiry, lease deadlines, waits or retry windows. Preserve current public constructors; any direct-construction clock seam must be an additive overload and separately approved. Use wall-clock UTC only for externally meaningful timestamps and monotonic timestamps for elapsed time. Tests must inject a controllable provider through DI and cover expiry/deadline boundaries without real sleeps. This is assigned to R36.1 and does not change current behavior.
+
+## Owner-approved amendment — MCD-003 (2026-12-02)
+
+Across all drivers, counters are non-negative, decrement floors at zero, and increment overflow throws explicitly; Redis decrement uses atomic Lua. Memcached must use native async counter operations if available. If the pinned client has no async API, evaluate true non-blocking alternatives, including replacing the dependency, and record the choice; do not keep synchronous network calls behind `Task.Run`. Negative stored values and failed/out-of-range mutations are explicit errors. A shared contract-test base proves the behavior. This is R36.2.
+
+## Owner-approved amendment — MCD-008 (2026-12-02)
+
+Use one Memcached client per normalized topology key, including sorted servers and authentication/protocol settings. Equal topologies share; different ones remain isolated. Use reference-counted ownership, exactly-once disposal and hot-reload-safe retirement. This is assigned to R36.2.
+
+## Owner-approved amendment — AV-007 / CCH-007 (2026-12-02)
+
+Provide one Meter and one ActivitySource for cache-store and lock operations, with tags limited to store name, operation and result. Never include keys, values, subjects, tokens or secrets. Limiter telemetry uses registered policy names; every other caller-provided name maps to the constant `unregistered`. A listener test with 1,000 distinct unregistered names must produce one series. This is assigned to R36.2.
 
 
 ## Architecture review veto — 2026-11-08 (post-Revert revalidation)

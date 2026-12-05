@@ -4,7 +4,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 
 ## [Unreleased]
 
-_Nothing yet._
+### BREAKING CHANGES
+
+- **Redis connections:** remove `IRedisConnection.Multiplexer`; implementers must now provide `GetMultiplexerAsync(CancellationToken)` and `IAsyncDisposable`. `RedisManager.FromConnectionString` still returns a handle but no longer connects until async acquisition. Replace `redis.Connection(name).Multiplexer` with `await redis.Connection(name).GetMultiplexerAsync(ct)`. There is no synchronous compatibility shim.
+- **Foundation manager disposal:** synchronous `Manager.Dispose()` now rejects owned drivers that implement only `IAsyncDisposable`; call `DisposeAsync()` instead. This avoids blocking on asynchronous cleanup.
+- **Memcached provider:** replace the VIEApps client API with Aerx 3.4.4; consumers directly using the old transitive Enyim package must add their own dependency or migrate. The provider no longer registers `IDistributedCache`. Memcached values use a provider-owned byte representation, so existing 0.3.0 entries may not be readable; use a new key prefix or allow them to expire.
+
+### Changed
+
+- **Breaking, TimeProvider:** inject the host's `TimeProvider` into time-dependent Cache and Queue services and runtime paths (default `TimeProvider.System`), with deterministic Cache counter-expiry decisions and Queue delay behavior. Concrete constructor signatures change without compatibility overloads; lock-wait extension methods accept an optional provider. Existing source calls may omit optional providers, but consumers must rebuild. Direct driver pushes fill default `QueuedMessage.CreatedAt` and `AvailableAt` values from that driver's provider; caller-supplied timestamps are preserved. Direct wall-clock, `Stopwatch`, and non-TimeProvider `Task.Delay` APIs are banned in library source.
+- **Memcached client and counters:** replace the unreliable VIEApps socket client with Aerx 3.4.4. Use native asynchronous store, delete, read, and counter operations; unsuccessful client results now throw instead of being treated as success. Store integral values as invariant UTF-8 bytes and other values as `System.Text.Json` UTF-8 bytes. Pin Aerx's vulnerable MessagePack and OpenTelemetry minimums to patched compatible versions.
+- **Redis initialization:** Redis-backed Cache and Queue operations await a shared async-lazy multiplexer; faulted and cancelled connect tasks are discarded so the next async use retries. Configured stores warm during host startup by default. `ConnectOnStartup: false` defers connection; `FailFastOnStartup: true` propagates warm-up errors, while the default logs the exception type and allows startup to continue. Startup cancellation propagates. Runtime `Extend` and stores added on configuration reload connect lazily. Configured settings are read from `IOptionsMonitor`; `FromConnectionString` retains parsed options rather than the raw input string instance, and Foundation retains only a per-manager keyed digest for reload comparisons. Credentials still remain in process memory through configuration, parsed options and the multiplexer.
+
+### Fixed
+
+- **Memcached service integration:** create one Aerx client per service-provider root and close its socket pools when that provider is disposed. This avoids the VIEApps client's synchronous-completion socket-connect failure observed in provider CI.
+
+### Planned for 0.4.0 — not implemented or released
+
+- **Breaking, Cache locks:** redesign the `ICacheLock` contract around atomic owner/fencing state. Custom lock providers and callers that depend on the 0.3.0 interface must migrate against the final 0.4.0 API. Memcached remains cache-only and must fail explicitly for fencing. Lease-loss cancellation remains cooperative; it is not fencing unless the protected resource atomically rejects stale tokens. Redis asynchronous replication/failover may move a fencing counter backwards.
+- **Cache tags:** add `CacheOptions.MaxTaggedTtl` (default 30 days). Tagged writes without a TTL use the cap; values above it throw `ArgumentOutOfRangeException`. Tag versions become random tokens, with version-key retention refreshed on tagged writes. This intentionally ends unbounded tagged-value lifetime.
+- **Cache counters and Memcached:** define non-negative counters across providers, decrement-at-zero and explicit overflow. Memcached topology becomes per normalized server/auth/protocol configuration.
+- **Queue batches and Database enqueue:** add durable partial-batch reconciliation with `PartialBatchDispatchException` and `ReconcileAsync(batchId)`. Bind transactional enqueue to the configured Database store under `NaravelQueue:Stores`; remove competing connection override/default inference and add named-store registration.
+- **File and queue sizes:** make File queue producer writes atomic before adding quarantine management. Add `GetSizesAsync` (Ready, Delayed, nullable Reserved) and define `SizeAsync` as Ready + Delayed across drivers; RabbitMQ remains an approximate snapshot.
+- **Telemetry:** add bounded Cache/Lock instruments; arbitrary limiter strings map to the single `unregistered` label. These planned changes target 0.4.0 and are not claims about the released 0.3.0 packages.
 
 ## [0.3.0] - 2026-12-01
 

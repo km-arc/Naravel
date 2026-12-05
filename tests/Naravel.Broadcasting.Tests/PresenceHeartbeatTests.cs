@@ -35,7 +35,9 @@ public sealed class PresenceHeartbeatTests
         secondTimer.DueTime.Should().Be(TimeSpan.FromSeconds(3));
 
         clock.Advance(TimeSpan.FromSeconds(85));
+        var refreshStarted = clock.WaitForNextUtcNowAsync();
         secondTimer.Fire();
+        await refreshStarted;
         clock.Advance(TimeSpan.FromSeconds(7)); // 92s total: past initial 90s TTL, still inside the refreshed window.
 
         (await store.MembersAsync("presence-room.1", CancellationToken.None)).Should().ContainSingle();
@@ -83,11 +85,27 @@ public sealed class PresenceHeartbeatTests
     {
         private readonly List<FakeTimer> _timers = new();
         private readonly SemaphoreSlim _created = new(0);
+        private TaskCompletionSource<bool>? _nextUtcNowRead;
         private DateTimeOffset _now = start;
 
-        public override DateTimeOffset GetUtcNow() => _now;
+        public override DateTimeOffset GetUtcNow()
+        {
+            Interlocked.Exchange(ref _nextUtcNowRead, null)?.TrySetResult(true);
+            return _now;
+        }
 
         public void Advance(TimeSpan by) => _now += by;
+
+        public Task WaitForNextUtcNowAsync()
+        {
+            var signal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (Interlocked.CompareExchange(ref _nextUtcNowRead, signal, null) is not null)
+            {
+                throw new InvalidOperationException("A clock read is already being awaited.");
+            }
+
+            return signal.Task;
+        }
 
         public async Task<FakeTimer> WaitForTimerAsync(int index)
         {

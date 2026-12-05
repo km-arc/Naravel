@@ -1,1 +1,2 @@
 #nullable enable
+Naravel.Queue.Memory.MemoryQueueDriver.MemoryQueueDriver(string! connectionName, System.TimeProvider? timeProvider = null) -> void

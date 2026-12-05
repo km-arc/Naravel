@@ -96,4 +96,8 @@ The historical approval and implementation record remain context, not a waiver f
 
 The target design must atomically bind the owner to the lock lease or use a backend-guaranteed compare-and-set/delete operation. See [QCO-001](../../audits/package-architecture/reports/13-Naravel.Queue.Coordination.md) and owner decision [AD-021](../../audits/package-architecture/OWNER-DECISIONS.md). No runtime or Cache API change is authorized by this audit entry.
 
-**0.3.0 release disposition (2026-12-01):** the owner deferred AD-021 remediation until after 0.3.0; QCO-001 is DECIDED, NOT IMPLEMENTED and does not block the tag. The race can strand a unique-job key until TTL expiry; it does not make the documented interleaving admit a duplicate. The technical remediation choice remains open.
+**0.3.0 release disposition (2026-12-01):** the owner deferred AD-021 remediation until after 0.3.0; QCO-001 was DECIDED, NOT IMPLEMENTED and did not block the tag. The race can strand a unique-job key until TTL expiry; it does not make the documented interleaving admit a duplicate.
+
+## Owner-approved amendment — AD-021 (2026-12-02)
+
+For R36.3, the owner approves a direct redesign of `ICacheLock` for 0.4.0; this supersedes the optional-capability proposal. Owner token is `messageId + deliveryAttempt` or a unique nonce, with per-message uniqueness semantics documented. Lock value, owner token and fencing state change atomically; the gate removes its separate mutable owner key. Redis uses hash-tagged Lua keys and Memory an internal atomic lock. If the token design cannot be implemented safely, use the backend-atomic operation as the approved fallback. Memcached fencing is explicitly unsupported. PDR-027 records the approved API direction and compatibility change; QCO-001 remains unimplemented until regressions pass.

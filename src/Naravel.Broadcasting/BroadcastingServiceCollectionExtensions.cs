@@ -116,8 +116,9 @@ public static class BroadcastingServiceCollectionExtensions
         var locks = provider.GetService<ICacheLock>();
         if (cache is null || locks is null)
         {
-            cache = new MemoryCacheStore("broadcasting-presence", new MemoryCache(new MemoryCacheOptions()));
-            locks = new MemoryLock("broadcasting-presence");
+            var timeProvider = provider.GetRequiredService<TimeProvider>();
+            cache = new MemoryCacheStore("broadcasting-presence", new MemoryCache(new MemoryCacheOptions()), timeProvider: timeProvider);
+            locks = new MemoryLock("broadcasting-presence", timeProvider);
         }
 
         return new PresenceStore(

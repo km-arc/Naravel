@@ -121,6 +121,12 @@ the listing stops it after the file being read, although the operating system ca
 
 **Cancellation with the Redis drivers (`RedisQueueDriver`, `RedisBatchRepository`, `RedisFailedJobStore`).** StackExchange.Redis takes no `CancellationToken`, so the token is a check before a command is sent and nothing more: a token that is already cancelled throws `OperationCanceledException` and no request is made. Once a command has been sent, its answer is awaited and the token no longer matters, even if it is cancelled in the meantime, so the caller always learns whether the push, acknowledgement, release or failure took effect (owner decision AD-020, option A). A wait that was cancelled and hid the outcome could make a caller repeat something that had already happened. A command that has been sent cannot be rolled back by a token. Every change to the state of a queue (push, pop, acknowledge, release, fail) is one Lua script, so it is applied completely or not at all; registering a batch is two commands (the batch hash, then the index entry) that are sent without a token check between them, so a cancellation cannot leave one without the other. `SizeAsync` sends eleven read-only counts and checks the token before each, so a cancelled caller stops between requests. Terminal batch callbacks are different: they receive the token, and a callback group that was cut short is run again at the next `ResumePendingCallbacksAsync` (callbacks are at-least-once).
 
+### Direct driver pushes
+
+When calling a built-in `IQueueDriver.PushAsync` with a manually constructed `QueuedMessage`, default
+`CreatedAt` and `AvailableAt` values are filled from that driver's `TimeProvider`. Explicitly supplied timestamps are
+preserved. Set `AvailableAt` to a future time when scheduling a delayed message.
+
 ## The same job on Redis, with worker settings
 
 The quickstart job again, with the Redis driver and explicit worker settings.
