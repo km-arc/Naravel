@@ -1,0 +1,84 @@
+using System.Collections;
+using System.Reflection;
+using Enyim.Caching;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Naravel.Cache;
+using Naravel.Cache.Memcached;
+using Naravel.Testing;
+using Xunit.Abstractions;
+
+namespace Naravel.Cache.Tests;
+
+public sealed class MemcachedFocusedDiagnosticTests(ITestOutputHelper output)
+{
+    [ServiceFact("NARAVEL_TEST_MEMCACHED")]
+    public async Task Minimal_real_server_set_then_get()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Cache:Default"] = "memcached",
+            ["Cache:AppPrefix"] = "naravel-diagnostic:" + Guid.NewGuid().ToString("N"),
+            ["Cache:Stores:memcached:Driver"] = "memcached",
+            ["Cache:Stores:memcached:Servers"] = Environment.GetEnvironmentVariable("NARAVEL_TEST_MEMCACHED"),
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration);
+        await using var provider = services.BuildServiceProvider();
+
+        var client = Assert.IsType<MemcachedClient>(provider.GetRequiredService<IMemcachedClient>());
+        DumpClientGraph(client);
+
+        try
+        {
+            var store = provider.GetRequiredService<CacheManager>().Store("memcached");
+            var value = Guid.NewGuid().ToString("N");
+            var key = "set-get:" + Guid.NewGuid().ToString("N");
+            await store.SetAsync(key, value, TimeSpan.FromMinutes(1));
+            (await store.TryGetAsync<string>(key)).Should().Be((true, value));
+        }
+        catch (Exception exception)
+        {
+            output.WriteLine(exception.ToString());
+            throw;
+        }
+    }
+
+    private void DumpClientGraph(object root)
+    {
+        var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        Dump(root, 0, visited);
+    }
+
+    private void Dump(object? value, int depth, HashSet<object> visited)
+    {
+        if (value is null)
+        {
+            output.WriteLine($"depth={depth} null");
+            return;
+        }
+
+        var type = value.GetType();
+        output.WriteLine($"depth={depth} type={type.FullName}");
+        if (depth >= 3 || type.IsPrimitive || type.IsEnum || value is string || value is IEnumerable
+            || type.Namespace is null || !type.Namespace.StartsWith("Enyim.Caching", StringComparison.Ordinal)
+            || !visited.Add(value))
+        {
+            return;
+        }
+
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            foreach (var field in current.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+            {
+                var fieldValue = field.GetValue(value);
+                output.WriteLine($"depth={depth} field={current.Name}.{field.Name} null={fieldValue is null} type={fieldValue?.GetType().FullName ?? "(null)"}");
+                if (fieldValue is not null)
+                {
+                    Dump(fieldValue, depth + 1, visited);
+                }
+            }
+        }
+    }
+}
