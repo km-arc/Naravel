@@ -15,11 +15,14 @@
     <ProjectReference Include="..\Naravel.Foundation\Naravel.Foundation.csproj" />
     <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
     <PackageReference Include="StackExchange.Redis" />
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Naravel.Cache.Redis" />
+    <InternalsVisibleTo Include="Naravel.Queue.Redis" />
     <InternalsVisibleTo Include="Naravel.Redis.Tests" />
   </ItemGroup>
 

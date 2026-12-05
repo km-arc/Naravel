@@ -246,12 +246,12 @@ public class ManagerTests
         });
 
         var call = Task.Run(() => manager.Driver("a"));
-        var returned = Task.WaitAny([call], TimeSpan.FromSeconds(5)) == 0; // unlike call.Wait, this does not throw for a faulted call
+        var completed = await Task.WhenAny(call, Task.Delay(TimeSpan.FromSeconds(5)));
         release.TrySetResult(); // lets a blocked call go on, so a failure here does not leave a thread waiting
 
-        returned.Should().BeTrue("the synchronous API must not wait for an asynchronous factory");
-        Action act = () => call.GetAwaiter().GetResult();
-        act.Should().Throw<InvalidOperationException>()
+        completed.Should().BeSameAs(call, "the synchronous API must not wait for an asynchronous factory");
+        Func<Task> act = async () => await call;
+        await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("Driver 'a' is registered with an asynchronous factory and has not been created yet. Use DriverAsync to create it.");
 
         // The refusal is not cached: the asynchronous API builds the driver from the new factory, and the sync API then returns it.
@@ -579,13 +579,16 @@ public class ManagerTests
     }
 
     [Fact]
-    public void Sync_Dispose_also_handles_async_only_disposables()
+    public async Task Sync_Dispose_requires_async_disposal_for_async_only_drivers()
     {
         var h = new ManagerHarness();
         h.Registry.Register("a", _ => new AsyncFakeDriver("a"));
         var driver = (AsyncFakeDriver)h.Manager.Driver("a");
 
-        h.Manager.Dispose();
+        Action syncDispose = () => h.Manager.Dispose();
+        syncDispose.Should().Throw<InvalidOperationException>().WithMessage("*DisposeAsync*");
+
+        await h.Manager.DisposeAsync();
 
         driver.DisposeCalls.Should().Be(1);
     }
@@ -659,6 +662,42 @@ public class ManagerTests
         gate.SetResult();
         Func<Task> act = async () => await pending;
 
+        await act.Should().ThrowAsync<ObjectDisposedException>();
+        created.Should().NotBeNull();
+        created!.DisposeCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_synchronous_creation_finishing_after_disposal_reports_object_disposed()
+    {
+        var h = new ManagerHarness();
+        var started = new TaskCompletionSource();
+        using var release = new ManualResetEventSlim();
+        FakeDriver? created = null;
+        h.Registry.Register("a", _ =>
+        {
+            started.SetResult();
+            release.Wait();
+            created = new FakeDriver("a");
+            return created;
+        });
+        var pending = Task.Factory.StartNew(
+            () => (FakeDriver)h.Manager.Driver("a"),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
+
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            h.Manager.Dispose();
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        Func<Task> act = async () => await pending;
         await act.Should().ThrowAsync<ObjectDisposedException>();
         created.Should().NotBeNull();
         created!.DisposeCalls.Should().Be(1);
@@ -771,14 +810,18 @@ public class ManagerTests
     }
 
     [Fact]
-    public void Using_a_disposed_manager_throws()
+    public async Task Using_a_disposed_manager_throws()
     {
         var h = new ManagerHarness();
         h.Registry.Register("a", _ => new FakeDriver("a"));
-        h.Manager.Dispose();
+        var driver = (FakeDriver)await h.Manager.DriverAsync("a");
+        await h.Manager.DisposeAsync();
         Action act = () => h.Manager.Driver("a");
 
         act.Should().Throw<ObjectDisposedException>();
+        Func<Task> asyncAct = async () => await h.Manager.DriverAsync("a");
+        await asyncAct.Should().ThrowAsync<ObjectDisposedException>();
+        driver.DisposeCalls.Should().Be(1);
     }
 
     [Fact]

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Naravel.Cache.Extensions;
 using Naravel.Redis;
+using StackExchange.Redis;
 
 namespace Naravel.Cache.Redis;
 
@@ -32,20 +33,18 @@ public static class RedisCacheServiceCollectionExtensions
                 var database = ParseDatabase(store);
                 return new RedisCacheStore(
                     store.Key,
-                    Resolve(provider, store).Multiplexer,
+                    Resolve(provider, store),
                     store["Prefix"] ?? store.Key,
                     database,
-                    ownsConnection: false,
                     serializerOptions: provider.GetKeyedService<System.Text.Json.JsonSerializerOptions>(SerializerOptionsKey));
             },
             (provider, store) =>
             {
                 var database = ParseDatabase(store);
                 return new RedisLock(
-                    Resolve(provider, store).Multiplexer,
+                    Resolve(provider, store),
                     store["Prefix"] ?? store.Key,
-                    database,
-                    ownsConnection: false);
+                    database);
             },
             sectionName);
     }
@@ -67,14 +66,12 @@ public static class RedisCacheServiceCollectionExtensions
             $"Redis store '{store.Key}' has invalid Database '{raw}'; expected an integer greater than or equal to -1.");
     }
 
-    private static IRedisConnection Resolve(IServiceProvider provider, IConfigurationSection store)
+    private static Func<CancellationToken, Task<IConnectionMultiplexer>> Resolve(IServiceProvider provider, IConfigurationSection store)
     {
         var redis = provider.GetRequiredService<RedisManager>();
-        if (store["Connection"] is { Length: > 0 } name)
-        {
-            return redis.Connection(name);
-        }
-
-        return redis.FromConnectionString(store["ConnectionString"] ?? throw new InvalidOperationException($"Redis store '{store.Key}' requires Connection or ConnectionString."));
+        var connection = store["Connection"] is { Length: > 0 } name
+            ? redis.Connection(name)
+            : redis.FromConnectionString(store["ConnectionString"] ?? throw new InvalidOperationException($"Redis store '{store.Key}' requires Connection or ConnectionString."));
+        return cancellationToken => redis.GetMultiplexerAsync(connection.Name, cancellationToken);
     }
 }

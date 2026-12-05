@@ -1,4 +1,5 @@
 using Enyim.Caching;
+using Enyim.Caching.Configuration;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Naravel.Cache.Abstractions;
@@ -50,9 +51,12 @@ public static class MemcachedCacheServiceCollectionExtensions
             }
         }
 
-        services.AddEnyimMemcached(options =>
+        services.AddMemcached(options =>
         {
-            foreach (var server in servers) options.AddServer(server.Address, server.Port);
+            foreach (var server in servers)
+            {
+                options.Servers.Add(new MemcachedServer { Address = server.Address, Port = server.Port });
+            }
         });
 
         foreach (var store in memcachedStores)

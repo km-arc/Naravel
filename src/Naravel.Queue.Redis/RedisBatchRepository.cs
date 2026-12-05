@@ -11,7 +11,7 @@ namespace Naravel.Queue.Redis;
 /// <remarks><b>Laravel equivalent:</b> queue batch repository. It exists for cross-process state and stores callback aliases rather than delegates or CLR type names.</remarks>
 public sealed class RedisBatchRepository : IPrunableBatchRepository
 {
-    private readonly IDatabase _database;
+    private readonly Func<CancellationToken, Task<IConnectionMultiplexer>> _getMultiplexer;
     private readonly RedisKey _prefix;
     private readonly RedisKey _index;
     private readonly BatchCallbackRegistry _callbacks;
@@ -19,11 +19,27 @@ public sealed class RedisBatchRepository : IPrunableBatchRepository
     /// <summary>Initializes a new instance of the <see cref="RedisBatchRepository"/> class that stores batch state under keys starting with <paramref name="keyPrefix"/>.</summary>
     public RedisBatchRepository(IConnectionMultiplexer multiplexer, BatchCallbackRegistry callbacks, string keyPrefix = "netqueue:batches")
     {
-        _database = multiplexer.GetDatabase();
+        ArgumentNullException.ThrowIfNull(multiplexer);
+        _getMultiplexer = _ => Task.FromResult(multiplexer);
         _prefix = keyPrefix;
         _index = $"{keyPrefix}:index";
         _callbacks = callbacks;
     }
+
+    internal RedisBatchRepository(
+        Func<CancellationToken, Task<IConnectionMultiplexer>> getMultiplexer,
+        BatchCallbackRegistry callbacks,
+        string keyPrefix)
+    {
+        ArgumentNullException.ThrowIfNull(getMultiplexer);
+        _getMultiplexer = getMultiplexer;
+        _prefix = keyPrefix;
+        _index = $"{keyPrefix}:index";
+        _callbacks = callbacks;
+    }
+
+    private async Task<IDatabase> GetDatabaseAsync(CancellationToken cancellationToken) =>
+        (await _getMultiplexer(cancellationToken).ConfigureAwait(false)).GetDatabase();
 
     private RedisKey BatchKey(string id) => $"{_prefix}:{id}";
 
@@ -85,8 +101,9 @@ public sealed class RedisBatchRepository : IPrunableBatchRepository
     {
         EnsurePersistable(options);
         cancellationToken.ThrowIfCancellationRequested();
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         batch.AllowFailures = options.AllowFailures;
-        await _database.ScriptEvaluateAsync(
+        await database.ScriptEvaluateAsync(
             RegisterScript,
             [BatchKey(batch.Id), _index],
             [
@@ -103,7 +120,8 @@ public sealed class RedisBatchRepository : IPrunableBatchRepository
     public async Task<QueueBatch?> GetAsync(string batchId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var entries = await _database.HashGetAllAsync(BatchKey(batchId));
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        var entries = await database.HashGetAllAsync(BatchKey(batchId));
         if (entries.Length == 0) return null;
         var values = entries.ToDictionary(entry => (string)entry.Name!, entry => entry.Value);
         return new QueueBatch
@@ -122,7 +140,8 @@ public sealed class RedisBatchRepository : IPrunableBatchRepository
     public async Task<bool> IsCancelledAsync(string batchId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var value = await _database.HashGetAsync(BatchKey(batchId), "IsCancelled");
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        var value = await database.HashGetAsync(BatchKey(batchId), "IsCancelled");
         return value == "1";
     }
 
@@ -130,7 +149,8 @@ public sealed class RedisBatchRepository : IPrunableBatchRepository
     public async Task CancelAsync(string batchId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        await _database.HashSetAsync(BatchKey(batchId), "IsCancelled", "1");
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        await database.HashSetAsync(BatchKey(batchId), "IsCancelled", "1");
     }
 
     /// <inheritdoc />
@@ -149,11 +169,12 @@ public sealed class RedisBatchRepository : IPrunableBatchRepository
     public async Task ResumePendingCallbacksAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var batchIds = await _database.SetMembersAsync(_index);
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        var batchIds = await database.SetMembersAsync(_index);
         foreach (var batchId in batchIds)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var entries = await _database.HashGetAllAsync(BatchKey((string)batchId!));
+            var entries = await database.HashGetAllAsync(BatchKey((string)batchId!));
             if (entries.Length == 0) continue;
             var values = entries.ToDictionary(entry => (string)entry.Name!, entry => entry.Value);
             var finished = ReadInt(values, "CompletedJobs") + ReadInt(values, "FailedJobs") + ReadInt(values, "CancelledJobs") >= ReadInt(values, "TotalJobs");
@@ -170,14 +191,15 @@ public sealed class RedisBatchRepository : IPrunableBatchRepository
     public async Task<int> PruneFinishedAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var batchIds = await _database.SetMembersAsync(_index);
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        var batchIds = await database.SetMembersAsync(_index);
         var deleted = 0;
         foreach (var batchId in batchIds)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var result = (int)await _database.ScriptEvaluateAsync(PruneScript, [BatchKey((string)batchId!)]);
+            var result = (int)await database.ScriptEvaluateAsync(PruneScript, [BatchKey((string)batchId!)]);
             if (result == 0) continue;
-            await _database.SetRemoveAsync(_index, batchId);
+            await database.SetRemoveAsync(_index, batchId);
             if (result == 1) deleted++;
         }
 
@@ -187,9 +209,10 @@ public sealed class RedisBatchRepository : IPrunableBatchRepository
     private async Task IncrementAsync(string batchId, string field, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var result = await _database.ScriptEvaluateAsync(IncrementScript, [BatchKey(batchId)], [field]);
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        var result = await database.ScriptEvaluateAsync(IncrementScript, [BatchKey(batchId)], [field]);
         if ((int)result != 1) return;
-        var entries = await _database.HashGetAllAsync(BatchKey(batchId));
+        var entries = await database.HashGetAllAsync(BatchKey(batchId));
         if (entries.Length == 0) return;
         var values = entries.ToDictionary(entry => (string)entry.Name!, entry => entry.Value);
         var finished = ReadInt(values, "CompletedJobs") + ReadInt(values, "FailedJobs") + ReadInt(values, "CancelledJobs") >= ReadInt(values, "TotalJobs");
@@ -233,7 +256,8 @@ public sealed class RedisBatchRepository : IPrunableBatchRepository
     {
         var callbacks = QueueEnvelopeJson.DeserializeCallbacks((string)values[callbacksField]!);
         await _callbacks.InvokeAsync(callbacks, batch, cancellationToken);
-        await _database.HashSetAsync(BatchKey(id), completedField, "1");
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        await database.HashSetAsync(BatchKey(id), completedField, "1");
     }
 
     private static int ReadInt(IReadOnlyDictionary<string, RedisValue> values, string field)
@@ -262,7 +286,7 @@ public static class RedisBatchRepositoryServiceCollectionExtensions
         {
             var driver = sp.GetRequiredService<QueueManager>().Connection(connectionName) as RedisQueueDriver
                 ?? throw new InvalidOperationException("The selected queue connection does not use the Redis driver.");
-            return new RedisBatchRepository(driver.Multiplexer, sp.GetRequiredService<BatchCallbackRegistry>(), keyPrefix);
+            return new RedisBatchRepository(driver.GetMultiplexerAsync, sp.GetRequiredService<BatchCallbackRegistry>(), keyPrefix);
         }));
         return services;
     }

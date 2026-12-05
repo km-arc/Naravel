@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
@@ -40,6 +41,13 @@ public abstract class Manager<TDriver, TOptions> : IAsyncDisposable, IDisposable
 
         public Task<TDriver> Task => Source.Task;
 
+        private readonly object _completionGate = new();
+        private bool _completed;
+
+        public TDriver? CompletedDriver { get; set; }
+
+        public Exception? Failure { get; set; }
+
         /// <summary>Set (under the lock) when the entry left the cache while creation was still running.</summary>
         public bool Retired { get; set; }
 
@@ -48,6 +56,26 @@ public abstract class Manager<TDriver, TOptions> : IAsyncDisposable, IDisposable
         /// synchronous caller; an asynchronous caller that shared the entry starts over with the new factory.
         /// </summary>
         public bool SyncRefused { get; set; }
+
+        public void Complete()
+        {
+            lock (_completionGate)
+            {
+                _completed = true;
+                Monitor.PulseAll(_completionGate);
+            }
+        }
+
+        public void WaitForCompletion()
+        {
+            lock (_completionGate)
+            {
+                while (!_completed)
+                {
+                    Monitor.Wait(_completionGate);
+                }
+            }
+        }
     }
 
     private readonly IServiceProvider _provider;
@@ -57,6 +85,7 @@ public abstract class Manager<TDriver, TOptions> : IAsyncDisposable, IDisposable
     private readonly IDisposable? _optionsSubscription;
     private readonly Action<string> _onRegistered;
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly byte[] _fingerprintKey = RandomNumberGenerator.GetBytes(32);
     private readonly object _gate = new();
     private readonly Dictionary<string, Entry> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<TDriver> _retired = new();
@@ -109,16 +138,13 @@ public abstract class Manager<TDriver, TOptions> : IAsyncDisposable, IDisposable
     {
         var resolved = ResolveName(name);
 
-        Entry? cached;
         lock (_gate)
         {
             ThrowIfDisposed();
-            _cache.TryGetValue(resolved, out cached);
-        }
-
-        if (cached is { Task.IsCompletedSuccessfully: true })
-        {
-            return cached.Task.Result;
+            if (_cache.TryGetValue(resolved, out var cached) && cached.Task.IsCompletedSuccessfully)
+            {
+                return cached.CompletedDriver!;
+            }
         }
 
         if (_registry.IsAsyncOnly(resolved))
@@ -127,18 +153,25 @@ public abstract class Manager<TDriver, TOptions> : IAsyncDisposable, IDisposable
         }
 
         var entry = GetOrStart(resolved, synchronous: true);
-        try
+        entry.WaitForCompletion();
+        if (entry.CompletedDriver is { } created)
         {
-            // Sync factories complete inline; a concurrent sync creator is awaited briefly. The creation above goes through
-            // IDriverRegistry.Create, which reads the registered factory once and refuses an asynchronous one, so a factory that was
-            // replaced by an asynchronous one after the check above cannot make this wait on asynchronous work.
-            return entry.Task.GetAwaiter().GetResult();
+            lock (_gate)
+            {
+                ThrowIfDisposed();
+                return created;
+            }
         }
-        catch when (entry.Task.IsFaulted || entry.Task.IsCanceled)
+
+        Evict(resolved, entry);
+        if (entry.SyncRefused)
         {
-            Evict(resolved, entry);
-            throw;
+            throw AsyncOnlyNotCreated(resolved, entry.Failure);
         }
+
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(
+            entry.Failure ?? new InvalidOperationException($"Driver '{resolved}' could not be created.")).Throw();
+        throw new InvalidOperationException($"Driver '{resolved}' could not be created.");
     }
 
     /// <summary>Gets a driver asynchronously; supports both synchronous and asynchronous factories.</summary>
@@ -159,7 +192,12 @@ public abstract class Manager<TDriver, TOptions> : IAsyncDisposable, IDisposable
             var entry = GetOrStart(resolved, synchronous: false);
             try
             {
-                return await entry.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                var created = await entry.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    ThrowIfDisposed();
+                    return created;
+                }
             }
             catch when (entry.Task.IsFaulted || entry.Task.IsCanceled)
             {
@@ -226,9 +264,10 @@ public abstract class Manager<TDriver, TOptions> : IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc />
+    /// <exception cref="InvalidOperationException">A driver requires asynchronous disposal; call <see cref="DisposeAsync"/> instead.</exception>
     public void Dispose()
     {
-        var owned = BeginDispose(out var errors);
+        var owned = BeginDispose(synchronous: true, out var errors);
         if (owned is null)
         {
             return;
@@ -244,8 +283,8 @@ public abstract class Manager<TDriver, TOptions> : IAsyncDisposable, IDisposable
                         disposable.Dispose();
                         break;
                     case IAsyncDisposable asyncDisposable:
-                        asyncDisposable.DisposeAsync().AsTask().GetAwaiter().GetResult();
-                        break;
+                        throw new InvalidOperationException(
+                            $"Driver '{asyncDisposable.GetType().Name}' requires asynchronous disposal. Call DisposeAsync on the manager.");
                 }
             }
             catch (Exception ex)
@@ -260,7 +299,7 @@ public abstract class Manager<TDriver, TOptions> : IAsyncDisposable, IDisposable
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
-        var owned = BeginDispose(out var errors);
+        var owned = BeginDispose(synchronous: false, out var errors);
         if (owned is null)
         {
             return;
@@ -365,12 +404,16 @@ public abstract class Manager<TDriver, TOptions> : IAsyncDisposable, IDisposable
         }
         catch (OperationCanceledException ex)
         {
+            entry.Failure = ex;
             entry.Source.TrySetCanceled(ex.CancellationToken);
+            entry.Complete();
             return;
         }
         catch (Exception ex)
         {
+            entry.Failure = ex;
             entry.Source.TrySetException(ex);
+            entry.Complete();
             return;
         }
 
@@ -385,14 +428,19 @@ public abstract class Manager<TDriver, TOptions> : IAsyncDisposable, IDisposable
                     _retired.Add(driver);
                 }
 
+                entry.CompletedDriver = driver;
                 entry.Source.TrySetResult(driver);
+                entry.Complete();
             }
         }
 
         if (disposedMeanwhile)
         {
             await DisposeQuietlyAsync(driver).ConfigureAwait(false);
-            entry.Source.TrySetException(new ObjectDisposedException(GetType().Name));
+            var exception = new ObjectDisposedException(GetType().Name);
+            entry.Failure = exception;
+            entry.Source.TrySetException(exception);
+            entry.Complete();
         }
     }
 
@@ -438,7 +486,7 @@ public abstract class Manager<TDriver, TOptions> : IAsyncDisposable, IDisposable
     {
         if (entry.Task.IsCompletedSuccessfully)
         {
-            _retired.Add(entry.Task.Result);
+            _retired.Add(entry.CompletedDriver!);
         }
         else if (!entry.Task.IsCompleted)
         {
@@ -446,7 +494,7 @@ public abstract class Manager<TDriver, TOptions> : IAsyncDisposable, IDisposable
         }
     }
 
-    private List<object>? BeginDispose(out List<Exception>? errors)
+    private List<object>? BeginDispose(bool synchronous, out List<Exception>? errors)
     {
         errors = null;
         List<object> owned = new();
@@ -457,13 +505,22 @@ public abstract class Manager<TDriver, TOptions> : IAsyncDisposable, IDisposable
                 return null;
             }
 
+            if (synchronous
+                && _cache.Values.Select(entry => entry.CompletedDriver).Concat(_retired.Cast<TDriver?>())
+                    .Any(driver => driver is IAsyncDisposable && driver is not IDisposable
+                        && _containerOwnedDrivers?.Contains(driver) != true))
+            {
+                throw new InvalidOperationException(
+                    "One or more drivers require asynchronous disposal. Call DisposeAsync on the manager.");
+            }
+
             _disposed = true;
             HashSet<object> seen = new(ReferenceEqualityComparer.Instance);
             foreach (var entry in _cache.Values)
             {
                 if (entry.Task.IsCompletedSuccessfully)
                 {
-                    var driver = entry.Task.Result;
+                    var driver = entry.CompletedDriver!;
                     if (seen.Add(driver) && _containerOwnedDrivers?.Contains(driver) != true)
                     {
                         owned.Add(driver);
@@ -555,7 +612,7 @@ public abstract class Manager<TDriver, TOptions> : IAsyncDisposable, IDisposable
         }
     }
 
-    private static string Fingerprint(IManagerOptions options)
+    private string Fingerprint(IManagerOptions options)
     {
         var builder = new StringBuilder();
         foreach (var store in options.Stores.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase))
@@ -576,7 +633,15 @@ public abstract class Manager<TDriver, TOptions> : IAsyncDisposable, IDisposable
             }
         }
 
-        return builder.ToString();
+        var fingerprintBytes = Encoding.UTF8.GetBytes(builder.ToString());
+        try
+        {
+            return Convert.ToHexString(HMACSHA256.HashData(_fingerprintKey, fingerprintBytes));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(fingerprintBytes);
+        }
     }
 
     // Every field is written as a tag, its length and its text (a tag and '-' for null), so a key or a value that contains '=', ';'

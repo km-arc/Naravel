@@ -69,7 +69,7 @@ Without a default, `Driver()` throws `InvalidOperationException`: `No default dr
 | `AddNaravelManager` | Registers the manager, the registry and a direct `TDriver` service for the default driver. |
 | `AddNaravelDriver`, `ConfigureNaravelDrivers` | Register built-in driver factories (one, or several together). |
 
-When the `Stores` configuration changes, `IOptionsMonitor<TOptions>` invalidates the cached drivers; a change elsewhere in the section does not.
+When the `Stores` configuration changes, `IOptionsMonitor<TOptions>` invalidates the cached drivers; a change elsewhere in the section does not. The manager retains a per-instance keyed digest for reload comparisons rather than a plaintext copy of store values.
 
 ## Drivers that read their settings
 
@@ -144,6 +144,7 @@ Use `AddNaravelDriver` for a single factory and `ConfigureNaravelDrivers` when a
 - The synchronous `Driver` never blocks on an asynchronous-only factory. Until such a driver exists it throws `InvalidOperationException`: `Driver 'remote' is registered with an asynchronous factory and has not been created yet. Use DriverAsync to create it.` Once `DriverAsync` has created it, `Driver` returns it. If another thread replaces a synchronous factory with an asynchronous one while `Driver` is creating, `Driver` throws the same exception, and a `DriverAsync` caller that shared that creation starts over and gets the driver of the new factory. One narrow case is not covered: if a factory is replaced with a synchronous one while `DriverAsync` is still running the old asynchronous factory, a `Driver` call that arrives in the moment between the registration and the manager learning of it waits for that creation to finish.
 - `Forget(name)` and `ForgetAll()` retire cached instances so the next call builds a new one. Retired drivers stay alive until the manager is disposed, so code that already holds one is not disrupted.
 - The manager disposes the drivers its factories created. If the default driver was resolved through the direct `TDriver` service that `AddNaravelManager` registers, dependency injection owns and disposes that instance and the manager skips it. A factory should therefore return an instance the manager may own, never an unrelated container-owned singleton.
+- `DisposeAsync()` awaits asynchronous driver cleanup. Synchronous `Dispose()` does not block on asynchronous-only drivers: if the manager owns one, it throws `InvalidOperationException` before disposal begins. Use `await using` or call `DisposeAsync()` in that case.
 - A failure while the manager is disposed does not stop the other drivers from being disposed. That covers a driver that fails to dispose, a callback that an asynchronous factory registered on the cancellation token the manager passes to it, and the manager's own subscriptions to the registry and to option changes failing to detach. The manager disposes every driver it owns and then throws one `AggregateException` that holds each of those failures. A driver whose creation finishes after the manager was disposed is disposed quietly, and a failure of that disposal is not reported; the next section says how to avoid that.
 
 ### Disposing while a driver is still being created
@@ -162,6 +163,7 @@ A `DriverAsync` call that is still running when the manager is disposed can fini
 | No name given and no `Default` set | `InvalidOperationException`: `No default driver is configured for IGreeter. Set the 'Default' option or pass a driver name explicitly.` |
 | The name is not registered | `DriverNotRegisteredException`: `Driver 'x' is not registered for IGreeter. Available drivers: polite, shout.` It exposes `DriverName`, `DriverType` and `AvailableDrivers`. |
 | `Driver()` on an async-only driver not yet created | `InvalidOperationException`; use `DriverAsync`. |
+| `Dispose()` while the manager owns an async-only driver | `InvalidOperationException`: `One or more drivers require asynchronous disposal. Call DisposeAsync on the manager.` Use `DisposeAsync()`. |
 | `GetStore` on a missing section | `InvalidOperationException`: `Store 'x' is not configured. Configured stores: a, b.` |
 | The manager was disposed | `ObjectDisposedException` |
 | A driver fails to dispose, a callback on the factory token throws, or a subscription of the manager fails to detach, while the manager is disposed | `AggregateException`: `The manager did not dispose cleanly: one or more drivers, lifetime callbacks or subscriptions failed.` It is thrown after every owned driver was disposed, and `InnerExceptions` holds each failure. |

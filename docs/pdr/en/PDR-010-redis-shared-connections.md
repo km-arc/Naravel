@@ -28,7 +28,7 @@ Laravel's side: `config/database.php` `redis.*` defines named connections (`defa
 ```csharp
 builder.Services.AddNaravelRedis(builder.Configuration);                            // one multiplexer per named connection
 builder.Services.AddNaravelCache(builder.Configuration).AddNaravelRedisCache(builder.Configuration);
-var multiplexer = redis.Connection("main").Multiplexer;                             // redis is an injected IRedisConnections; the real IConnectionMultiplexer
+var multiplexer = await redis.Connection("main").GetMultiplexerAsync(); // redis is an injected RedisManager; the real IConnectionMultiplexer
 ```
 
 ## Proposed decision

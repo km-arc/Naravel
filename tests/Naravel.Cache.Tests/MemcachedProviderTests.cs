@@ -1,6 +1,6 @@
 using System.Reflection;
 using Enyim.Caching;
-using Enyim.Caching.Memcached.Results;
+using Enyim.Caching.Memcached;
 using Naravel.Cache.Memcached;
 
 namespace Naravel.Cache.Tests;
@@ -12,7 +12,7 @@ public sealed class MemcachedProviderTests
     {
         var client = DispatchProxy.Create<IMemcachedClient, MemcachedClientProxy>();
         var proxy = (MemcachedClientProxy)(object)client;
-        proxy.ReadValue = 42;
+        proxy.ReadValue = "42";
         proxy.HasValue = true;
         var store = new MemcachedCacheStore("memcached", client, "app:tenant");
 
@@ -54,6 +54,19 @@ public sealed class MemcachedProviderTests
     }
 
     [Fact]
+    public async Task Zero_ttl_removal_forwards_the_cancellation_token()
+    {
+        var client = DispatchProxy.Create<IMemcachedClient, MemcachedClientProxy>();
+        var proxy = (MemcachedClientProxy)(object)client;
+        var store = new MemcachedCacheStore("memcached", client, "app");
+        using var cancellation = new CancellationTokenSource();
+
+        await store.SetAsync("k", "value", TimeSpan.Zero, cancellation.Token);
+
+        proxy.LastRemoveCancellationToken.Should().Be(cancellation.Token);
+    }
+
+    [Fact]
     public async Task Memcached_ttl_increment_creates_the_bucket_with_expiration()
     {
         var client = DispatchProxy.Create<IMemcachedClient, MemcachedClientProxy>();
@@ -77,6 +90,21 @@ public sealed class MemcachedProviderTests
         (await store.IncrementAsync("rate", 1, TimeSpan.FromSeconds(30))).Should().Be(1);
 
         proxy.LastIncrementExpiration.Should().Be(TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
+    public async Task Memcached_counters_use_the_clients_native_async_operations()
+    {
+        var client = DispatchProxy.Create<IMemcachedClient, MemcachedClientProxy>();
+        var proxy = (MemcachedClientProxy)(object)client;
+        proxy.AddResult = false;
+        var store = new MemcachedCacheStore("memcached", client, "app");
+
+        (await store.IncrementAsync("counter", 2)).Should().Be(2);
+        (await store.DecrementAsync("counter", 1)).Should().Be(0);
+
+        proxy.IncrementAsyncCalls.Should().Be(1);
+        proxy.DecrementAsyncCalls.Should().Be(1);
     }
 
     [Fact]
@@ -119,51 +147,62 @@ public sealed class MemcachedProviderTests
         public object? ReadValue { get; set; }
         public bool HasValue { get; set; }
         public string? LastKey { get; private set; }
+        public StoreMode? LastStoreMode { get; private set; }
         public TimeSpan? LastExpiration { get; private set; }
         public string? LastAddKey { get; private set; }
         public TimeSpan? LastAddExpiration { get; private set; }
         public bool AddResult { get; set; } = true;
         public TimeSpan? LastIncrementExpiration { get; private set; }
         public int FlushAllCalls { get; private set; }
+        public int IncrementAsyncCalls { get; private set; }
+        public int DecrementAsyncCalls { get; private set; }
         public int SetCalls { get; private set; }
         public string? LastRemoveKey { get; private set; }
+        public CancellationToken LastRemoveCancellationToken { get; private set; }
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
-            if (targetMethod?.Name == "SetAsync")
+            if (targetMethod?.Name == "StoreAsync")
             {
+                LastStoreMode = (StoreMode)args![0]!;
+                LastKey = args[1]?.ToString();
+                LastExpiration = args is { Length: > 3 } && args[3] is TimeSpan expiration ? expiration : null;
+                if (LastStoreMode == StoreMode.Add)
+                {
+                    LastAddKey = LastKey;
+                    LastAddExpiration = LastExpiration;
+                    return Task.FromResult(AddResult);
+                }
+
                 SetCalls++;
-                LastKey = args?[0]?.ToString();
-                LastExpiration = args is { Length: > 2 } && args[2] is TimeSpan expiration ? expiration : null;
                 return Task.FromResult(true);
             }
 
-            if (targetMethod?.Name == "GetAsync" && targetMethod.ReturnType.IsGenericType)
+            if (targetMethod?.Name == "GetAsync")
             {
                 LastKey = args?[0]?.ToString();
-                var resultContract = targetMethod.ReturnType.GetGenericArguments()[0];
-                var valueType = resultContract.GetGenericArguments()[0];
-                var factory = typeof(MemcachedClientProxy).GetMethod(nameof(CreateResult), BindingFlags.NonPublic | BindingFlags.Static)!
-                    .MakeGenericMethod(valueType);
-                var result = factory.Invoke(null, new[] { ReadValue, HasValue });
-                return typeof(Task).GetMethod(nameof(Task.FromResult))!.MakeGenericMethod(resultContract).Invoke(null, new[] { result });
+                return Task.FromResult(ReadValue);
             }
-
-            if (targetMethod?.Name == "AddAsync")
+            if (targetMethod?.Name == "IncrementAsync")
             {
-                LastAddKey = args?[0]?.ToString();
-                LastAddExpiration = args is { Length: > 2 } && args[2] is TimeSpan expiration ? expiration : null;
-                return Task.FromResult(AddResult);
-            }
-            if (targetMethod?.Name == "Increment")
-            {
+                IncrementAsyncCalls++;
                 LastIncrementExpiration = args is { Length: > 3 } && args[3] is TimeSpan validFor ? validFor : null;
-                return args![1];                                   // the default value: the key did not exist any more
+                return Task.FromResult((ulong)args![1]!);           // the default value: the key did not exist any more
+            }
+            if (targetMethod?.Name == "DecrementAsync")
+            {
+                DecrementAsyncCalls++;
+                return Task.FromResult((ulong)args![1]!);
             }
             if (targetMethod?.Name == "GetValueAsync") return Task.FromResult(ReadValue);
             if (targetMethod?.Name == "RemoveAsync")
             {
                 LastRemoveKey = args?[0]?.ToString();
+                if (args is { Length: > 1 } && args[1] is CancellationToken cancellationToken)
+                {
+                    LastRemoveCancellationToken = cancellationToken;
+                }
+
                 return Task.FromResult(true);
             }
             if (targetMethod?.Name == "FlushAllAsync")
@@ -174,27 +213,5 @@ public sealed class MemcachedProviderTests
             throw new NotSupportedException($"Unexpected Memcached call: {targetMethod?.Name}");
         }
 
-        private static IGetOperationResult<T> CreateResult<T>(object? value, bool hasValue)
-        {
-            var result = DispatchProxy.Create<IGetOperationResult<T>, GetResultProxy<T>>();
-            var proxy = (GetResultProxy<T>)(object)result;
-            proxy.ResultValue = value is T typed ? typed : default;
-            proxy.ResultHasValue = hasValue;
-            return result;
-        }
-    }
-
-    public class GetResultProxy<T> : DispatchProxy
-    {
-        public T? ResultValue { get; set; }
-        public bool ResultHasValue { get; set; }
-
-        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name switch
-        {
-            "get_HasValue" => ResultHasValue,
-            "get_Success" => ResultHasValue,
-            "get_Value" => ResultValue,
-            _ => targetMethod?.ReturnType.IsValueType == true ? Activator.CreateInstance(targetMethod.ReturnType) : null
-        };
     }
 }

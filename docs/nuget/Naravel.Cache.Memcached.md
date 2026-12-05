@@ -12,12 +12,13 @@ Memcached cache-store provider for Naravel.Cache. This package does not provide 
 | **Install** | `dotnet add package Naravel.Cache.Memcached` |
 | **Targets** | .NET 10 |
 | **Needs** | `Naravel.Cache`, which NuGet installs with it |
-| **Client** | `EnyimMemcachedCore`, one shared client for every Memcached store |
+| **Client** | `VIEApps.Enyim.Caching`, one shared client for every Memcached store |
 
 ## What you get
 
 - **Memcached behind the same cache.** Name `"Driver": "memcached"` in a store, and the cache calls you already use read and write Memcached.
 - **Counters with a TTL.** `IncrementAsync` and `DecrementAsync`, plus an overload that sets the expiry when it creates the counter.
+- **Native asynchronous counter I/O.** Counter operations use the client's asynchronous commands directly; they do not wrap synchronous network calls in `Task.Run`.
 - **One client for every store.** All Memcached stores share one server pool, so they must list the same servers; registration throws otherwise, and changing the list needs a restart.
 
 ## Quick start

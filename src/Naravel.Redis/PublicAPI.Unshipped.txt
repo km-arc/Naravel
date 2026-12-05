@@ -1,1 +1,7 @@
 #nullable enable
+*REMOVED* Naravel.Redis.IRedisConnection.Multiplexer.get -> StackExchange.Redis.IConnectionMultiplexer!
+Naravel.Redis.IRedisConnection.GetMultiplexerAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<StackExchange.Redis.IConnectionMultiplexer!>
+Naravel.Redis.RedisOptions.ConnectOnStartup.get -> bool
+Naravel.Redis.RedisOptions.ConnectOnStartup.set -> void
+Naravel.Redis.RedisOptions.FailFastOnStartup.get -> bool
+Naravel.Redis.RedisOptions.FailFastOnStartup.set -> void

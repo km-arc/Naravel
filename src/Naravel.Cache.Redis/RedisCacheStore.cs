@@ -18,13 +18,12 @@ public sealed class RedisCacheStore : ICacheStore, IPrefixFlushableCacheStore, I
         end
         return value
         """;
-    private readonly IConnectionMultiplexer _multiplexer;
-    private readonly IDatabase _database;
+    private readonly Func<CancellationToken, Task<IConnectionMultiplexer>> _getMultiplexer;
+    private readonly IConnectionMultiplexer? _ownedMultiplexer;
+    private readonly int _databaseNumber;
     private readonly string _keyPrefix;
     private readonly string _lockKeyPrefix;
     private readonly string _scanPattern;
-
-    private readonly bool _ownsConnection;
 
     /// <summary>Creates a named Redis cache store.</summary>
     /// <param name="name">The store name.</param>
@@ -43,13 +42,32 @@ public sealed class RedisCacheStore : ICacheStore, IPrefixFlushableCacheStore, I
     public RedisCacheStore(string name, IConnectionMultiplexer multiplexer, string prefix, int database = -1, bool ownsConnection = true, JsonSerializerOptions? serializerOptions = null)
     {
         _serializerOptions = serializerOptions;
-        _ownsConnection = ownsConnection;
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(multiplexer);
         ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
         Name = name;
-        _multiplexer = multiplexer;
-        _database = multiplexer.GetDatabase(database);
+        _ownedMultiplexer = ownsConnection ? multiplexer : null;
+        _getMultiplexer = _ => Task.FromResult(multiplexer);
+        _databaseNumber = database;
+        _keyPrefix = prefix.TrimEnd(':') + ":";
+        _lockKeyPrefix = _keyPrefix + RedisLock.KeyNamespace;
+        _scanPattern = BuildScanPattern(_keyPrefix);
+    }
+
+    internal RedisCacheStore(
+        string name,
+        Func<CancellationToken, Task<IConnectionMultiplexer>> getMultiplexer,
+        string prefix,
+        int database = -1,
+        JsonSerializerOptions? serializerOptions = null)
+    {
+        _serializerOptions = serializerOptions;
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(getMultiplexer);
+        ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
+        Name = name;
+        _getMultiplexer = getMultiplexer;
+        _databaseNumber = database;
         _keyPrefix = prefix.TrimEnd(':') + ":";
         _lockKeyPrefix = _keyPrefix + RedisLock.KeyNamespace;
         _scanPattern = BuildScanPattern(_keyPrefix);
@@ -87,6 +105,9 @@ public sealed class RedisCacheStore : ICacheStore, IPrefixFlushableCacheStore, I
 
     private JsonTypeInfo<T> TypeInfo<T>() => (JsonTypeInfo<T>)(_serializerOptions ?? DefaultOptions()).GetTypeInfo(typeof(T));
 
+    private async Task<IDatabase> GetDatabaseAsync(CancellationToken cancellationToken) =>
+        (await _getMultiplexer(cancellationToken).ConfigureAwait(false)).GetDatabase(_databaseNumber);
+
     [UnconditionalSuppressMessage("Trimming", "IL2026",
         Justification = "Without caller options the default reflection resolver is used exactly as before; when reflection is disabled (Native AOT) GetTypeInfo throws NotSupportedException, so a missing resolver fails loudly. Applications that trim or use AOT pass options with a source-generated resolver.")]
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "See IL2026.")]
@@ -96,7 +117,8 @@ public sealed class RedisCacheStore : ICacheStore, IPrefixFlushableCacheStore, I
     public async Task<(bool Found, T? Value)> TryGetAsync<T>(string key, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var value = await _database.StringGetAsync(Key(key)).ConfigureAwait(false);
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        var value = await database.StringGetAsync(Key(key)).ConfigureAwait(false);
         if (!value.HasValue) return (false, default);
         return (true, JsonSerializer.Deserialize((string)value!, TypeInfo<T>()));
     }
@@ -105,36 +127,40 @@ public sealed class RedisCacheStore : ICacheStore, IPrefixFlushableCacheStore, I
     public async Task SetAsync<T>(string key, T value, TimeSpan? ttl, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         if (ttl is { } lifetime && lifetime <= TimeSpan.Zero)
         {
-            await _database.KeyDeleteAsync(Key(key)).ConfigureAwait(false); // already expired: store nothing, drop the old value
+            await database.KeyDeleteAsync(Key(key)).ConfigureAwait(false); // already expired: store nothing, drop the old value
             return;
         }
 
         var serialized = JsonSerializer.Serialize(value, TypeInfo<T>());
         var expiration = ttl.HasValue ? new Expiration(ttl.Value) : Expiration.Default;
-        await _database.StringSetAsync(Key(key), serialized, expiration).ConfigureAwait(false);
+        await database.StringSetAsync(Key(key), serialized, expiration).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task<bool> RemoveAsync(string key, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return await _database.KeyDeleteAsync(Key(key)).ConfigureAwait(false);
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        return await database.KeyDeleteAsync(Key(key)).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task<bool> ExistsAsync(string key, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return await _database.KeyExistsAsync(Key(key)).ConfigureAwait(false);
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        return await database.KeyExistsAsync(Key(key)).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task<long> IncrementAsync(string key, long by, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return await _database.StringIncrementAsync(Key(key), by).ConfigureAwait(false);
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        return await database.StringIncrementAsync(Key(key), by).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -143,8 +169,9 @@ public sealed class RedisCacheStore : ICacheStore, IPrefixFlushableCacheStore, I
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(by);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ttl, TimeSpan.Zero);
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         var ttlMilliseconds = Math.Max(1L, checked((long)Math.Ceiling(ttl.TotalMilliseconds)));
-        var result = await _database.ScriptEvaluateAsync(IncrementWithExpiryScript,
+        var result = await database.ScriptEvaluateAsync(IncrementWithExpiryScript,
             [Key(key)], [by, ttlMilliseconds]).ConfigureAwait(false);
         return (long)result;
     }
@@ -153,7 +180,8 @@ public sealed class RedisCacheStore : ICacheStore, IPrefixFlushableCacheStore, I
     public async Task<long> DecrementAsync(string key, long by, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return await _database.StringDecrementAsync(Key(key), by).ConfigureAwait(false);
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        return await database.StringDecrementAsync(Key(key), by).ConfigureAwait(false);
     }
 
     // Keys are removed in bounded batches of single-key deletes, never one multi-key DEL, which a Redis Cluster refuses when the keys sit in different slots.
@@ -185,10 +213,12 @@ public sealed class RedisCacheStore : ICacheStore, IPrefixFlushableCacheStore, I
         // Look at every endpoint before deleting anything: a primary that is down is reported, not skipped, so the call never claims
         // to have cleared keys that it could not reach.
         var primaries = new List<IServer>();
-        foreach (var endpoint in _multiplexer.GetEndPoints())
+        var multiplexer = await _getMultiplexer(cancellationToken).ConfigureAwait(false);
+        var database = multiplexer.GetDatabase(_databaseNumber);
+        foreach (var endpoint in multiplexer.GetEndPoints())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var server = _multiplexer.GetServer(endpoint);
+            var server = multiplexer.GetServer(endpoint);
             if (server.IsReplica) continue;
             if (!server.IsConnected)
             {
@@ -202,11 +232,11 @@ public sealed class RedisCacheStore : ICacheStore, IPrefixFlushableCacheStore, I
         var pending = new List<Task>(DeleteBatchSize);
         foreach (var server in primaries)
         {
-            await foreach (var key in server.KeysAsync(database: _database.Database, pattern: pattern).WithCancellation(cancellationToken).ConfigureAwait(false))
+            await foreach (var key in server.KeysAsync(database: database.Database, pattern: pattern).WithCancellation(cancellationToken).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (key.ToString().StartsWith(_lockKeyPrefix, StringComparison.Ordinal)) continue;
-                pending.Add(_database.KeyDeleteAsync(key));
+                pending.Add(database.KeyDeleteAsync(key));
                 if (pending.Count < DeleteBatchSize) continue;
                 await Task.WhenAll(pending).ConfigureAwait(false);
                 pending.Clear();
@@ -219,9 +249,6 @@ public sealed class RedisCacheStore : ICacheStore, IPrefixFlushableCacheStore, I
     /// <inheritdoc />
     public void Dispose()
     {
-        if (_ownsConnection)
-        {
-            _multiplexer.Dispose();
-        }
+        _ownedMultiplexer?.Dispose();
     }
 }

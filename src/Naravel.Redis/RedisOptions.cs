@@ -9,4 +9,9 @@ namespace Naravel.Redis;
 /// </remarks>
 public sealed class RedisOptions : ManagerOptions
 {
+    /// <summary>Warms configured <c>Redis:Stores</c> connections while the host starts. Later configuration additions and runtime extensions connect lazily. Defaults to <see langword="true"/>.</summary>
+    public bool ConnectOnStartup { get; set; } = true;
+
+    /// <summary>Fails host startup when configured Redis warm-up fails. When false, the host logs the exception type and continues; async use retries. Applies only when <see cref="ConnectOnStartup"/> is true; defaults to false.</summary>
+    public bool FailFastOnStartup { get; set; }
 }

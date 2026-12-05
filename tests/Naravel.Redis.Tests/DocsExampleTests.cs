@@ -18,16 +18,19 @@ public sealed class DocsExampleTests
 
         public string Name => "reports";
 
-        public IConnectionMultiplexer Multiplexer => throw new NotSupportedException();
+        public ValueTask<IConnectionMultiplexer> GetMultiplexerAsync(CancellationToken ct = default) =>
+            ValueTask.FromException<IConnectionMultiplexer>(new NotSupportedException());
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private static IConfigurationRoot Configuration(params (string Key, string? Value)[] settings) =>
         new ConfigurationBuilder().AddInMemoryCollection(settings.ToDictionary(s => s.Key, s => s.Value)).Build();
 
-    private static ServiceProvider Provider(IConfiguration configuration, Opener? opener = null, Func<string, IConnectionMultiplexer>? open = null)
+    private static ServiceProvider Provider(IConfiguration configuration, Opener? opener = null, Func<ConfigurationOptions, Task<IConnectionMultiplexer>>? open = null)
     {
         var counting = opener ?? new Opener();
-        Func<string, IConnectionMultiplexer> opening = open ?? counting.Open;
+        Func<ConfigurationOptions, Task<IConnectionMultiplexer>> opening = open ?? counting.Open;
         var services = new ServiceCollection();
         services.AddSingleton(opening);
         services.AddNaravelRedis(configuration);
@@ -44,10 +47,10 @@ public sealed class DocsExampleTests
             ["Redis:Stores:other:ConnectionString"] = "other-host:6379"
         }).Build();
         var services = new ServiceCollection();
-        services.AddSingleton<Func<string, IConnectionMultiplexer>>(connectionString =>
+        services.AddSingleton<Func<ConfigurationOptions, Task<IConnectionMultiplexer>>>(_ => options =>
         {
-            opened.Add(connectionString);
-            return System.Reflection.DispatchProxy.Create<IConnectionMultiplexer, CountingMultiplexer>();
+            opened.Add(options.EndPoints.Single().ToString()!.Replace("Unspecified/", string.Empty, StringComparison.Ordinal));
+            return Task.FromResult(System.Reflection.DispatchProxy.Create<IConnectionMultiplexer, CountingMultiplexer>());
         });
         services.AddNaravelRedis(configuration);
         return services.BuildServiceProvider();
@@ -57,18 +60,19 @@ public sealed class DocsExampleTests
         act.Should().ThrowExactly<T>().Which.ParamName.Should().Be(param);
 
     [Fact]
-    public void The_quickstart_hands_out_the_default_connection_with_the_string_of_its_store()
+    public async Task The_quickstart_hands_out_the_default_connection_with_the_string_of_its_store()
     {
         var opener = new Opener();
-        using var provider = Provider(Configuration(
+        await using var provider = Provider(Configuration(
             ("Redis:Default", "main"),
             ("Redis:Stores:main:ConnectionString", "localhost:6379")), opener);
 
         var connection = provider.GetRequiredService<RedisManager>().Connection();   // what the quickstart's endpoint asks for
 
         connection.Name.Should().Be("main");
+        await provider.GetRequiredService<RedisManager>().GetMultiplexerAsync();
+        (await connection.GetMultiplexerAsync()).Should().BeSameAs(opener.Created.Single());   // the multiplexer is the one the opener returned: nothing wraps it
         opener.Opened.Should().ContainSingle().Which.Should().Be("localhost:6379");
-        connection.Multiplexer.Should().BeSameAs(opener.Created.Single());   // the multiplexer is the one the opener returned: nothing wraps it
         provider.GetRequiredService<IRedisConnection>().Should().BeSameAs(connection);
     }
 
@@ -100,7 +104,7 @@ public sealed class DocsExampleTests
     }
 
     [Fact]
-    public void A_missing_default_an_unknown_name_and_a_store_without_a_connection_string_give_the_documented_messages()
+    public async Task A_missing_default_an_unknown_name_and_a_store_without_a_connection_string_give_the_documented_messages()
     {
         using var noDefault = Provider(Configuration(("Redis:Stores:main:ConnectionString", "main-host:6379")));
         var missing = () => noDefault.GetRequiredService<RedisManager>().Connection();
@@ -122,10 +126,9 @@ public sealed class DocsExampleTests
 
         using var noString = Provider(Configuration(("Redis:Default", "bad"), ("Redis:Stores:bad:Other", "x")));
         var redisWithoutString = noString.GetRequiredService<RedisManager>();   // registering and resolving the manager did not fail
-        var byName = () => redisWithoutString.Connection("bad");
-        var byInjection = () => noString.GetRequiredService<IRedisConnection>();
-        byName.Should().ThrowExactly<InvalidOperationException>().Which.Message.Should().Be("Redis connection 'bad' requires ConnectionString.");
-        byInjection.Should().ThrowExactly<InvalidOperationException>().Which.Message.Should().Be("Redis connection 'bad' requires ConnectionString.");
+        noString.GetRequiredService<IRedisConnection>().Name.Should().Be("bad");
+        Func<Task> byName = () => redisWithoutString.GetMultiplexerAsync("bad");
+        await byName.Should().ThrowExactlyAsync<InvalidOperationException>().WithMessage("Redis connection 'bad' requires ConnectionString.");
     }
 
     [Fact]
@@ -145,30 +148,30 @@ public sealed class DocsExampleTests
     }
 
     [Fact]
-    public void A_connection_that_failed_to_open_is_not_remembered_and_the_error_is_the_clients_own()
+    public async Task A_connection_that_failed_to_open_is_not_remembered_and_the_error_is_the_clients_own()
     {
         var attempts = 0;
         var opener = new Opener();
         using var provider = Provider(
             Configuration(("Redis:Default", "main"), ("Redis:Stores:main:ConnectionString", "main-host:6379")),
-            open: connectionString => ++attempts == 1 ? throw new TimeoutException("no server") : opener.Open(connectionString));
+            open: options => ++attempts == 1 ? Task.FromException<IConnectionMultiplexer>(new TimeoutException("no server")) : opener.Open(options));
         var redis = provider.GetRequiredService<RedisManager>();
 
-        var first = () => redis.Connection("main");
+        Func<Task> first = () => redis.GetMultiplexerAsync("main");
 
-        first.Should().ThrowExactly<TimeoutException>().WithMessage("no server");
-        redis.Connection("main").Name.Should().Be("main");   // the next call tries again
+        await first.Should().ThrowExactlyAsync<TimeoutException>().WithMessage("no server");
+        (await redis.GetMultiplexerAsync("main")).Should().NotBeNull();   // the next call tries again
         opener.Opened.Should().ContainSingle();
     }
 
     [Fact]
-    public void Names_are_not_case_sensitive_and_a_second_AddNaravelRedis_is_ignored()
+    public async Task Names_are_not_case_sensitive_and_a_second_AddNaravelRedis_is_ignored()
     {
         var first = Configuration(("Redis:Default", "main"), ("Redis:Stores:main:ConnectionString", "main-host:6379"));
         var second = Configuration(("Redis:Default", "late"), ("Redis:Stores:late:ConnectionString", "late-host:6379"));
         var opener = new Opener();
         var services = new ServiceCollection();
-        services.AddSingleton<Func<string, IConnectionMultiplexer>>(opener.Open);
+        services.AddSingleton<Func<ConfigurationOptions, Task<IConnectionMultiplexer>>>(opener.Open);
         services.AddNaravelRedis(first);
 
         services.AddNaravelRedis(second);   // returns at once: neither its configuration nor its section is read
@@ -178,30 +181,31 @@ public sealed class DocsExampleTests
         var redis = provider.GetRequiredService<RedisManager>();
         redis.Connection("MAIN").Should().BeSameAs(redis.Connection("main"));
         redis.Connection().Name.Should().Be("main");
+        await redis.GetMultiplexerAsync();
         ((Action)(() => redis.Connection("late"))).Should().ThrowExactly<DriverNotRegisteredException>();
         opener.Opened.Should().ContainSingle();
     }
 
     // The two tests of the "Testing" section, as written there.
     [Fact]
-    public void A_name_opens_one_connection_with_the_string_of_its_store()
+    public async Task A_name_opens_one_connection_with_the_string_of_its_store()
     {
         var opened = new List<string>();
         using var provider = Build(opened);
         var redis = provider.GetRequiredService<RedisManager>();
 
-        redis.Connection("main");
-        redis.Connection("main");
-        redis.Connection("other");
+        await redis.GetMultiplexerAsync("main");
+        await redis.GetMultiplexerAsync("main");
+        await redis.GetMultiplexerAsync("other");
 
         opened.Should().Equal("main-host:6379", "other-host:6379");
     }
 
     [Fact]
-    public void The_multiplexer_is_disposed_once_with_the_host_and_not_by_the_borrower()
+    public async Task The_multiplexer_is_disposed_once_with_the_host_and_not_by_the_borrower()
     {
         using var provider = Build(new List<string>());
-        var multiplexer = provider.GetRequiredService<IRedisConnection>().Multiplexer;   // the default connection, borrowed
+        var multiplexer = await provider.GetRequiredService<RedisManager>().GetMultiplexerAsync();   // the default connection, borrowed
         var counter = (CountingMultiplexer)(object)multiplexer;
 
         counter.Disposed.Should().Be(0);
@@ -211,16 +215,17 @@ public sealed class DocsExampleTests
     }
 
     [Fact]
-    public void The_complete_example_opens_its_second_connection_with_its_own_string_and_extends_at_run_time()
+    public async Task The_complete_example_opens_its_second_connection_with_its_own_string_and_extends_at_run_time()
     {
         var opener = new Opener();
-        using var provider = Provider(Configuration(
+        await using var provider = Provider(Configuration(
             ("Redis:Default", "main"),
             ("Redis:Stores:main:ConnectionString", "localhost:6379"),
             ("Redis:Stores:sessions:ConnectionString", "localhost:6379,defaultDatabase=2")), opener);
         var manager = provider.GetRequiredService<RedisManager>();
 
         var sessions = manager.Connection("sessions");                       // GET /sessions/{id}
+        await manager.GetMultiplexerAsync("sessions");
         manager.Extend("reports", p => new ReportsRedisConnection(p));        // the run-time connection
 
         sessions.Name.Should().Be("sessions");

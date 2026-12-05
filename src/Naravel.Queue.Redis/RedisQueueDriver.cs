@@ -30,8 +30,9 @@ namespace Naravel.Queue.Redis;
 /// </summary>
 public class RedisQueueDriver : IQueueDriver, IDisposable
 {
-    private readonly bool _ownsConnection;
-    private readonly IConnectionMultiplexer _mux;
+    private readonly Func<CancellationToken, Task<IConnectionMultiplexer>> _getMultiplexer;
+    private readonly IConnectionMultiplexer? _ownedMultiplexer;
+    private readonly int _databaseNumber;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _visibilityTimeout;
     /// <inheritdoc />
@@ -54,25 +55,42 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
             throw new ArgumentOutOfRangeException(
                 nameof(visibilityTimeout), visibilityTimeout, "The visibility timeout must be greater than zero.");
 
-        _ownsConnection = ownsConnection;
-        _mux = mux;
+        _ownedMultiplexer = ownsConnection ? mux : null;
+        _getMultiplexer = _ => Task.FromResult(mux);
+        _databaseNumber = -1;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _visibilityTimeout = visibilityTimeout;
+    }
+
+    internal RedisQueueDriver(
+        Func<CancellationToken, Task<IConnectionMultiplexer>> getMultiplexer,
+        TimeSpan visibilityTimeout,
+        TimeProvider timeProvider)
+    {
+        if (visibilityTimeout <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(
+                nameof(visibilityTimeout), visibilityTimeout, "The visibility timeout must be greater than zero.");
+
+        ArgumentNullException.ThrowIfNull(getMultiplexer);
+        _getMultiplexer = getMultiplexer;
+        _databaseNumber = -1;
+        _timeProvider = timeProvider;
         _visibilityTimeout = visibilityTimeout;
     }
 
     /// <summary>Disposes the connection when the driver owns it; a borrowed connection is left to its owner.</summary>
     public void Dispose()
     {
-        if (_ownsConnection)
-        {
-            _mux.Dispose();
-        }
+        _ownedMultiplexer?.Dispose();
 
         GC.SuppressFinalize(this);
     }
 
-    private IDatabase Db => _mux.GetDatabase();
-    internal IConnectionMultiplexer Multiplexer => _mux;
+    internal Task<IConnectionMultiplexer> GetMultiplexerAsync(CancellationToken cancellationToken = default) =>
+        _getMultiplexer(cancellationToken);
+
+    private async Task<IDatabase> GetDatabaseAsync(CancellationToken cancellationToken) =>
+        (await _getMultiplexer(cancellationToken).ConfigureAwait(false)).GetDatabase(_databaseNumber);
 
     private static string MessagesKey(string q) => $"netqueue:{q}:messages";
     private static string DelayedKey(string q) => $"netqueue:{q}:delayed";
@@ -189,7 +207,7 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
         if (message.CreatedAt == default) message.CreatedAt = now;
         if (message.AvailableAt == default) message.AvailableAt = now;
 
-        var db = Db;
+        var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         var nowMs = now.ToUnixTimeMilliseconds();
         await db.ScriptEvaluateAsync(PushScript,
             [MessagesKey(message.Queue), DelayedKey(message.Queue), ReadyKey(message.Queue, message.Priority)],
@@ -200,7 +218,7 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     public async Task<QueuedMessage?> PopAsync(string queue, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var db = Db;
+        var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         var now = _timeProvider.GetUtcNow();
         var nowMs = now.ToUnixTimeMilliseconds();
         var result = await db.ScriptEvaluateAsync(PopScript,
@@ -217,7 +235,7 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     public async Task AckAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var db = Db;
+        var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         await db.ScriptEvaluateAsync(AckScript,
             [ReservedKey(message.Queue), MessagesKey(message.Queue)], [message.Id, message.ReservationId ?? string.Empty]);
     }
@@ -226,7 +244,7 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     public async Task ReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var db = Db;
+        var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         message.ReservedAt = null;
         var now = _timeProvider.GetUtcNow();
         message.AvailableAt = now + delay;
@@ -245,7 +263,7 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     public async Task<bool> TryFailAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var db = Db;
+        var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         var result = await db.ScriptEvaluateAsync(FailScript,
             [ReservedKey(message.Queue), MessagesKey(message.Queue)],
             [message.Id, message.ReservationId ?? string.Empty]);
@@ -273,7 +291,7 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     public async Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var db = Db;
+        var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         long total = 0;
         for (var p = 0; p <= 9; p++)
         {
@@ -313,10 +331,9 @@ public static class ServiceCollectionExtensions
                 ? redis.Connection(name)
                 : redis.FromConnectionString(store.GetRequired("ConnectionString"));
             return new RedisQueueDriver(
-                connection.Multiplexer,
+                cancellationToken => redis.GetMultiplexerAsync(connection.Name, cancellationToken),
                 TimeSpan.FromSeconds(visibilitySeconds),
-                ownsConnection: false,
-                timeProvider: provider.GetRequiredService<TimeProvider>());
+                provider.GetRequiredService<TimeProvider>());
         }, sectionName);
     }
 }

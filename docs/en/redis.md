@@ -1,6 +1,8 @@
 # Redis connections
 
-`Naravel.Redis` hands out **named, shared** Redis connections. It returns the real StackExchange.Redis `IConnectionMultiplexer` and never wraps commands (PDR-010). `Naravel.Cache.Redis` and `Naravel.Queue.Redis` borrow their connection from it, so one server is one connection, and one owner closes it.
+`Naravel.Redis` hands out **named, shared** Redis connections. `IRedisConnection.GetMultiplexerAsync` returns the real StackExchange.Redis `IConnectionMultiplexer` and never wraps commands (PDR-010). `Naravel.Cache.Redis` and `Naravel.Queue.Redis` borrow the same connection, so one server is one connection, and one owner closes it.
+
+Configured `Redis:Stores` connections are asynchronously warmed during host startup by default. `ConnectOnStartup: false` defers connection until the first Redis-backed async operation. A warm-up failure logs only the exception type and lets startup continue by default; `FailFastOnStartup: true` propagates the failure and prevents startup. Startup cancellation propagates. Connections registered with `Extend`, or added by a later configuration reload, are not part of startup warm-up and connect on first async use.
 
 ## Quickstart
 
@@ -29,7 +31,9 @@ var app = builder.Build();
 
 app.MapPost("/visits", async (RedisManager redis) =>
 {
-    var db = redis.Connection().Multiplexer.GetDatabase();   // the real StackExchange.Redis IDatabase
+    var connection = redis.Connection();
+    var multiplexer = await connection.GetMultiplexerAsync();
+    var db = multiplexer.GetDatabase();   // the real StackExchange.Redis IDatabase
     return new { count = await db.StringIncrementAsync("visits") };
 });
 
@@ -49,7 +53,7 @@ The cache and the queue borrow the same connection: name it in their stores (`"C
 
 ### Named connections
 
-A store under `Redis:Stores:<name>` is only a `ConnectionString`: the StackExchange.Redis string already carries every client option (TLS, password, `defaultDatabase`, timeouts), so Naravel invents no option names. `redis.Connection()` returns the default (`Redis:Default`), and `IRedisConnection` injects it. An unknown name throws and lists the available names; a store without `ConnectionString` throws naming the store.
+A store under `Redis:Stores:<name>` is only a `ConnectionString`: the StackExchange.Redis string already carries every client option (TLS, password, `defaultDatabase`, timeouts), so Naravel invents no option names. `redis.Connection()` returns a lazy handle for the default (`Redis:Default`), and `IRedisConnection` injects that handle. Call `GetMultiplexerAsync(ct)` to open or borrow its multiplexer. An unknown name throws and lists the available names; a store without `ConnectionString` throws naming the store when it is first opened.
 
 ### Cache and Queue
 
@@ -57,13 +61,13 @@ A cache or queue store names a connection with `Connection`. The old `Connection
 
 ### Ownership
 
-The manager creates a multiplexer on first use and disposes every one when the host shuts down. Consumers borrow it and must not dispose it. `RedisCacheStore`, `RedisLock` and `RedisQueueDriver` have an optional `ownsConnection` parameter: `true` (the default for the cache store and lock, as before) disposes the connection they were given, `false` (the default for the queue driver, as before, and what the registrations pass) leaves it to its owner. Because the registrations borrow, the connection the queue driver used to open and never close is now closed with the manager.
+The manager creates a multiplexer asynchronously on first use and disposes every one when the host shuts down. Consumers borrow it and must not dispose it. Redis-backed Cache and Queue operations await the shared connection; resolving a manager or connection handle does not open the network connection.
 
 ### Reload and run-time connections
 
-Changing a connection string in configuration makes the next `Connection(name)` open a new multiplexer; the old one stays open for requests still using it and is disposed with the manager. Unrelated configuration edits change nothing. Add a connection later with `redis.Extend("name", provider => ...)`.
+Changing a connection string in configuration retires the old handle; the next async operation opens a multiplexer from the current `IOptionsMonitor` settings. A connection already in use remains alive until the manager is disposed. A newly added configured name is registered on first resolution and also connects lazily. Unrelated configuration edits change nothing. Add a connection later with `redis.Extend("name", provider => ...)`; it is not warmed at startup.
 
-**In-memory secret retention:** current `RedisManager.FromConnectionString` keeps the raw connection string in the implicit connection's factory closure for the registry entry's lifetime, including after a successful connection. It is not used as the generated name or written to logs. The owner has assigned removal after successful open, while preserving retry after a failed open, to R36.1 under AD-007; this mitigation is not implemented yet. See the [changelog](../../CHANGELOG.md) for the 0.3.0 release limitation.
+**In-memory secret retention:** configured stores read their connection strings from `IOptionsMonitor` when opening. `FromConnectionString` hashes the input for a non-secret name and captures parsed `ConfigurationOptions`, not the raw input string, so the exact raw string instance is not retained by the registry closure. Foundation retains only a per-manager keyed digest for configuration-reload comparisons, not a plaintext copy of store values. The parsed options, configuration provider and multiplexer may still hold credentials in process memory; this reduces redundant retention but does not eliminate it.
 
 ## Errors
 
@@ -76,16 +80,16 @@ The messages below are the ones in the source. .NET adds ` (Parameter 'name')` t
 | `Connection(name)` with an empty or blank name | `ArgumentException`: `Driver name must not be blank.` |
 | `Connection()` when `Redis:Default` is empty or missing | `InvalidOperationException`: `No default driver is configured for IRedisConnection. Set the 'Default' option or pass a driver name explicitly.` The option meant is `Redis:Default`. |
 | `Connection("nope")` for a name that is not a store, an `Extend`ed connection or an implicit one | `DriverNotRegisteredException`, an `InvalidOperationException`: `Driver 'nope' is not registered for IRedisConnection. Available drivers: main, other.` The names are sorted, and the implicit ones (`implicit-` plus a hash) are listed too. |
-| The first `Connection(name)` of a store that has no `ConnectionString` | `InvalidOperationException`: `Redis connection 'bad' requires ConnectionString.` Registering does not fail; the check runs when the name is first asked for, which for the default connection is the first time `IRedisConnection` is resolved. |
+| The first `GetMultiplexerAsync` of a store that has no `ConnectionString` | `InvalidOperationException`: `Redis connection 'bad' requires ConnectionString.` Resolving the handle does not connect; the check runs on async use or startup warm-up. |
 | `FromConnectionString` with a null, empty or blank string | `ArgumentNullException` for null, `ArgumentException` for the others; parameter `connectionString` |
 | `Connection(name)` (any call that resolves a connection) after the host disposed the manager | `ObjectDisposedException`, object name `RedisManager`. `Forget` returns `false`, `ForgetAll` does nothing and `Extend` still registers a factory that can no longer be used; none of them throws. |
-| The client cannot connect | What `ConnectionMultiplexer.Connect` throws, unwrapped. A connection that failed to open is not remembered: the next `Connection(name)` tries again. |
+| The client cannot connect | What `ConnectionMultiplexer.ConnectAsync` throws, unwrapped. A faulted or cancelled connection task is not remembered: the next `GetMultiplexerAsync` retries. |
 
-**No error at all.** `Connection("MAIN")` for a store named `main` (names are not case sensitive, and it is the same connection); `Connection("main")` or `FromConnectionString` with the same string twice (one multiplexer); a configuration change that does not touch `Redis` (nothing is reopened); and a second `AddNaravelRedis`, which returns at once, so **its `configuration` and `sectionName` are ignored**. That is what lets `AddNaravelRedisCache` call it for you, but it means the first call decides the stores.
+**No error at all.** `Connection("MAIN")` for a store named `main` (names are not case sensitive, and it is the same handle); `FromConnectionString` with the same string twice (one multiplexer after async use); a configuration change that does not touch `Redis` (nothing is reopened); and a second `AddNaravelRedis`, which returns at once, so **its `configuration` and `sectionName` are ignored**. That is what lets `AddNaravelRedisCache` call it for you, but it means the first call decides the stores.
 
 ## Testing
 
-There is no fake of the Redis protocol: it would fake behaviour (scripts, expiry) the server defines. The seam is a `Func<string, IConnectionMultiplexer>` registered in DI before `AddNaravelRedis`: it receives the connection string and returns the multiplexer, so a test can count the connections, see which string each one got, or return a stand-in. The stand-in below answers every member with its default and counts `Dispose`; use your own if your code calls the database.
+There is no fake of the Redis protocol: it would fake behaviour (scripts, expiry) the server defines. The seam is a `Func<ConfigurationOptions, Task<IConnectionMultiplexer>>` registered in DI before `AddNaravelRedis`: it receives parsed options and returns the multiplexer, so a test can count connection attempts or return a stand-in without retaining the raw connection string. The stand-in below answers every member with its default and counts `Dispose`; use your own if your code calls the database.
 
 ```csharp
 public class CountingMultiplexer : DispatchProxy
@@ -109,34 +113,34 @@ static ServiceProvider Build(List<string> opened)
         ["Redis:Stores:other:ConnectionString"] = "other-host:6379"
     }).Build();
     var services = new ServiceCollection();
-    services.AddSingleton<Func<string, IConnectionMultiplexer>>(connectionString =>
+    services.AddSingleton<Func<ConfigurationOptions, Task<IConnectionMultiplexer>>>(_ => options =>
     {
-        opened.Add(connectionString);
-        return DispatchProxy.Create<IConnectionMultiplexer, CountingMultiplexer>();
+        opened.Add(options.EndPoints.Single().ToString()!);
+        return Task.FromResult(DispatchProxy.Create<IConnectionMultiplexer, CountingMultiplexer>());
     });
     services.AddNaravelRedis(configuration);
     return services.BuildServiceProvider();
 }
 
 [Fact]
-public void A_name_opens_one_connection_with_the_string_of_its_store()
+public async Task A_name_opens_one_connection_with_the_string_of_its_store()
 {
     var opened = new List<string>();
     using var provider = Build(opened);
     var redis = provider.GetRequiredService<RedisManager>();
 
-    redis.Connection("main");
-    redis.Connection("main");
-    redis.Connection("other");
+    await redis.Connection("main").GetMultiplexerAsync();
+    await redis.Connection("main").GetMultiplexerAsync();
+    await redis.Connection("other").GetMultiplexerAsync();
 
     opened.Should().Equal("main-host:6379", "other-host:6379");
 }
 
 [Fact]
-public void The_multiplexer_is_disposed_once_with_the_host_and_not_by_the_borrower()
+public async Task The_multiplexer_is_disposed_once_with_the_host_and_not_by_the_borrower()
 {
     using var provider = Build(new List<string>());
-    var multiplexer = provider.GetRequiredService<IRedisConnection>().Multiplexer;   // the default connection, borrowed
+    var multiplexer = await provider.GetRequiredService<IRedisConnection>().GetMultiplexerAsync();   // the default connection, borrowed
     var counter = (CountingMultiplexer)(object)multiplexer;
 
     counter.Disposed.Should().Be(0);
@@ -158,7 +162,8 @@ builder.Services.AddNaravelRedis(builder.Configuration);        // reads Redis:D
 
 app.MapPost("/visits", async (RedisManager redis, CancellationToken ct) =>
 {
-    var db = redis.Connection().Multiplexer.GetDatabase();      // the real StackExchange.Redis IDatabase
+    var multiplexer = await redis.Connection().GetMultiplexerAsync(ct);
+    var db = multiplexer.GetDatabase();      // the real StackExchange.Redis IDatabase
     var count = await db.StringIncrementAsync("visits");
     return Results.Ok(new { count });
 });
@@ -168,7 +173,8 @@ app.MapPost("/visits", async (RedisManager redis, CancellationToken ct) =>
 //                                              "sessions": { "ConnectionString": "localhost:6379,defaultDatabase=2" } } }
 app.MapGet("/sessions/{id}", async (string id, RedisManager redis) =>
 {
-    var db = redis.Connection("sessions").Multiplexer.GetDatabase();
+    var multiplexer = await redis.Connection("sessions").GetMultiplexerAsync();
+    var db = multiplexer.GetDatabase();
     var value = await db.StringGetAsync($"session:{id}");
     return value.HasValue ? Results.Ok(value.ToString()) : Results.NotFound();
 });
@@ -187,8 +193,8 @@ None of its own: the client exposes its own counters. Connection strings and pas
 ## How it is built
 
 - `RedisManager` is a Foundation `Manager<IRedisConnection, RedisOptions>`; each connection is a driver, so `Extend`, reload and disposal come from the base class (PDR-004, PDR-005).
-- `FromConnectionString` registers a driver named by the hash on first use. The string is kept only inside the factory that opens the connection.
-- The multiplexer is opened with `ConnectionMultiplexer.Connect` (synchronous), because Cache and Queue resolve their stores synchronously.
+- `FromConnectionString` registers a lazy driver named by a keyed hash; it does not connect until `GetMultiplexerAsync` is called.
+- `RedisConnection` caches one async connection task per name. Failed or cancelled tasks are discarded so the next async use retries. Cache and Queue operations await this path; no public command wrapper is introduced.
 
 ## Not included (by decision)
 

@@ -43,11 +43,24 @@ Owner-approved constructor-signature breaks are allowed for this stage; do not r
    `Microsoft.Extensions.TimeProvider.Testing` only in focused test projects for deterministic expiry/delay tests.
    `MemoryCacheStore` uses the provider for counter-window expiry decisions; physical cleanup follows the relative
    expiration behavior of the native `IMemoryCache`.
-2. **AD-004 — Redis initialization:** use an internal `Lazy<Task<IConnectionMultiplexer>>` in Redis-backed stores and
-   drivers and await it in async operations. Preserve the manager-owned shared multiplexer per named connection. Discard
-   faulted or cancelled tasks so a later call retries. Do not add `GetStoreAsync` or another public async resolution
-   API. Use Foundation's existing async registry factory and `Manager.DriverAsync` internally. Add `ConnectOnStartup`
-   warm-up (default `true`) and `FailFastOnStartup` (default `false`); define startup failure and cancellation behavior.
+2. **AD-004 — Redis initialization:** use one async-lazy connection task per named Redis connection and await it in
+   Redis-backed Cache and Queue operations. Preserve the manager-owned shared multiplexer. Discard faulted or cancelled
+   tasks so a later call retries. The public connection contract is asynchronous: `IRedisConnection` exposes
+   `ValueTask<IConnectionMultiplexer> GetMultiplexerAsync(CancellationToken)` and inherits `IAsyncDisposable`; the
+   synchronous `Multiplexer` property is removed without a compatibility shim. `RedisManager.FromConnectionString`
+   returns a lazy handle and does not connect at construction.
+   **Owner-approved resolution of the original contract conflict:** the published synchronous property made direct Redis
+   initialization synchronous, while the initial no-new-public-API rule prohibited an async alternative. The options
+   considered were to retain the synchronous property as an exception or stop and report the conflict. The owner instead
+   approved removing the property and replacing it with `GetMultiplexerAsync`; do not add a sync wrapper. `Manager.DriverAsync`
+   remains a cheap driver-handle resolution and does not open the multiplexer; connection resolution and connection
+   establishment are separate operations. The async-lazy is awaited only by `GetMultiplexerAsync` or dependent async
+   Cache/Queue operations.
+   `ConnectOnStartup` warms configured `Redis:Stores` only (default `true`); a failure logs the exception type and
+   startup continues by default. `FailFastOnStartup` defaults to `false`; when true, the failure propagates and host
+   startup fails. Startup cancellation propagates. `ConnectOnStartup: false`, runtime `Extend` connections and newly
+   added configuration stores connect lazily on first async use. A connection already in flight during a reload remains
+   owned until its borrowers are safe to retire and is disposed exactly once with the manager.
    Remove `Task.Run` around Memcached increment/decrement. Use the pinned client’s native async counter APIs if present;
    otherwise evaluate and record genuinely non-blocking alternatives, including dependency replacement, before choosing
    or swapping the client. A synchronous network call on a thread-pool thread is not an acceptable fallback.
@@ -64,15 +77,34 @@ Owner-approved constructor-signature breaks are allowed for this stage; do not r
    by a small upstream organization, so maintenance continuity remains a dependency risk. It adds transitive
    `Microsoft.IO.RecyclableMemoryStream`, `MsgPack.Cli`, and Newtonsoft BSON packages. This trade-off is accepted for
    0.4.0 to retain truly asynchronous counter I/O without maintaining a private protocol client.
+   **Implementation finding:** this client preserves the Enyim namespace and protocol/configuration model, but is not
+   source- or binary-compatible with the old provider API: `GetAsync` returns the decoded value rather than a result
+   wrapper, expiry-bearing writes use `StoreAsync(StoreMode, ..., TimeSpan, CancellationToken)`, and DI uses
+   `AddMemcached` with `MemcachedClientOptions`. The provider adapts to those verified signatures and keeps the
+   existing cache-store API; applications that directly depended on the old transitive Enyim package must add their
+   own dependency or migrate. Counter operations use native `IncrementAsync`/`DecrementAsync` overloads and forward
+   cancellation. This is the owner-approved 0.x dependency break, not a reason to retain `Task.Run`.
    Evidence: [VIEApps package metadata](https://api.nuget.org/v3-flatcontainer/vieapps.enyim.caching/10.10.2609.2/vieapps.enyim.caching.nuspec),
    [VIEApps async client API](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/IMemcachedClient.cs),
    [VIEApps license](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/LICENSE.md),
    [MemcachedSharp metadata](https://api.nuget.org/v3/registration5-semver1/memcachedsharp/1.1.0.json),
    and [MemcachedSharp repository activity](https://api.github.com/repos/bcuff/MemcachedSharp).
-3. **AD-007 — Redis secret retention:** resolve Redis settings from `IOptionsMonitor` at connect/reconnect time, build
-   `ConfigurationOptions`, and avoid retaining a separate raw connection string in a registry closure. Credentials
-   necessarily remain in process memory through the multiplexer/configuration provider. This is low priority; if not
-   trivial, record the remaining behavior as **ACCEPTED RISK** and do not expand scope.
+3. **AD-007 — Redis secret retention:** resolve configured Redis settings from `IOptionsMonitor` at connect/reconnect
+   time, build `ConfigurationOptions`, and avoid retaining a separate raw connection string in a registry closure.
+   `FromConnectionString` retains parsed `ConfigurationOptions` to support a caller-supplied connection and retry, not
+   the original raw string instance; a reflection regression test checks the registry closure after a successful open.
+   Foundation's store-reload fingerprint must also avoid retaining plaintext values: compute a per-manager keyed
+   HMAC-SHA256 over the existing structural fingerprint and retain only the digest, preserving reload comparisons
+   without a long-lived raw settings copy. Zero the transient byte buffer and test that the retained fingerprint
+   contains neither the configured connection string nor its host/password text.
+   Credentials necessarily remain in process memory through the parsed options, configuration provider and multiplexer.
+   This reduces redundant retention but does not eliminate credential lifetime in process memory.
+
+The approved removal of `IRedisConnection.Multiplexer` is recorded as `*REMOVED*` in the Unshipped API baseline. The
+Redis connection implementation also supports synchronous disposal because Foundation's manager recognizes both
+disposal conventions; the public `IRedisConnection` contract requires `IAsyncDisposable`. Foundation's synchronous
+manager disposal now rejects owned async-only drivers and directs callers to `DisposeAsync`, rather than blocking on
+their asynchronous cleanup.
 
 ## R36.2 — Cache semantics
 

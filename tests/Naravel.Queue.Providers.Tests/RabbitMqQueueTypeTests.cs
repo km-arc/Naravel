@@ -47,7 +47,7 @@ public sealed class RabbitMqQueueTypeTests
     }
 
     [Fact]
-    public void Configuration_selects_the_queue_type_and_limit()
+    public async Task Configuration_selects_the_queue_type_and_limit()
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -61,7 +61,7 @@ public sealed class RabbitMqQueueTypeTests
         services.AddRabbitMqDriver(configuration);
 
         // Building the driver must not connect; a wrong type or limit would throw here.
-        using var provider = services.BuildServiceProvider();
+        await using var provider = services.BuildServiceProvider();
         provider.GetRequiredService<QueueManager>().Connection("rabbit").Should().BeOfType<RabbitMqQueueDriver>();
     }
 }

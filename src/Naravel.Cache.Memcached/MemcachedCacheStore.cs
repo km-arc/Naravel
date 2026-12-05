@@ -1,10 +1,11 @@
 using System.Globalization;
 using Enyim.Caching;
+using Enyim.Caching.Memcached;
 using Naravel.Cache.Abstractions;
 
 namespace Naravel.Cache.Memcached;
 
-/// <summary>Memcached cache store using the configured Enyim transcoder and store key prefix.</summary>
+/// <summary>Memcached cache store using the configured client transcoder and store key prefix.</summary>
 /// <remarks><b>Laravel equivalent:</b> the Memcached cache store. <b>Different on purpose:</b> Laravel's <c>Cache::flush()</c> on Memcached clears the whole cluster; <see cref="FlushAsync"/> throws <see cref="NotSupportedException"/> instead, because Memcached has no way to remove only the keys of one store.</remarks>
 public sealed class MemcachedCacheStore : ICacheStore
 {
@@ -39,10 +40,10 @@ public sealed class MemcachedCacheStore : ICacheStore
         if (TryGetIntegralType(typeof(T), out var integralType))
         {
             // Integral values are stored as decimal text so that memcached INCR/DECR can operate on them.
-            var text = await _client.GetAsync<string>(fullKey).ConfigureAwait(false);
-            if (text.HasValue && text.Value is not null)
+            var value = await _client.GetAsync(fullKey, cancellationToken).ConfigureAwait(false);
+            if (value is string text)
             {
-                return (true, (T)Convert.ChangeType(text.Value, integralType, CultureInfo.InvariantCulture));
+                return (true, (T)Convert.ChangeType(text, integralType, CultureInfo.InvariantCulture));
             }
         }
 
@@ -50,17 +51,17 @@ public sealed class MemcachedCacheStore : ICacheStore
         {
             // Guid, DateTimeOffset and decimal are not round-tripped by Enyim's transcoder (a hit came back as the
             // default value), so they are stored as culture-invariant text and parsed back.
-            var text = await _client.GetAsync<string>(fullKey).ConfigureAwait(false);
-            if (text.HasValue && text.Value is not null)
+            var value = await _client.GetAsync(fullKey, cancellationToken).ConfigureAwait(false);
+            if (value is string text)
             {
-                return (true, (T)DecodeText(text.Value, textType));
+                return (true, (T)DecodeText(text, textType));
             }
 
             return (false, default);
         }
 
-        var result = await _client.GetAsync<T>(fullKey).ConfigureAwait(false);
-        return result.HasValue ? (true, result.Value) : (false, default);
+        var stored = await _client.GetAsync(fullKey, cancellationToken).ConfigureAwait(false);
+        return stored is T typed ? (true, typed) : (false, default);
     }
 
     /// <inheritdoc />
@@ -70,7 +71,7 @@ public sealed class MemcachedCacheStore : ICacheStore
         if (ttl is { } lifetime && lifetime <= TimeSpan.Zero)
         {
             // Memcached reads an expiry of zero as "never expires", so a zero or negative lifetime must not reach the client as a Set.
-            await _client.RemoveAsync(Key(key)).ConfigureAwait(false);
+            await _client.RemoveAsync(Key(key), cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -80,21 +81,21 @@ public sealed class MemcachedCacheStore : ICacheStore
                 ? EncodeText(value)
                 : value!;
         var expiration = ttl is { } positive ? NormalizeExpiry(positive) : TimeSpan.Zero;
-        await _client.SetAsync(Key(key), stored, expiration).ConfigureAwait(false);
+        await _client.StoreAsync(StoreMode.Set, Key(key), stored, expiration, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public Task<bool> RemoveAsync(string key, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return _client.RemoveAsync(Key(key));
+        return _client.RemoveAsync(Key(key), cancellationToken);
     }
 
     /// <inheritdoc />
     public Task<bool> ExistsAsync(string key, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return ExistsCoreAsync(Key(key));
+        return ExistsCoreAsync(Key(key), cancellationToken);
     }
 
     /// <inheritdoc />
@@ -103,8 +104,8 @@ public sealed class MemcachedCacheStore : ICacheStore
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegative(by);
         var fullKey = Key(key);
-        if (await _client.AddAsync(fullKey, Counter(by), TimeSpan.Zero).ConfigureAwait(false)) return by;
-        return await Task.Run(() => (long)_client.Increment(fullKey, (ulong)by, (ulong)by), cancellationToken).ConfigureAwait(false);
+        if (await _client.StoreAsync(StoreMode.Add, fullKey, Counter(by), TimeSpan.Zero, cancellationToken).ConfigureAwait(false)) return by;
+        return (long)await _client.IncrementAsync(fullKey, (ulong)by, (ulong)by, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -115,13 +116,13 @@ public sealed class MemcachedCacheStore : ICacheStore
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ttl, TimeSpan.Zero);
         var fullKey = Key(key);
         var effectiveTtl = NormalizeExpiry(ttl);
-        if (await _client.AddAsync(fullKey, Counter(by), effectiveTtl).ConfigureAwait(false)) return by;
+        if (await _client.StoreAsync(StoreMode.Add, fullKey, Counter(by), effectiveTtl, cancellationToken).ConfigureAwait(false)) return by;
         // The key may expire between the add and the increment. Increment then creates it, and without a ttl the
         // new counter would never expire (a permanently rejected rate-limit subject), so pass the same ttl here.
-        return await Task.Run(() => (long)_client.Increment(fullKey, (ulong)by, (ulong)by, effectiveTtl), cancellationToken).ConfigureAwait(false);
+        return (long)await _client.IncrementAsync(fullKey, (ulong)by, (ulong)by, effectiveTtl, cancellationToken).ConfigureAwait(false);
     }
 
-    // EnyimMemcachedCore converts a TimeSpan expiry via (uint)validFor.TotalSeconds, which truncates any positive
+    // The client converts a TimeSpan expiry via (uint)validFor.TotalSeconds, which truncates any positive
     // sub-second duration to 0 (no expiry in Memcached). Clamp positive durations below 1s up to 1s.
     private static TimeSpan NormalizeExpiry(TimeSpan ttl) =>
         ttl < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : ttl;
@@ -132,8 +133,8 @@ public sealed class MemcachedCacheStore : ICacheStore
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegative(by);
         var fullKey = Key(key);
-        await _client.AddAsync(fullKey, Counter(0), TimeSpan.Zero).ConfigureAwait(false);
-        return await Task.Run(() => (long)_client.Decrement(fullKey, 0UL, (ulong)by), cancellationToken).ConfigureAwait(false);
+        await _client.StoreAsync(StoreMode.Add, fullKey, Counter(0), TimeSpan.Zero, cancellationToken).ConfigureAwait(false);
+        return (long)await _client.DecrementAsync(fullKey, 0UL, (ulong)by, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Always throws: Memcached cannot remove only the keys of this store.</summary>
@@ -144,7 +145,7 @@ public sealed class MemcachedCacheStore : ICacheStore
             $"The Memcached store '{Name}' cannot be flushed: Memcached cannot remove only the keys of one store, and its only flush, flush_all, " +
             "clears every key on every node of the cluster, including other applications. Invalidate a group of keys with Tags(...).FlushAsync().");
 
-    // memcached INCR/DECR only work on values stored as decimal ASCII text. Enyim serializes numbers
+    // memcached INCR/DECR only work on values stored as decimal ASCII text. The client serializes numbers
     // (for example a boxed long) as typed binary, which the server rejects as non-numeric, so every
     // counter is created and written as text.
     private static string Counter(long value) => value.ToString(CultureInfo.InvariantCulture);
@@ -179,13 +180,8 @@ public sealed class MemcachedCacheStore : ICacheStore
         return decimal.Parse(text, NumberStyles.Number, CultureInfo.InvariantCulture);
     }
 
-    // The non-generic Get reports presence for any stored value type; Enyim's GetAsync<object> reports a miss
-    // for items that exist, so it must not be used for existence checks.
-    private async Task<bool> ExistsCoreAsync(string key)
+    private async Task<bool> ExistsCoreAsync(string key, CancellationToken cancellationToken)
     {
-#pragma warning disable CS0618 // Obsolete in favour of GetAsync<T>, which cannot express "any type" (see above).
-        var result = await _client.GetAsync(key).ConfigureAwait(false);
-#pragma warning restore CS0618
-        return result.Success && result.HasValue;
+        return await _client.GetAsync(key, cancellationToken).ConfigureAwait(false) is not null;
     }
 }

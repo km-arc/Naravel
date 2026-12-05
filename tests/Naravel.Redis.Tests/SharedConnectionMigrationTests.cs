@@ -18,7 +18,7 @@ public sealed class SharedConnectionMigrationTests
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var opener = new Opener();
         var services = new ServiceCollection();
-        services.AddSingleton<Func<string, IConnectionMultiplexer>>(opener.Open);
+        services.AddSingleton<Func<ConfigurationOptions, Task<IConnectionMultiplexer>>>(opener.Open);
         register?.Invoke(services, configuration);
         return (services.BuildServiceProvider(), opener);
     }
@@ -28,7 +28,7 @@ public sealed class SharedConnectionMigrationTests
     private static ICacheLock Lock(ServiceProvider provider, string name) => provider.GetRequiredService<IDriverRegistry<ICacheLock>>().Create(name, provider);
 
     [Fact]
-    public void A_cache_store_and_its_lock_with_one_connection_string_open_one_connection()
+    public async Task A_cache_store_and_its_lock_with_one_connection_string_open_one_connection()
     {
         var (provider, opener) = Build(
             new() { ["Cache:Stores:app:Driver"] = "redis", ["Cache:Stores:app:ConnectionString"] = "host:6379" },
@@ -38,14 +38,14 @@ public sealed class SharedConnectionMigrationTests
                 services.AddNaravelRedisCache(configuration);
             });
 
-        Store(provider, "app");
-        Lock(provider, "app");
+        await Store(provider, "app").SetAsync("key", "value", null);
+        await Lock(provider, "app").AcquireAsync("key", TimeSpan.FromMinutes(1));
 
         opener.Opened.Should().ContainSingle().Which.Should().Be("host:6379");
     }
 
     [Fact]
-    public void Two_cache_stores_with_the_same_connection_string_share_it()
+    public async Task Two_cache_stores_with_the_same_connection_string_share_it()
     {
         var (provider, opener) = Build(
             new()
@@ -59,14 +59,14 @@ public sealed class SharedConnectionMigrationTests
                 services.AddNaravelRedisCache(configuration);
             });
 
-        Store(provider, "one");
-        Store(provider, "two");
+        await Store(provider, "one").SetAsync("key", "value", null);
+        await Store(provider, "two").SetAsync("key", "value", null);
 
         opener.Opened.Should().ContainSingle();
     }
 
     [Fact]
-    public void A_cache_store_can_name_a_shared_connection_and_a_queue_store_reuses_it()
+    public async Task A_cache_store_can_name_a_shared_connection_and_a_queue_store_reuses_it()
     {
         var (provider, opener) = Build(
             new()
@@ -84,14 +84,15 @@ public sealed class SharedConnectionMigrationTests
                 services.AddRedisDriver(configuration);
             });
 
-        Store(provider, "app");
-        provider.GetRequiredService<IDriverRegistry<IQueueDriver>>().Create("jobs", provider).Should().BeOfType<RedisQueueDriver>();
+        await Store(provider, "app").SetAsync("key", "value", null);
+        var queue = provider.GetRequiredService<IDriverRegistry<IQueueDriver>>().Create("jobs", provider).Should().BeOfType<RedisQueueDriver>().Subject;
+        await queue.PushAsync(new QueuedMessage { Id = "job", Queue = "jobs" });
 
         opener.Opened.Should().Equal("main-host:6379");
     }
 
     [Fact]
-    public void Disposing_a_borrowed_store_does_not_close_the_shared_connection_but_the_manager_does_once()
+    public async Task Disposing_a_borrowed_store_does_not_close_the_shared_connection_but_the_manager_does_once()
     {
         var (provider, opener) = Build(
             new() { ["Cache:Stores:app:Driver"] = "redis", ["Cache:Stores:app:ConnectionString"] = "host:6379" },
@@ -100,8 +101,12 @@ public sealed class SharedConnectionMigrationTests
                 services.AddNaravelCache(configuration);
                 services.AddNaravelRedisCache(configuration);
             });
-        ((IDisposable)Store(provider, "app")).Dispose();
-        ((IDisposable)Lock(provider, "app")).Dispose();
+        var store = Store(provider, "app");
+        var cacheLock = Lock(provider, "app");
+        await store.SetAsync("key", "value", null);
+        await cacheLock.AcquireAsync("key", TimeSpan.FromMinutes(1));
+        ((IDisposable)store).Dispose();
+        ((IDisposable)cacheLock).Dispose();
 
         opener.Created.Should().ContainSingle().Which.Disposed.Should().Be(0);
         provider.Dispose();
@@ -126,10 +131,10 @@ public sealed class SharedConnectionMigrationTests
     }
 
     [Fact]
-    public void A_queue_driver_told_to_own_its_connection_disposes_it()
+    public async Task A_queue_driver_told_to_own_its_connection_disposes_it()
     {
         var opener = new Opener();
-        var multiplexer = opener.Open("x");
+        var multiplexer = await opener.Open(ConfigurationOptions.Parse("x"));
         var driver = new RedisQueueDriver(multiplexer, TimeSpan.FromSeconds(1), ownsConnection: true);
 
         driver.Dispose();
@@ -139,10 +144,10 @@ public sealed class SharedConnectionMigrationTests
     }
 
     [Fact]
-    public void A_queue_driver_leaves_the_connection_it_was_given_open_by_default()
+    public async Task A_queue_driver_leaves_the_connection_it_was_given_open_by_default()
     {
         var opener = new Opener();
-        var driver = new RedisQueueDriver(opener.Open("x"), TimeSpan.FromSeconds(1));
+        var driver = new RedisQueueDriver(await opener.Open(ConfigurationOptions.Parse("x")), TimeSpan.FromSeconds(1));
 
         driver.Dispose();
 
@@ -150,12 +155,12 @@ public sealed class SharedConnectionMigrationTests
     }
 
     [Fact]
-    public void The_public_constructors_still_dispose_the_connection_they_were_given_by_default()
+    public async Task The_public_constructors_still_dispose_the_connection_they_were_given_by_default()
     {
         var opener = new Opener();
-        new RedisCacheStore("s", opener.Open("a"), "p").Dispose();
-        new RedisLock(opener.Open("b"), "p").Dispose();
-        new RedisCacheStore("s", opener.Open("c"), "p", ownsConnection: false).Dispose();
+        new RedisCacheStore("s", await opener.Open(ConfigurationOptions.Parse("a")), "p").Dispose();
+        new RedisLock(await opener.Open(ConfigurationOptions.Parse("b")), "p").Dispose();
+        new RedisCacheStore("s", await opener.Open(ConfigurationOptions.Parse("c")), "p", ownsConnection: false).Dispose();
 
         opener.Created.Select(multiplexer => multiplexer.Disposed).Should().Equal(1, 1, 0);
     }
