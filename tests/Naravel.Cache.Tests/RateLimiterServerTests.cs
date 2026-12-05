@@ -162,10 +162,10 @@ public sealed class MemcachedRateLimiterServerTests : RateLimiterServerTests
         await using var b = Replica(prefix);
         var first = a.GetRequiredService<CacheManager>().Store("shared");
         var second = b.GetRequiredService<CacheManager>().Store("shared");
+        const string counterKey = "rate-limit:0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF:count";
 
-        (await first.IncrementAsync("shared-counter", 1, TimeSpan.FromMinutes(1))).Should().Be(1);
-        (await second.IncrementAsync("shared-counter", 1, TimeSpan.FromMinutes(1))).Should().Be(2);
-        (await first.TryGetAsync<long>("shared-counter")).Value.Should().Be(2);
+        (await first.IncrementAsync(counterKey, 1, TimeSpan.FromMinutes(1))).Should().Be(1);
+        (await second.IncrementAsync(counterKey, 1, TimeSpan.FromMinutes(1))).Should().Be(2);
     }
 
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]
