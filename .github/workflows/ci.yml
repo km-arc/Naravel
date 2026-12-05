@@ -456,6 +456,46 @@ jobs:
       - name: Audit vulnerable packages
         run: dotnet list Naravel.slnx package --vulnerable --include-transitive
 
+  memcached-diagnostic:
+    name: "[TEMPORARY] Memcached-only diagnostics"
+    runs-on: ubuntu-latest
+    services:
+      memcached:
+        image: memcached:1.6.39
+        ports:
+          - 11211:11211
+        options: >-
+          --health-cmd "timeout 2 bash -c '</dev/tcp/localhost/11211' || exit 1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NARAVEL_TEST_MEMCACHED: 127.0.0.1:11211
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Run Memcached integration tests
+        run: >-
+          dotnet test tests/Naravel.Cache.Tests/Naravel.Cache.Tests.csproj
+          -c Release
+          --filter "FullyQualifiedName~Memcached"
+          --logger "trx;LogFileName=MemcachedOnly.trx"
+          --results-directory TestResults/Memcached
+
+      - name: Upload Memcached diagnostic results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: memcached-only-diagnostic
+          path: TestResults/Memcached/*.trx
+          if-no-files-found: warn
+
   changes:
     name: Detect database changes
     runs-on: ubuntu-latest
