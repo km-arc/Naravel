@@ -3,8 +3,10 @@ using System.Reflection;
 using Enyim.Caching;
 using Enyim.Caching.Configuration;
 using Enyim.Caching.Memcached;
+using Enyim.Caching.Memcached.Results;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Naravel.Cache;
 using Naravel.Cache.Memcached;
@@ -28,9 +30,13 @@ public sealed class MemcachedFocusedDiagnosticTests(ITestOutputHelper output)
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration);
+        services.RemoveAll<IMemcachedClient>();
+        services.AddSingleton<ProbeMemcachedClient>(provider =>
+            new ProbeMemcachedClient(provider.GetRequiredService<IMemcachedClientConfiguration>()));
+        services.AddSingleton<IMemcachedClient>(provider => provider.GetRequiredService<ProbeMemcachedClient>());
         await using var provider = services.BuildServiceProvider();
 
-        var client = Assert.IsType<MemcachedClient>(provider.GetRequiredService<IMemcachedClient>());
+        var client = provider.GetRequiredService<ProbeMemcachedClient>();
         var clientConfiguration = provider.GetRequiredService<IMemcachedClientConfiguration>();
         var configuredServers = string.Join(",", clientConfiguration.Servers);
         var optionServers = string.Join(",", provider.GetRequiredService<IOptions<MemcachedClientOptions>>().Value.Servers
@@ -45,11 +51,13 @@ public sealed class MemcachedFocusedDiagnosticTests(ITestOutputHelper output)
             var value = Guid.NewGuid().ToString("N");
             var key = "set-get:" + Guid.NewGuid().ToString("N");
             await store.SetAsync(key, value, TimeSpan.FromMinutes(1));
+            output.WriteLine($"storeResult={Describe(client.LastStoreResult)}");
             var managerKeyRead = await client.GetAsync("memcached:" + key);
             output.WriteLine($"managerKeyReadFound={managerKeyRead is not null}; type={managerKeyRead?.GetType().FullName ?? "(null)"}");
 
             var directKey = "direct-set-get:" + Guid.NewGuid().ToString("N");
             var directStoreSucceeded = await client.StoreAsync(StoreMode.Set, directKey, value, TimeSpan.FromMinutes(1));
+            output.WriteLine($"directStoreResult={Describe(client.LastStoreResult)}");
             var directRead = await client.GetAsync(directKey);
             output.WriteLine($"directStoreSucceeded={directStoreSucceeded}; directReadFound={directRead is not null}; type={directRead?.GetType().FullName ?? "(null)"}");
 
@@ -96,6 +104,33 @@ public sealed class MemcachedFocusedDiagnosticTests(ITestOutputHelper output)
                     Dump(fieldValue, depth + 1, visited);
                 }
             }
+        }
+    }
+
+    private static string Describe(IOperationResult? result) => result is null
+        ? "not-called"
+        : $"success={result.Success};status={result.StatusCode};message={result.Message};exception={result.Exception?.GetType().Name ?? "none"};inner={DescribeInner(result.InnerResult)}";
+
+    private static string DescribeInner(IOperationResult? result) => result is null
+        ? "none"
+        : $"success={result.Success};status={result.StatusCode};message={result.Message};exception={result.Exception?.GetType().Name ?? "none"}";
+
+    private sealed class ProbeMemcachedClient(IMemcachedClientConfiguration configuration)
+        : MemcachedClient(Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance, configuration)
+    {
+        public IStoreOperationResult? LastStoreResult { get; private set; }
+
+        protected override async Task<IStoreOperationResult> PerformStoreAsync(
+            StoreMode mode,
+            string key,
+            object value,
+            uint expires,
+            ulong cas = 0,
+            CancellationToken cancellationToken = default)
+        {
+            var result = await base.PerformStoreAsync(mode, key, value, expires, cas, cancellationToken).ConfigureAwait(false);
+            LastStoreResult = result;
+            return result;
         }
     }
 }
