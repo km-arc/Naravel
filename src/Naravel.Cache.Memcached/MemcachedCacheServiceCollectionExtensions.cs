@@ -1,10 +1,8 @@
-using Enyim.Caching;
-using Enyim.Caching.Configuration;
-using Microsoft.Extensions.Caching.Distributed;
+using Aer.Memcached;
+using Aer.Memcached.Client.Interfaces;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Naravel.Cache.Abstractions;
 using Naravel.Foundation;
 
@@ -17,6 +15,7 @@ public static class MemcachedCacheServiceCollectionExtensions
     /// Registers configured Memcached stores over one shared server pool.
     /// All Memcached stores must declare the same server list; restart the host to change that list.
     /// </summary>
+    /// <remarks>This provider registers Naravel's <see cref="ICacheStore"/> only; it does not register <c>IDistributedCache</c>.</remarks>
     public static IServiceCollection AddNaravelMemcachedCache(this IServiceCollection services, IConfiguration configuration, string sectionName = "Cache")
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -54,33 +53,27 @@ public static class MemcachedCacheServiceCollectionExtensions
             }
         }
 
-        var packageRegistrationStart = services.Count;
-        services.AddMemcached(options =>
+        var clientConfiguration = new Dictionary<string, string?>
         {
-            foreach (var server in servers)
-            {
-                options.Servers.Add(new MemcachedServer { Address = server.Address, Port = server.Port });
-            }
-        }, addInstanceOfIDistributedCache: false);
+            ["MemcachedConfiguration:Diagnostics:DisableDiagnostics"] = "true",
+            ["MemcachedConfiguration:Diagnostics:EnableTracing"] = "false",
+        };
+        for (var index = 0; index < servers.Length; index++)
+        {
+            clientConfiguration[$"MemcachedConfiguration:Servers:{index}:IpAddress"] = servers[index].Address;
+            clientConfiguration[$"MemcachedConfiguration:Servers:{index}:Port"] = servers[index].Port.ToString();
+        }
 
+        var packageRegistrationStart = services.Count;
+        services.AddMemcached(new ConfigurationBuilder().AddInMemoryCollection(clientConfiguration).Build());
         foreach (var registration in services.Skip(packageRegistrationStart)
-            .Where(descriptor => descriptor.ServiceType == typeof(IMemcachedClient)
-                || descriptor.ServiceType == typeof(IMemcachedClientConfiguration))
+            .Where(descriptor => descriptor.ServiceType == typeof(IMemcachedClient))
             .ToArray())
         {
             services.Remove(registration);
         }
 
-        services.AddSingleton<IMemcachedClientConfiguration>(provider =>
-            new MemcachedClientConfiguration(
-                NullLoggerFactory.Instance,
-                provider.GetRequiredService<IOptions<MemcachedClientOptions>>()));
-        services.AddSingleton<IMemcachedClient>(provider =>
-            new MemcachedClient(
-                NullLoggerFactory.Instance,
-                provider.GetRequiredService<IMemcachedClientConfiguration>()));
-        services.AddSingleton<IDistributedCache>(provider =>
-            new NonOwningDistributedCache((IDistributedCache)provider.GetRequiredService<IMemcachedClient>()));
+        services.AddSingleton<IMemcachedClient, NaravelMemcachedClient>();
 
         foreach (var store in memcachedStores)
         {
@@ -90,26 +83,6 @@ public static class MemcachedCacheServiceCollectionExtensions
         }
 
         return services;
-    }
-
-    private sealed class NonOwningDistributedCache(IDistributedCache client) : IDistributedCache
-    {
-        public byte[]? Get(string key) => client.Get(key);
-
-        public Task<byte[]?> GetAsync(string key, CancellationToken token = default) => client.GetAsync(key, token);
-
-        public void Refresh(string key) => client.Refresh(key);
-
-        public Task RefreshAsync(string key, CancellationToken token = default) => client.RefreshAsync(key, token);
-
-        public void Remove(string key) => client.Remove(key);
-
-        public Task RemoveAsync(string key, CancellationToken token = default) => client.RemoveAsync(key, token);
-
-        public void Set(string key, byte[] value, DistributedCacheEntryOptions options) => client.Set(key, value, options);
-
-        public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default) =>
-            client.SetAsync(key, value, options, token);
     }
 
     private static IEnumerable<(string Address, int Port)> ReadServers(IConfigurationSection store)

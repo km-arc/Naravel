@@ -18,6 +18,7 @@ Do not implement these in an active stage unless its owner-approved scope explic
 | Validation / Form Requests | Not built (OD-04) | Document FluentValidation/DataAnnotations; revisit after R17. |
 | Testing fakes | Assigned: DoD S3 per stage; Queue in R07.T07 | - |
 | Observability (`Meter`, `ActivitySource`) | Assigned: DoD S3 per stage; Queue in R07.T07 | - |
+| General `IDistributedCache` adapter over `Naravel.Cache` | Deferred; the Memcached provider does not register or wrap its client as `IDistributedCache` (PDR-027) | A separate PDR must define how `IDistributedCache` sliding expiration maps to `ICacheStore`'s fixed TTL; do not emulate it with non-atomic read/write operations. |
 | Queue job debounce (Laravel-style "only the latest dispatch runs") | Moved out of R08 by owner on 2026-10-13 | Needs a durable "latest dispatch" record per key; revisit after PDR-012b middleware ships. |
 | Mail attachments and inline images | Deferred from R09 (PDR-013a); owner kept the previous priority on 2026-10-14 | Needs PDR-013b: how files are referenced in the queue payload (path, storage disk and name, never raw bytes), size limits, and MailKit `BodyBuilder` mapping. |
 | Mail template rendering (`IMailRenderer` implementations) | Not built (PDR-013 leaves the engine to the app) | Document Razor/Scriban options; revisit after R17. |

@@ -1,12 +1,6 @@
 using System.Diagnostics;
-using Enyim.Caching;
-using Enyim.Caching.Configuration;
-using Enyim.Caching.Memcached;
-using Enyim.Caching.Memcached.Results;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Logging.Abstractions;
 using Naravel.Cache;
 using Naravel.Cache.Memcached;
 using Naravel.Cache.RateLimiting;
@@ -161,24 +155,6 @@ public sealed class MemcachedRateLimiterServerTests : RateLimiterServerTests
     protected override string EnvironmentVariable => "NARAVEL_TEST_MEMCACHED";
 
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]
-    public async Task Independent_clients_share_atomic_counters()
-    {
-        var prefix = NewPrefix();
-        await using var a = DiagnosticReplica(prefix);
-        await using var b = DiagnosticReplica(prefix);
-        var first = a.GetRequiredService<CacheManager>().Store("shared");
-        var second = b.GetRequiredService<CacheManager>().Store("shared");
-        var firstClient = a.GetRequiredService<CapturingMemcachedClient>();
-        var secondClient = b.GetRequiredService<CapturingMemcachedClient>();
-        const string counterKey = "rate-limit:0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF:count";
-
-        var firstValue = await first.IncrementAsync(counterKey, 1, TimeSpan.FromMinutes(1));
-        firstValue.Should().Be(1, $"store={Describe(firstClient.LastStoreResult)}; mutate={Describe(firstClient.LastMutationResult)}");
-        var secondValue = await second.IncrementAsync(counterKey, 1, TimeSpan.FromMinutes(1));
-        secondValue.Should().Be(2, $"store={Describe(secondClient.LastStoreResult)}; mutate={Describe(secondClient.LastMutationResult)}");
-    }
-
-    [ServiceFact("NARAVEL_TEST_MEMCACHED")]
     public Task Replicas_share_one_limit() => Two_replicas_share_one_limit_under_concurrency();
 
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]
@@ -208,65 +184,4 @@ public sealed class MemcachedRateLimiterServerTests : RateLimiterServerTests
         (await store.IncrementAsync("c", 1, TimeSpan.FromSeconds(2))).Should().Be(1, "the window ended and the counter restarted");
     }
 
-    private static ServiceProvider DiagnosticReplica(string prefix)
-    {
-        var endpoint = Environment.GetEnvironmentVariable("NARAVEL_TEST_MEMCACHED")!;
-        var values = new Dictionary<string, string?>
-        {
-            ["Cache:Default"] = "shared",
-            ["Cache:AppPrefix"] = prefix,
-            ["Cache:Stores:shared:Driver"] = "memcached",
-            ["Cache:Stores:shared:Prefix"] = "rl",
-            ["Cache:Stores:shared:Servers"] = endpoint,
-        };
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
-        var services = new ServiceCollection();
-        services.AddLogging();
-        var cache = services.AddNaravelCache(configuration);
-        cache.AddNaravelMemcachedCache(configuration);
-        services.RemoveAll<IMemcachedClient>();
-        services.AddSingleton(provider => new CapturingMemcachedClient(
-            provider.GetRequiredService<IMemcachedClientConfiguration>()));
-        services.AddSingleton<IMemcachedClient>(provider => provider.GetRequiredService<CapturingMemcachedClient>());
-        cache.AddNaravelRateLimiter("shared");
-        return services.BuildServiceProvider();
-    }
-
-    private static string Describe(IOperationResult? result) => result is null
-        ? "not-called"
-        : $"success={result.Success};status={result.StatusCode};exception={result.Exception?.GetType().Name ?? "none"};innerException={result.InnerResult?.Exception?.GetType().Name ?? "none"}";
-
-    private sealed class CapturingMemcachedClient(IMemcachedClientConfiguration configuration)
-        : MemcachedClient(NullLoggerFactory.Instance, configuration)
-    {
-        public IOperationResult? LastStoreResult { get; private set; }
-        public IOperationResult? LastMutationResult { get; private set; }
-
-        protected override async Task<IStoreOperationResult> PerformStoreAsync(
-            StoreMode mode,
-            string key,
-            object value,
-            uint expires,
-            ulong cas = 0,
-            CancellationToken cancellationToken = default)
-        {
-            var result = await base.PerformStoreAsync(mode, key, value, expires, cas, cancellationToken).ConfigureAwait(false);
-            LastStoreResult = result;
-            return result;
-        }
-
-        protected override async Task<IMutateOperationResult> PerformMutateAsync(
-            MutationMode mode,
-            string key,
-            ulong defaultValue,
-            ulong delta,
-            uint expires,
-            ulong cas = 0,
-            CancellationToken cancellationToken = default)
-        {
-            var result = await base.PerformMutateAsync(mode, key, defaultValue, delta, expires, cas, cancellationToken).ConfigureAwait(false);
-            LastMutationResult = result;
-            return result;
-        }
-    }
 }

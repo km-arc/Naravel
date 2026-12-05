@@ -1,4 +1,4 @@
-using Enyim.Caching;
+using Aer.Memcached.Client.Interfaces;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;

@@ -4,6 +4,8 @@ Status: **Accepted 2026-10-04; implemented and verified 2026-10-05.** The owner 
 
 **Superseded for Memcached locking (2026-11-26):** the historical decision below to ship `MemcachedLock` is no longer current. Under owner-approved PDR-026 / AD-023, `Naravel.Cache.Memcached` is cache-only; its lock type and registration are removed because release is not atomic. This amendment supersedes only Memcached lock support; Memcached cache-store support remains. Fencing is not implemented, and lease-loss cancellation remains cooperative.
 
+**Superseded for the Memcached client and wire format (R36.1):** the original Enyim implementation details below are historical. Owner-approved PDR-027 replaces that client with Aerx 3.4.4, uses a provider-owned byte representation, and records the public API and registration changes.
+
 ## Context
 
 The approved source is [km-arc/LaravelCacheNet](https://github.com/km-arc/LaravelCacheNet). Its public scope includes cache values, `Remember`, per-user/per-tenant key scoping, tag-based invalidation and locks. It also contains a Queue implementation, but Naravel already has `Naravel.Queue`; that code must not be copied.

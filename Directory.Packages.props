@@ -40,7 +40,12 @@
     <PackageVersion Include="Npgsql" Version="11.0.0" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="8.0.0" />
     <PackageVersion Include="StackExchange.Redis" Version="3.4.35" />
-    <PackageVersion Include="VIEApps.Enyim.Caching" Version="10.10.2609.2" />
+    <!-- Aerx Memcached provider (PDR-027): MIT client with native async counters and async socket I/O. -->
+    <PackageVersion Include="Aerx.Memcached" Version="3.4.4" />
+    <PackageVersion Include="Aerx.Memcached.Client" Version="3.4.4" />
+    <!-- Aerx 3.4.4 minimums are vulnerable; pin patched compatible versions (GHSA-qhrr-8q5h-9q3h, GHSA-g94r-2vxg-569j). -->
+    <PackageVersion Include="MessagePack" Version="3.1.12" />
+    <PackageVersion Include="OpenTelemetry.Api" Version="1.15.3" />
     <!-- MailKit: optional SMTP transport (Naravel.Mail.Smtp only; MIT). 4.16.0 fixed CVE-2026-41319 (STARTTLS response injection); never pin below it. -->
     <PackageVersion Include="MailKit" Version="5.0.0" />
     <!-- MimeKit (via MailKit) pulls System.Security.Cryptography.Pkcs 10.0.0, which has two advisories (CVE-2026-70162 and

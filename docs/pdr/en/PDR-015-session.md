@@ -40,7 +40,7 @@ Flash data for minimal APIs, if wanted, is a few lines over `ISession` (write th
 ## Alternatives considered
 
 1. **A `Naravel.Session` package with `Flash()` and `Old()` helpers.** Rejected: it works only where MVC `TempData` already exists, and a minimal-API app can get flash data with a short snippet. It fails rule zero.
-2. **An `IDistributedCache` adapter over `ICacheStore`** (so `Cache:Stores` also configures sessions). Not rejected on value, but deferred to the backlog: it is a small adapter with its own semantics question (`IDistributedCache` has sliding expiry, `ICacheStore` does not), and nobody has asked for it. It can become a one-task stage later.
+2. **An `IDistributedCache` adapter over `ICacheStore`** (so `Cache:Stores` also configures sessions). Not rejected on value, but deferred to the backlog: it has a semantics question (`IDistributedCache` has sliding expiry, `ICacheStore` does not), and nobody has asked for it. PDR-027 supersedes the earlier Memcached-specific registration: do not expose Aerx as `IDistributedCache` or emulate sliding expiry with non-atomic reads and writes. The general adapter remains deferred until a separate PDR resolves that behavior.
 3. **Our own session store and cookie.** Rejected: security-sensitive code the project does not write.
 
 ## Decisions for the owner
@@ -50,4 +50,4 @@ Flash data for minimal APIs, if wanted, is a few lines over `ISession` (write th
 
 ## Approval
 
-The owner approved D1 and D2 as recommended on 2026-10-25, after the first review asked for the decisions to be confirmed explicitly. D1 `DECLINED` with the recipe in `docs/en|fa/session.md`: `ISession` over `IDistributedCache`, `TempData` and `ModelState` already cover flash data and old input for MVC and Razor Pages, and a few lines cover minimal APIs; a thin `Flash()`/`Old()` package would only work where `TempData` already exists. D2 the `IDistributedCache` adapter over `Naravel.Cache` is recorded in the backlog only: it raises its own question (sliding expiry) and nobody has asked for it.
+The owner approved D1 and D2 as recommended on 2026-10-25, after the first review asked for the decisions to be confirmed explicitly. D1 `DECLINED` with the documented recipe: `ISession` over `IDistributedCache`, `TempData` and `ModelState` already cover flash data and old input for MVC and Razor Pages, and a few lines cover minimal APIs; a thin `Flash()`/`Old()` package would only work where `TempData` already exists. D2 the general `IDistributedCache` adapter over `Naravel.Cache` remains recorded in the backlog only because it raises its own sliding-expiry question. The owner later approved PDR-027's provider-specific decision not to register or wrap the Memcached client as `IDistributedCache`; this does not approve the general adapter.

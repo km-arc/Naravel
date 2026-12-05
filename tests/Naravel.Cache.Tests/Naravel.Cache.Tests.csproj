@@ -14,7 +14,8 @@
     <PackageReference Include="Microsoft.Extensions.Logging" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
     <PackageReference Include="StackExchange.Redis" />
-    <PackageReference Include="VIEApps.Enyim.Caching" />
+    <PackageReference Include="Aerx.Memcached" />
+    <PackageReference Include="Aerx.Memcached.Client" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Naravel.Cache\Naravel.Cache.csproj" />

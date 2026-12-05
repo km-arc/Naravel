@@ -104,7 +104,7 @@ public sealed class MemcachedCacheStoreContractTests : CacheStoreContractTests
     }
 }
 /// <summary>
-/// R07.T09: the Memcached provider goes through the VIEApps Enyim client's transcoder. The shared contract above only stores strings and counters,
+/// The Memcached provider stores raw bytes and serializes non-integral values as JSON. The shared contract above only stores strings and counters,
 /// so these tests round-trip richer values against a real server. They are skipped unless NARAVEL_TEST_MEMCACHED is set
 /// and run in the CI "services" job, which sets it and starts a Memcached container.
 /// </summary>

@@ -70,7 +70,7 @@ Owner-approved constructor-signature breaks are allowed for this stage; do not r
    it is rejected. `MemcachedSharp` 1.1.0 exposes async counters and is Apache-2.0, but its NuGet package dates to
    2014, its repository has had no push since 2017, and its small standalone API is a poor fit for this provider;
    it is rejected. `Smith.AsyncMemcachedClient` 0.7.5 is a legacy CodePlex-era package and is also rejected.
-   Select `VIEApps.Enyim.Caching` 10.10.2609.2: its `IMemcachedClient` exposes native `IncrementAsync` and
+   The initial selection was `VIEApps.Enyim.Caching` 10.10.2609.2: its `IMemcachedClient` exposes native `IncrementAsync` and
    `DecrementAsync`, preserves the Enyim API family and its server-pool/authentication model, and targets
    .NET Standard 2.0 with Microsoft.Extensions 10.0 dependencies. Its source license is Apache-2.0. The NuGet package
    was published 2026-09-09 and its repository had active commits in 2026; it is not NuGet-verified and is maintained
@@ -89,11 +89,10 @@ Owner-approved constructor-signature breaks are allowed for this stage; do not r
    disposes that instance and sets its `Pool` to null, so another root can receive the disposed client and fail in
    `PerformStoreAsync`. The package also caches the first `ILoggerFactory` process-wide, and its configuration/client
    constructors assign the host-owned factory there; disposing that host makes later client creation fail with
-   `ObjectDisposedException`. Naravel now constructs the package configuration and client with
-   `NullLoggerFactory.Instance`, avoiding retention of a disposed host factory. This means upstream client-internal
-   logs are not forwarded through the host logger. Naravel constructs one client per DI root and exposes
-   `IDistributedCache` through a non-owning adapter over that client, avoiding duplicate disposal; configured stores
-   in the root continue sharing one client.
+   `ObjectDisposedException`. At that investigation stage, Naravel constructed the package configuration and client
+   with `NullLoggerFactory.Instance`, avoiding retention of a disposed host factory, and exposed `IDistributedCache`
+   through a non-owning adapter. The later owner-approved API boundary below removes that adapter and the registration;
+   the no-op logger rationale remains relevant only to the VIEApps implementation being replaced.
    Evidence: [VIEApps client construction and disposal](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/MemcachedClient.cs),
    [VIEApps static logger](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/Enyim.Utils.cs),
    and [VIEApps DI usage documentation](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/README.md#usage-of-aspnet-core-2x-apps).
@@ -102,6 +101,80 @@ Owner-approved constructor-signature breaks are allowed for this stage; do not r
    [VIEApps license](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/LICENSE.md),
    [MemcachedSharp metadata](https://api.nuget.org/v3/registration5-semver1/memcachedsharp/1.1.0.json),
    and [MemcachedSharp repository activity](https://api.github.com/repos/bcuff/MemcachedSharp).
+   **Service-backed CI finding and revised client decision:** the VIEApps per-root lifetime correction removed the
+   disposed shared-client failure, but later Memcached CI still failed intermittently with `Failed to obtain socket
+   from pool` and `Unable to locate node`. The pinned client's `PooledSocket.TryConnect` calls
+   `Socket.ConnectAsync(SocketAsyncEventArgs)` and waits on an event without checking its Boolean return value.
+   When the operation completes synchronously, the completion event is not raised; the code therefore waits until its
+   timeout and rejects the socket. The .NET 10-compatible VIEApps 10.10.2610.3 package still points to upstream
+   commit `2826f512b8513ee2eb744016c2f12ea0c2331b7f`, where that code is unchanged; upgrading within that line is
+   not a fix. Evidence: [VIEApps package 10.10.2610.3 metadata](https://api.nuget.org/v3-flatcontainer/vieapps.enyim.caching/10.10.2610.3/vieapps.enyim.caching.nuspec),
+   [VIEApps socket connect implementation](https://github.com/vieapps/Enyim.Caching/blob/2826f512b8513ee2eb744016c2f12ea0c2331b7f/Memcached/PooledSocket.cs),
+   and [PooledSocket file history](https://github.com/vieapps/Enyim.Caching/commits/main/Memcached/PooledSocket.cs).
+   The replacement candidate is `Aerx.Memcached` / `Aerx.Memcached.Client` 3.4.4. Its NuGet package was published
+   2026-09-17, targets `net8.0` and `net10.0`, and is MIT-licensed. Its published client interface exposes native
+   `IncrAsync` and `DecrAsync`; the source awaits `Socket.ConnectAsync(EndPoint, CancellationToken)`, uses async
+   `NetworkStream.ReadAsync` and `Socket.SendAsync`, and wraps connection timeout with `WaitAsync`, so synchronous
+   completion is observed rather than mistaken for a missing event. The upstream repository had a maintenance commit
+   on 2026-09-17 and includes counter and socket-pool tests. Trade-offs: this is a smaller, less widely adopted client
+   than Enyim (the latest Aerx package had about 39,000 NuGet downloads when evaluated), uses its own binary protocol,
+   hash-ring, and result APIs, and adds Aerx.ConsistentHash, MessagePack, Newtonsoft.Json.Bson, OpenTelemetry.Api,
+   Polly, Polly.Contrib.WaitAndRetry, and MoreLinq dependencies. The `Aerx.Memcached` registration package adds Microsoft.Extensions.DiagnosticAdapter,
+   Prometheus.Client, and OpenTelemetry.Extensions.Hosting. Use its published registration to avoid copying the
+   upstream hash-ring/node graph; disable optional diagnostics/tracing for Naravel's registration and replace its
+   scoped client registration with one singleton per Naravel service provider. The Aerx `MemcachedClient<TNode>` itself
+   is not disposable; `CommandExecutor<TNode>` exposes `RemoveSocketPoolForNodes` but does not implement disposal, and
+   `MemcachedMaintainer<TNode>` stops/disposes its timers without disposing the executor's pools. Naravel's owned client
+   therefore implements `IAsyncDisposable` and closes the socket pools for the configured nodes when its service
+   provider is disposed. The package-level integration and its additional dependencies are accepted to keep the
+   provider on the supported upstream composition.
+   The package minimums `MessagePack` 3.1.4 and `OpenTelemetry.Api` 1.14.0 are affected by published advisories;
+   Naravel pins their compatible patched versions 3.1.12 and 1.15.3 centrally. Evidence:
+   [MessagePack advisory](https://github.com/advisories/GHSA-qhrr-8q5h-9q3h) and
+   [OpenTelemetry advisory](https://github.com/advisories/GHSA-g94r-2vxg-569j).
+   **Owner-approved API boundary:** the Memcached provider supports Naravel's `ICacheStore` only. Do not register
+   `IDistributedCache`, add a Memcached-specific `IDistributedCache` adapter, or wrap the Aerx client to preserve the
+   old registration. `IDistributedCache` sliding expiration cannot be represented by `ICacheStore`'s fixed TTL without
+   extra non-atomic reads and writes. The general `IDistributedCache`-over-`ICacheStore` idea remains deferred in the
+   backlog until its semantics have a separate PDR. The former provider registration and its test assertion were the
+   only internal consumers; ASP.NET Core's other `IDistributedCache` references are general framework guidance.
+   The owner-approved PR #359 client replacement also removes the public `MemcachedCacheStore` constructor that accepted
+   the old Enyim interface; no compatibility overload or obsolete shim is retained. The API baseline records the removal,
+   while the Aerx-backed constructor is listed as unreleased public API.
+   The prior
+   `EnyimMemcachedCore` candidate remains unsuitable because its counter API is
+   synchronous; MemcachedSharp and Smith remain rejected as legacy. Adopt Aerx 3.4.4 for provider integration, retain
+   the Naravel cache-store contract and require the real Memcached provider suite to pass before considering this client
+   reliable for release. Evidence: [Aerx 3.4.4 client package metadata](https://api.nuget.org/v3-flatcontainer/aerx.memcached.client/3.4.4/aerx.memcached.client.nuspec),
+   [Aerx client interface](https://github.com/aliexpressru/memcached/blob/d3447bce7d32427a1090a89008b559b9bb2abe67/src/Aer.Memcached.Client/Interfaces/IMemcachedClient.cs),
+   [Aerx service registration](https://github.com/aliexpressru/memcached/blob/d3447bce7d32427a1090a89008b559b9bb2abe67/src/Aer.Memcached/ServiceCollectionExtensions.cs),
+   [Aerx maintainer lifecycle](https://github.com/aliexpressru/memcached/blob/d3447bce7d32427a1090a89008b559b9bb2abe67/src/Aer.Memcached/Infrastructure/MemcachedMaintainer.cs),
+   [Aerx command executor](https://github.com/aliexpressru/memcached/blob/d3447bce7d32427a1090a89008b559b9bb2abe67/src/Aer.Memcached.Client/CommandExecutor.cs),
+   [Aerx async socket implementation](https://github.com/aliexpressru/memcached/blob/d3447bce7d32427a1090a89008b559b9bb2abe67/src/Aer.Memcached.Client/ConnectionPool/PooledSocket.cs),
+   [Aerx release commit](https://github.com/aliexpressru/memcached/commit/d3447bce7d32427a1090a89008b559b9bb2abe67),
+   and [Aerx MIT license](https://github.com/aliexpressru/memcached/blob/d3447bce7d32427a1090a89008b559b9bb2abe67/LICENSE).
+   **Aerx API mismatch and Naravel's wire representation:** Aerx exposes typed `GetAsync<T>` results, not an untyped
+   raw lookup that can implement `ICacheStore.ExistsAsync` for arbitrary value types. Its `BinarySerializer` dispatches
+   on the stored type flag, so probing an arbitrary value as `object` or `string` is not a safe existence check.
+   Naravel therefore stores every cache value as raw `byte[]` (Aerx's raw-data flag): integral counter values use
+   invariant UTF-8 decimal bytes so Memcached's native arithmetic commands can update them; other values use
+   `System.Text.Json` UTF-8 bytes and are deserialized as the caller-supplied `T`. This avoids resolving a CLR type from
+   stored data and makes existence checks type-independent. This changes the Memcached wire format; existing entries
+   written by 0.3.0 may not be readable and applications should use a new store/application prefix or let old entries
+   expire. No new cache operation or serialization dependency is introduced; the changed constructor signature is
+   recorded in the public API baseline above.
+   **Prior VIEApps failure evidence:** CI run [47489759087](https://github.com/km-arc/Naravel/actions/runs/47489759087)
+   reports `NullReferenceException` through `MemcachedClient.PerformStoreAsync` →
+   `MemcachedClient.StoreAsync` → `MemcachedCacheStore.SetAsync`. The null receiver is `Pool`: the VIEApps constructor
+   initializes it, `Dispose()` calls `Pool?.Dispose()` and then assigns `Pool = null`, and `PerformStoreAsync` later
+   dereferences `Pool.Locate(...)`. Its `GetInstance(IServiceProvider)` returns one static `_Instance`, so disposing
+   one DI root leaves the next root with that same client and a null pool. This is separate from the later socket-pool
+   connection failures: the focused diagnostic in run [47501472673](https://github.com/km-arc/Naravel/actions/runs/47501472673)
+   recorded unsuccessful stores (`Failed to obtain socket from pool` / `Unable to locate node`). The raw-store flush
+   assertions failed because `SetAsync` ignored those unsuccessful store results and the subsequent existence check
+   found no key; `MemcachedCacheStore.FlushAsync` throws before contacting the client, so neither `flush_all` timing nor
+   tag/version keys caused that failure. Aerx's own `FlushAsync` sends a cluster-wide flush, but Naravel must not call it.
+   Naravel now surfaces unsuccessful client results instead of silently treating them as successful cache operations.
 3. **AD-007 — Redis secret retention:** resolve configured Redis settings from `IOptionsMonitor` at connect/reconnect
    time, build `ConfigurationOptions`, and avoid retaining a separate raw connection string in a registry closure.
    `FromConnectionString` retains parsed `ConfigurationOptions` to support a caller-supplied connection and retry, not
@@ -209,3 +282,7 @@ The owner approved PDR-027 and the R36 plan on 2026-12-02, including the amendme
 R36.1 implementation instruction also authorizes the development-only banned-API analyzer and test-only
 `Microsoft.Extensions.TimeProvider.Testing` dependency described above. No additional PDR approval gate remains for
 R36.1–R36.4. This approval does not authorize pushing, PR creation, version changes, tagging or publishing.
+
+The Owner waived AGENTS.md's 500-line PR limit for all of Stage R36 (R36.1–R36.4) on 2026-12-05 because its
+interdependent breaking changes cannot be reviewed as isolated, behaviorally complete slices. This waiver does not
+change the repository-wide rule or apply outside R36.

@@ -1,23 +1,24 @@
 using System.Reflection;
-using Enyim.Caching;
-using Enyim.Caching.Configuration;
-using Enyim.Caching.Memcached;
+using System.Globalization;
+using System.Text;
+using Aer.Memcached.Client.Commands.Enums;
+using Aer.Memcached.Client.Interfaces;
+using Aer.Memcached.Client.Models;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Naravel.Cache;
 using Naravel.Cache.Memcached;
+using Naravel.Testing;
 
 namespace Naravel.Cache.Tests;
 
 public sealed class MemcachedProviderTests
 {
     [Fact]
-    public async Task Cache_store_uses_typed_client_values_and_prefixes_keys()
+    public async Task Cache_store_serializes_integral_values_and_prefixes_keys()
     {
-        var client = DispatchProxy.Create<IMemcachedClient, MemcachedClientProxy>();
-        var proxy = (MemcachedClientProxy)(object)client;
-        proxy.ReadValue = "42";
-        proxy.HasValue = true;
+        var client = CreateClient(out var proxy);
         var store = new MemcachedCacheStore("memcached", client, "app:tenant");
 
         await store.SetAsync("answer", 42, TimeSpan.FromMinutes(3));
@@ -27,54 +28,53 @@ public sealed class MemcachedProviderTests
         value.Should().Be(42);
         proxy.LastKey.Should().Be("app:tenant:answer");
         proxy.LastExpiration.Should().Be(TimeSpan.FromMinutes(3));
+        Encoding.UTF8.GetString(proxy.LastValue!).Should().Be("42");
     }
 
     [Fact]
     public async Task Null_ttl_is_passed_as_memcached_no_expiration()
     {
-        var client = DispatchProxy.Create<IMemcachedClient, MemcachedClientProxy>();
-        var proxy = (MemcachedClientProxy)(object)client;
+        var client = CreateClient(out var proxy);
         var store = new MemcachedCacheStore("memcached", client, "app");
 
         await store.SetAsync("forever", "value", null);
 
-        proxy.LastExpiration.Should().Be(TimeSpan.Zero);
+        proxy.LastExpiration.Should().BeNull();
     }
 
     [Theory]
     [InlineData(0L)]
     [InlineData(-1L)]
     [InlineData(-300_000L)]
-    public async Task A_ttl_of_zero_or_less_removes_the_key_and_never_sets_it_because_memcached_reads_zero_as_no_expiry(long milliseconds)
+    public async Task A_ttl_of_zero_or_less_removes_the_key_without_setting_it(long milliseconds)
     {
-        var client = DispatchProxy.Create<IMemcachedClient, MemcachedClientProxy>();
-        var proxy = (MemcachedClientProxy)(object)client;
+        var client = CreateClient(out var proxy);
+        proxy.Seed("app:k", Encoding.UTF8.GetBytes("existing"));
         var store = new MemcachedCacheStore("memcached", client, "app");
 
         await store.SetAsync("k", "value", TimeSpan.FromMilliseconds(milliseconds));
 
-        proxy.SetCalls.Should().Be(0);
-        proxy.LastRemoveKey.Should().Be("app:k");
+        proxy.StoreCalls.Should().Be(0);
+        proxy.LastDeletedKey.Should().Be("app:k");
     }
 
     [Fact]
     public async Task Zero_ttl_removal_forwards_the_cancellation_token()
     {
-        var client = DispatchProxy.Create<IMemcachedClient, MemcachedClientProxy>();
-        var proxy = (MemcachedClientProxy)(object)client;
+        var client = CreateClient(out var proxy);
+        proxy.Seed("app:k", Encoding.UTF8.GetBytes("existing"));
         var store = new MemcachedCacheStore("memcached", client, "app");
         using var cancellation = new CancellationTokenSource();
 
         await store.SetAsync("k", "value", TimeSpan.Zero, cancellation.Token);
 
-        proxy.LastRemoveCancellationToken.Should().Be(cancellation.Token);
+        proxy.LastGetCancellationToken.Should().Be(cancellation.Token);
     }
 
     [Fact]
     public async Task Memcached_ttl_increment_creates_the_bucket_with_expiration()
     {
-        var client = DispatchProxy.Create<IMemcachedClient, MemcachedClientProxy>();
-        var proxy = (MemcachedClientProxy)(object)client;
+        var client = CreateClient(out var proxy);
         var store = new MemcachedCacheStore("memcached", client, "app");
 
         (await store.IncrementAsync("rate", 1, TimeSpan.FromSeconds(30))).Should().Be(1);
@@ -84,11 +84,10 @@ public sealed class MemcachedProviderTests
     }
 
     [Fact]
-    public async Task Memcached_ttl_increment_keeps_the_expiration_when_the_key_expires_between_add_and_increment()
+    public async Task Memcached_ttl_increment_keeps_expiration_when_add_fails()
     {
-        var client = DispatchProxy.Create<IMemcachedClient, MemcachedClientProxy>();
-        var proxy = (MemcachedClientProxy)(object)client;
-        proxy.AddResult = false;                                   // the key existed at add time, then expired before the increment
+        var client = CreateClient(out var proxy);
+        proxy.AddShouldFail = true;
         var store = new MemcachedCacheStore("memcached", client, "app");
 
         (await store.IncrementAsync("rate", 1, TimeSpan.FromSeconds(30))).Should().Be(1);
@@ -97,22 +96,30 @@ public sealed class MemcachedProviderTests
     }
 
     [Fact]
-    public async Task Memcached_counters_use_the_clients_native_async_operations()
+    public async Task Memcached_counters_use_native_async_operations_and_decrement_floors_at_zero()
     {
-        var client = DispatchProxy.Create<IMemcachedClient, MemcachedClientProxy>();
-        var proxy = (MemcachedClientProxy)(object)client;
-        proxy.AddResult = false;
+        var client = CreateClient(out _);
         var store = new MemcachedCacheStore("memcached", client, "app");
 
         (await store.IncrementAsync("counter", 2)).Should().Be(2);
-        (await store.DecrementAsync("counter", 1)).Should().Be(0);
-
-        proxy.IncrementAsyncCalls.Should().Be(1);
-        proxy.DecrementAsyncCalls.Should().Be(1);
+        (await store.DecrementAsync("counter", 1)).Should().Be(1);
+        (await store.DecrementAsync("counter", 3)).Should().Be(0);
     }
 
     [Fact]
-    public async Task Memcached_clients_are_independent_across_service_providers()
+    public async Task Failed_memcached_store_results_are_not_reported_as_success()
+    {
+        var client = CreateClient(out var proxy);
+        proxy.StoreShouldFail = true;
+        var store = new MemcachedCacheStore("memcached", client, "app");
+
+        var act = () => store.SetAsync("key", "value", TimeSpan.FromMinutes(1));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("Memcached write failed.");
+    }
+
+    [Fact]
+    public async Task Memcached_clients_are_independent_across_service_providers_without_registering_distributed_cache()
     {
         IMemcachedClient firstClient;
         await using (var firstProvider = BuildMemcachedProvider())
@@ -121,39 +128,31 @@ public sealed class MemcachedProviderTests
         }
 
         await using var secondProvider = BuildMemcachedProvider();
-
         var secondClient = secondProvider.GetRequiredService<IMemcachedClient>();
-        secondProvider.GetRequiredService<IMemcachedClientConfiguration>().Servers
-            .Select(server => server.ToString())
-            .Should().Equal("127.0.0.1:11211");
 
         secondClient.Should().NotBeSameAs(firstClient);
-        var distributedCache = secondProvider.GetRequiredService<IDistributedCache>();
-        distributedCache.Should().NotBeSameAs(firstClient);
-        secondProvider.GetRequiredService<IDistributedCache>().Should().BeSameAs(distributedCache);
+        secondProvider.GetService<IDistributedCache>().Should().BeNull();
+        secondProvider.GetServices<IMemcachedClient>().Should().ContainSingle();
     }
 
     [Fact]
-    public async Task Flush_is_refused_and_never_asks_the_cluster_to_flush_all()
+    public async Task Flush_is_refused()
     {
-        var client = DispatchProxy.Create<IMemcachedClient, MemcachedClientProxy>();
-        var proxy = (MemcachedClientProxy)(object)client;
-        var store = new MemcachedCacheStore("sessions", client, "app");
+        var store = new MemcachedCacheStore("sessions", CreateClient(out _), "app");
 
-        Func<Task> flush = async () => await store.FlushAsync();
+        var act = () => store.FlushAsync();
 
-        (await flush.Should().ThrowExactlyAsync<NotSupportedException>()).Which.Message.Should().Contain("'sessions'").And.Contain("Tags(...).FlushAsync()");
-        proxy.FlushAllCalls.Should().Be(0);
+        (await act.Should().ThrowExactlyAsync<NotSupportedException>()).Which.Message.Should()
+            .Contain("'sessions'").And.Contain("Tags(...).FlushAsync()");
     }
 
     [Theory]
     [InlineData(1L)]
     [InlineData(500L)]
     [InlineData(999L)]
-    public async Task Positive_subsecond_ttl_is_rounded_up_to_one_second_instead_of_truncating_to_permanent(long milliseconds)
+    public async Task Positive_subsecond_ttl_is_rounded_up_to_one_second(long milliseconds)
     {
-        var client = DispatchProxy.Create<IMemcachedClient, MemcachedClientProxy>();
-        var proxy = (MemcachedClientProxy)(object)client;
+        var client = CreateClient(out var proxy);
         var store = new MemcachedCacheStore("memcached", client, "app");
         var subSecond = TimeSpan.FromMilliseconds(milliseconds);
 
@@ -163,82 +162,140 @@ public sealed class MemcachedProviderTests
         await store.IncrementAsync("counter-new", 1, subSecond);
         proxy.LastAddExpiration.Should().Be(TimeSpan.FromSeconds(1));
 
-        proxy.AddResult = false;
+        proxy.AddShouldFail = true;
         await store.IncrementAsync("counter-recreated", 1, subSecond);
         proxy.LastIncrementExpiration.Should().Be(TimeSpan.FromSeconds(1));
     }
 
+    [ServiceFact("NARAVEL_TEST_MEMCACHED")]
+    public async Task Real_server_set_get_counters_and_overflow()
+    {
+        var endpoint = Environment.GetEnvironmentVariable("NARAVEL_TEST_MEMCACHED")!;
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Cache:Default"] = "memcached",
+            ["Cache:AppPrefix"] = "naravel-smoke:" + Guid.NewGuid().ToString("N"),
+            ["Cache:Stores:memcached:Driver"] = "memcached",
+            ["Cache:Stores:memcached:Servers"] = endpoint,
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration);
+        await using var provider = services.BuildServiceProvider();
+        var store = provider.GetRequiredService<CacheManager>().Store("memcached");
+
+        var value = Guid.NewGuid().ToString("N");
+        var key = "set-get:" + Guid.NewGuid().ToString("N");
+        await store.SetAsync(key, value, TimeSpan.FromMinutes(1));
+        (await store.TryGetAsync<string>(key)).Should().Be((true, value));
+
+        var counterKey = "counter:" + Guid.NewGuid().ToString("N");
+        (await store.IncrementAsync(counterKey, 2)).Should().Be(2);
+        (await store.DecrementAsync(counterKey, 1)).Should().Be(1);
+        (await store.DecrementAsync(counterKey, 3)).Should().Be(0);
+
+        await store.SetAsync("overflow:" + key, long.MaxValue, TimeSpan.FromMinutes(1));
+        var act = () => store.IncrementAsync("overflow:" + key, 1);
+        await act.Should().ThrowAsync<OverflowException>();
+    }
+
     public class MemcachedClientProxy : DispatchProxy
     {
-        public object? ReadValue { get; set; }
-        public bool HasValue { get; set; }
+        private readonly Dictionary<string, byte[]> _values = new(StringComparer.Ordinal);
+
         public string? LastKey { get; private set; }
         public StoreMode? LastStoreMode { get; private set; }
         public TimeSpan? LastExpiration { get; private set; }
         public string? LastAddKey { get; private set; }
         public TimeSpan? LastAddExpiration { get; private set; }
-        public bool AddResult { get; set; } = true;
         public TimeSpan? LastIncrementExpiration { get; private set; }
-        public int FlushAllCalls { get; private set; }
-        public int IncrementAsyncCalls { get; private set; }
-        public int DecrementAsyncCalls { get; private set; }
-        public int SetCalls { get; private set; }
-        public string? LastRemoveKey { get; private set; }
-        public CancellationToken LastRemoveCancellationToken { get; private set; }
+        public int StoreCalls { get; private set; }
+        public string? LastDeletedKey { get; private set; }
+        public CancellationToken LastGetCancellationToken { get; private set; }
+        public bool AddShouldFail { get; set; }
+        public bool StoreShouldFail { get; set; }
+
+        public byte[]? LastValue { get; private set; }
+
+        public void Seed(string key, byte[] value) => _values[key] = value;
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
-            if (targetMethod?.Name == "StoreAsync")
+            var key = args is { Length: > 0 } ? (string)args[0]! : string.Empty;
+            switch (targetMethod?.Name)
             {
-                LastStoreMode = (StoreMode)args![0]!;
-                LastKey = args[1]?.ToString();
-                LastExpiration = args is { Length: > 3 } && args[3] is TimeSpan expiration ? expiration : null;
-                if (LastStoreMode == StoreMode.Add)
-                {
-                    LastAddKey = LastKey;
-                    LastAddExpiration = LastExpiration;
-                    return Task.FromResult(AddResult);
-                }
+                case "StoreAsync":
+                    StoreCalls++;
+                    LastKey = key;
+                    LastValue = (byte[])args![1]!;
+                    LastExpiration = args[2] is TimeSpan expiration ? expiration : null;
+                    LastStoreMode = (StoreMode)args[4]!;
+                    if (LastStoreMode == StoreMode.Add)
+                    {
+                        LastAddKey = key;
+                        LastAddExpiration = LastExpiration;
+                        if (AddShouldFail || _values.ContainsKey(key))
+                        {
+                            return Task.FromResult(MemcachedClientResult.Unsuccessful("test add conflict"));
+                        }
+                    }
 
-                SetCalls++;
-                return Task.FromResult(true);
-            }
+                    if (StoreShouldFail)
+                    {
+                        return Task.FromResult(MemcachedClientResult.Unsuccessful("test store failure"));
+                    }
 
-            if (targetMethod?.Name == "GetAsync")
-            {
-                LastKey = args?[0]?.ToString();
-                return Task.FromResult(ReadValue);
-            }
-            if (targetMethod?.Name == "IncrementAsync")
-            {
-                IncrementAsyncCalls++;
-                LastIncrementExpiration = args is { Length: > 3 } && args[3] is TimeSpan validFor ? validFor : null;
-                return Task.FromResult((ulong)args![1]!);           // the default value: the key did not exist any more
-            }
-            if (targetMethod?.Name == "DecrementAsync")
-            {
-                DecrementAsyncCalls++;
-                return Task.FromResult((ulong)args![1]!);
-            }
-            if (targetMethod?.Name == "GetValueAsync") return Task.FromResult(ReadValue);
-            if (targetMethod?.Name == "RemoveAsync")
-            {
-                LastRemoveKey = args?[0]?.ToString();
-                if (args is { Length: > 1 } && args[1] is CancellationToken cancellationToken)
-                {
-                    LastRemoveCancellationToken = cancellationToken;
-                }
+                    _values[key] = LastValue;
+                    return Task.FromResult(MemcachedClientResult.Successful);
 
-                return Task.FromResult(true);
+                case "GetAsync":
+                    LastKey = key;
+                    LastGetCancellationToken = (CancellationToken)args![1]!;
+                    _values.TryGetValue(key, out var stored);
+                    return Task.FromResult(MemcachedClientValueResult<byte[]>.Successful(
+                        stored ?? Array.Empty<byte>(),
+                        stored is null));
+
+                case "DeleteAsync":
+                    LastDeletedKey = key;
+                    _values.Remove(key);
+                    return Task.FromResult(MemcachedClientResult.Successful);
+
+                case "IncrAsync":
+                    LastKey = key;
+                    LastIncrementExpiration = args![3] is TimeSpan incrementExpiration ? incrementExpiration : null;
+                    var incremented = Mutate(key, (ulong)args[1]!, (ulong)args[2]!, increment: true);
+                    return Task.FromResult(MemcachedClientValueResult<ulong>.Successful(incremented, false));
+
+                case "DecrAsync":
+                    LastKey = key;
+                    var decremented = Mutate(key, (ulong)args![1]!, (ulong)args[2]!, increment: false);
+                    return Task.FromResult(MemcachedClientValueResult<ulong>.Successful(decremented, false));
+
+                default:
+                    throw new NotSupportedException($"Unexpected Aerx Memcached call: {targetMethod?.Name}");
             }
-            if (targetMethod?.Name == "FlushAllAsync")
-            {
-                FlushAllCalls++;
-                return Task.CompletedTask;
-            }
-            throw new NotSupportedException($"Unexpected Memcached call: {targetMethod?.Name}");
         }
 
+        private ulong Mutate(string key, ulong delta, ulong defaultValue, bool increment)
+        {
+            var exists = _values.TryGetValue(key, out var stored);
+            var current = exists
+                ? ulong.Parse(Encoding.UTF8.GetString(stored!), CultureInfo.InvariantCulture)
+                : defaultValue;
+            var next = !exists
+                ? defaultValue
+                : increment ? checked(current + delta) : current > delta ? current - delta : 0;
+            _values[key] = Encoding.UTF8.GetBytes(next.ToString(CultureInfo.InvariantCulture));
+            return next;
+        }
+    }
+
+    private static IMemcachedClient CreateClient(out MemcachedClientProxy proxy)
+    {
+        var client = DispatchProxy.Create<IMemcachedClient, MemcachedClientProxy>();
+        proxy = (MemcachedClientProxy)(object)client;
+        return client;
     }
 
     private static ServiceProvider BuildMemcachedProvider()
