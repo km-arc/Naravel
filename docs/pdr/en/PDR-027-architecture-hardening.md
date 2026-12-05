@@ -96,7 +96,7 @@ Owner-approved constructor-signature breaks are allowed for this stage; do not r
    in the root continue sharing one client.
    Evidence: [VIEApps client construction and disposal](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/MemcachedClient.cs),
    [VIEApps static logger](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/Enyim.Utils.cs),
-   and [VIEApps DI registration](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/Utils.cs).
+   and [VIEApps DI usage documentation](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/README.md#usage-of-aspnet-core-2x-apps).
    Evidence: [VIEApps package metadata](https://api.nuget.org/v3-flatcontainer/vieapps.enyim.caching/10.10.2609.2/vieapps.enyim.caching.nuspec),
    [VIEApps async client API](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/IMemcachedClient.cs),
    [VIEApps license](https://github.com/vieapps/Enyim.Caching/blob/a2451389929eecca69fed7ddc5e99b87f7f3c93a/LICENSE.md),

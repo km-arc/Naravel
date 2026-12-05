@@ -255,7 +255,7 @@ jobs:
       NARAVEL_TEST_REDIS: localhost:6379
       NARAVEL_TEST_RABBITMQ: amqp://naravel:naravel@localhost:5672/%2f
       NARAVEL_TEST_KAFKA: localhost:9092
-      NARAVEL_TEST_MEMCACHED: localhost:11211
+      NARAVEL_TEST_MEMCACHED: 127.0.0.1:11211
       NARAVEL_TEST_S3: "http://localhost:9090;naravel;naravel;naravel-test"
     steps:
       - name: Check out repository
