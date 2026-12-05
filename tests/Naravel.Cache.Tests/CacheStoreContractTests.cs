@@ -27,6 +27,8 @@ public abstract class CacheStoreContractTests
         await store.SetAsync(counterKey, 41L, TimeSpan.FromMinutes(1));
         (await store.IncrementAsync(counterKey, 1)).Should().Be(42);
         (await store.TryGetAsync<long>(counterKey)).Value.Should().Be(42);
+        (await store.DecrementAsync(counterKey, 1)).Should().Be(41);
+        (await store.TryGetAsync<long>(counterKey)).Value.Should().Be(41);
         await store.RemoveAsync(counterKey);
 
         var expiringCounterKey = prefix + "expiring-counter";

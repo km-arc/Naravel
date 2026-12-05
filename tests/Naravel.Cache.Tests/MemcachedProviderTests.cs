@@ -1,6 +1,9 @@
 using System.Reflection;
 using Enyim.Caching;
 using Enyim.Caching.Memcached;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Naravel.Cache.Memcached;
 
 namespace Naravel.Cache.Tests;
@@ -105,6 +108,21 @@ public sealed class MemcachedProviderTests
 
         proxy.IncrementAsyncCalls.Should().Be(1);
         proxy.DecrementAsyncCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Memcached_clients_are_independent_across_service_providers()
+    {
+        await using var firstProvider = BuildMemcachedProvider();
+        await using var secondProvider = BuildMemcachedProvider();
+
+        var firstClient = firstProvider.GetRequiredService<IMemcachedClient>();
+        var secondClient = secondProvider.GetRequiredService<IMemcachedClient>();
+
+        secondClient.Should().NotBeSameAs(firstClient);
+        var distributedCache = firstProvider.GetRequiredService<IDistributedCache>();
+        distributedCache.Should().NotBeSameAs(firstClient);
+        firstProvider.GetRequiredService<IDistributedCache>().Should().BeSameAs(distributedCache);
     }
 
     [Fact]
@@ -213,5 +231,18 @@ public sealed class MemcachedProviderTests
             throw new NotSupportedException($"Unexpected Memcached call: {targetMethod?.Name}");
         }
 
+    }
+
+    private static ServiceProvider BuildMemcachedProvider()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Cache:Stores:memcached:Driver"] = "memcached",
+            ["Cache:Stores:memcached:Servers"] = "127.0.0.1:11211",
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNaravelMemcachedCache(configuration);
+        return services.BuildServiceProvider();
     }
 }

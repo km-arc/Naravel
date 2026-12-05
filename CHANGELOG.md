@@ -15,6 +15,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 - **Memcached client and counters:** replace `EnyimMemcachedCore` with `VIEApps.Enyim.Caching` and call its native asynchronous increment/decrement APIs instead of scheduling synchronous network calls on the thread pool. Counter calls now forward cancellation to the client. Applications that directly used the old transitive Enyim package must add their own package reference if still needed.
 - **Redis initialization:** Redis-backed Cache and Queue operations await a shared async-lazy multiplexer; faulted and cancelled connect tasks are discarded so the next async use retries. Configured stores warm during host startup by default. `ConnectOnStartup: false` defers connection; `FailFastOnStartup: true` propagates warm-up errors, while the default logs the exception type and allows startup to continue. Startup cancellation propagates. Runtime `Extend` and stores added on configuration reload connect lazily. Configured settings are read from `IOptionsMonitor`; `FromConnectionString` retains parsed options rather than the raw input string instance, and Foundation retains only a per-manager keyed digest for reload comparisons. Credentials still remain in process memory through configuration, parsed options and the multiplexer.
 
+### Fixed
+
+- **Memcached client lifetime:** create a client per service-provider root instead of sharing the package's process-wide static instance, so disposing one host cannot invalidate another host's Memcached client.
+
 ### Planned for 0.4.0 — not implemented or released
 
 - **Breaking, Cache locks:** redesign the `ICacheLock` contract around atomic owner/fencing state. Custom lock providers and callers that depend on the 0.3.0 interface must migrate against the final 0.4.0 API. Memcached remains cache-only and must fail explicitly for fencing. Lease-loss cancellation remains cooperative; it is not fencing unless the protected resource atomically rejects stale tokens. Redis asynchronous replication/failover may move a fencing counter backwards.

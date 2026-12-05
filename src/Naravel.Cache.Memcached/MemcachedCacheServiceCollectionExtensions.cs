@@ -1,7 +1,9 @@
 using Enyim.Caching;
 using Enyim.Caching.Configuration;
+using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Naravel.Cache.Abstractions;
 using Naravel.Foundation;
 
@@ -57,7 +59,20 @@ public static class MemcachedCacheServiceCollectionExtensions
             {
                 options.Servers.Add(new MemcachedServer { Address = server.Address, Port = server.Port });
             }
-        });
+        }, addInstanceOfIDistributedCache: false);
+
+        var packageClientRegistration = services.LastOrDefault(descriptor => descriptor.ServiceType == typeof(IMemcachedClient));
+        if (packageClientRegistration is not null)
+        {
+            services.Remove(packageClientRegistration);
+        }
+
+        services.AddSingleton<IMemcachedClient>(provider =>
+            new MemcachedClient(
+                provider.GetService<ILoggerFactory>(),
+                provider.GetRequiredService<IMemcachedClientConfiguration>()));
+        services.AddSingleton<IDistributedCache>(provider =>
+            new NonOwningDistributedCache((IDistributedCache)provider.GetRequiredService<IMemcachedClient>()));
 
         foreach (var store in memcachedStores)
         {
@@ -67,6 +82,26 @@ public static class MemcachedCacheServiceCollectionExtensions
         }
 
         return services;
+    }
+
+    private sealed class NonOwningDistributedCache(IDistributedCache client) : IDistributedCache
+    {
+        public byte[]? Get(string key) => client.Get(key);
+
+        public Task<byte[]?> GetAsync(string key, CancellationToken token = default) => client.GetAsync(key, token);
+
+        public void Refresh(string key) => client.Refresh(key);
+
+        public Task RefreshAsync(string key, CancellationToken token = default) => client.RefreshAsync(key, token);
+
+        public void Remove(string key) => client.Remove(key);
+
+        public Task RemoveAsync(string key, CancellationToken token = default) => client.RemoveAsync(key, token);
+
+        public void Set(string key, byte[] value, DistributedCacheEntryOptions options) => client.Set(key, value, options);
+
+        public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default) =>
+            client.SetAsync(key, value, options, token);
     }
 
     private static IEnumerable<(string Address, int Port)> ReadServers(IConfigurationSection store)

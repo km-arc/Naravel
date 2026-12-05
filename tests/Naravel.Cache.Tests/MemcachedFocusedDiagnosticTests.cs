@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Reflection;
 using Enyim.Caching;
+using Enyim.Caching.Memcached;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Naravel.Cache;
@@ -36,6 +37,14 @@ public sealed class MemcachedFocusedDiagnosticTests(ITestOutputHelper output)
             var value = Guid.NewGuid().ToString("N");
             var key = "set-get:" + Guid.NewGuid().ToString("N");
             await store.SetAsync(key, value, TimeSpan.FromMinutes(1));
+            var managerKeyRead = await client.GetAsync("memcached:" + key);
+            output.WriteLine($"managerKeyReadFound={managerKeyRead is not null}; type={managerKeyRead?.GetType().FullName ?? "(null)"}");
+
+            var directKey = "direct-set-get:" + Guid.NewGuid().ToString("N");
+            var directStoreSucceeded = await client.StoreAsync(StoreMode.Set, directKey, value, TimeSpan.FromMinutes(1));
+            var directRead = await client.GetAsync(directKey);
+            output.WriteLine($"directStoreSucceeded={directStoreSucceeded}; directReadFound={directRead is not null}; type={directRead?.GetType().FullName ?? "(null)"}");
+
             (await store.TryGetAsync<string>(key)).Should().Be((true, value));
         }
         catch (Exception exception)
