@@ -149,17 +149,6 @@ public sealed class MemcachedCacheStore : ICacheStore
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegative(by);
         var fullKey = Key(key);
-        var added = await _client.StoreAsync(
-            fullKey,
-            CounterBytes(by),
-            null,
-            cancellationToken,
-            StoreMode.Add).ConfigureAwait(false);
-        if (added.Success)
-        {
-            return by;
-        }
-
         var result = await _client.IncrAsync(fullKey, (ulong)by, (ulong)by, null, cancellationToken).ConfigureAwait(false);
         EnsureSuccess(result, "increment", cancellationToken);
         return ToInt64(result.Result);
@@ -173,17 +162,6 @@ public sealed class MemcachedCacheStore : ICacheStore
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ttl, TimeSpan.Zero);
         var fullKey = Key(key);
         var effectiveTtl = NormalizeExpiry(ttl);
-        var added = await _client.StoreAsync(
-            fullKey,
-            CounterBytes(by),
-            effectiveTtl,
-            cancellationToken,
-            StoreMode.Add).ConfigureAwait(false);
-        if (added.Success)
-        {
-            return by;
-        }
-
         var result = await _client.IncrAsync(fullKey, (ulong)by, (ulong)by, effectiveTtl, cancellationToken).ConfigureAwait(false);
         EnsureSuccess(result, "increment", cancellationToken);
         return ToInt64(result.Result);
@@ -195,12 +173,6 @@ public sealed class MemcachedCacheStore : ICacheStore
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegative(by);
         var fullKey = Key(key);
-        await _client.StoreAsync(
-            fullKey,
-            CounterBytes(0),
-            null,
-            cancellationToken,
-            StoreMode.Add).ConfigureAwait(false);
         var result = await _client.DecrAsync(fullKey, (ulong)by, 0, null, cancellationToken).ConfigureAwait(false);
         EnsureSuccess(result, "decrement", cancellationToken);
         return ToInt64(result.Result);
@@ -230,9 +202,6 @@ public sealed class MemcachedCacheStore : ICacheStore
 
         return JsonSerializer.SerializeToUtf8Bytes(value, TypeInfo<T>());
     }
-
-    private static byte[] CounterBytes(long value) =>
-        Encoding.UTF8.GetBytes(value.ToString(CultureInfo.InvariantCulture));
 
     private static long ToInt64(ulong value) =>
         value <= long.MaxValue

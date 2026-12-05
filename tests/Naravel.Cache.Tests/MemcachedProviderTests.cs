@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Globalization;
 using System.Text;
-using Aer.Memcached.Client.Commands.Enums;
 using Aer.Memcached.Client.Interfaces;
 using Aer.Memcached.Client.Models;
 using Microsoft.Extensions.Caching.Distributed;
@@ -79,31 +78,48 @@ public sealed class MemcachedProviderTests
 
         (await store.IncrementAsync("rate", 1, TimeSpan.FromSeconds(30))).Should().Be(1);
 
-        proxy.LastAddKey.Should().Be("app:rate");
-        proxy.LastAddExpiration.Should().Be(TimeSpan.FromSeconds(30));
+        proxy.StoreCalls.Should().Be(0);
+        proxy.LastKey.Should().Be("app:rate");
+        proxy.LastIncrementExpiration.Should().Be(TimeSpan.FromSeconds(30));
     }
 
     [Fact]
-    public async Task Memcached_ttl_increment_keeps_expiration_when_add_fails()
+    public async Task Memcached_ttl_increment_updates_existing_counter_atomically()
     {
         var client = CreateClient(out var proxy);
-        proxy.AddShouldFail = true;
         var store = new MemcachedCacheStore("memcached", client, "app");
 
-        (await store.IncrementAsync("rate", 1, TimeSpan.FromSeconds(30))).Should().Be(1);
+        (await store.IncrementAsync("rate", 2, TimeSpan.FromSeconds(30))).Should().Be(2);
+        (await store.IncrementAsync("rate", 3, TimeSpan.FromSeconds(30))).Should().Be(5);
 
+        proxy.StoreCalls.Should().Be(0);
         proxy.LastIncrementExpiration.Should().Be(TimeSpan.FromSeconds(30));
     }
 
     [Fact]
     public async Task Memcached_counters_use_native_async_operations_and_decrement_floors_at_zero()
     {
-        var client = CreateClient(out _);
+        var client = CreateClient(out var proxy);
         var store = new MemcachedCacheStore("memcached", client, "app");
 
         (await store.IncrementAsync("counter", 2)).Should().Be(2);
+        proxy.StoreCalls.Should().Be(0, "the native increment initializes a missing counter atomically");
         (await store.DecrementAsync("counter", 1)).Should().Be(1);
         (await store.DecrementAsync("counter", 3)).Should().Be(0);
+        proxy.StoreCalls.Should().Be(0, "the native decrement initializes a missing counter atomically");
+    }
+
+    [Fact]
+    public async Task Memcached_increment_throws_when_result_exceeds_signed_counter_range()
+    {
+        var client = CreateClient(out var proxy);
+        proxy.Seed("app:overflow", Encoding.UTF8.GetBytes(long.MaxValue.ToString(CultureInfo.InvariantCulture)));
+        var store = new MemcachedCacheStore("memcached", client, "app");
+
+        var act = () => store.IncrementAsync("overflow", 1);
+
+        await act.Should().ThrowAsync<OverflowException>();
+        proxy.StoreCalls.Should().Be(0);
     }
 
     [Fact]
@@ -159,11 +175,10 @@ public sealed class MemcachedProviderTests
         await store.SetAsync("short", "value", subSecond);
         proxy.LastExpiration.Should().Be(TimeSpan.FromSeconds(1));
 
-        await store.IncrementAsync("counter-new", 1, subSecond);
-        proxy.LastAddExpiration.Should().Be(TimeSpan.FromSeconds(1));
+        (await store.IncrementAsync("counter-new", 1, subSecond)).Should().Be(1);
+        proxy.LastIncrementExpiration.Should().Be(TimeSpan.FromSeconds(1));
 
-        proxy.AddShouldFail = true;
-        await store.IncrementAsync("counter-recreated", 1, subSecond);
+        (await store.IncrementAsync("counter-new", 1, subSecond)).Should().Be(2);
         proxy.LastIncrementExpiration.Should().Be(TimeSpan.FromSeconds(1));
     }
 
@@ -203,15 +218,11 @@ public sealed class MemcachedProviderTests
         private readonly Dictionary<string, byte[]> _values = new(StringComparer.Ordinal);
 
         public string? LastKey { get; private set; }
-        public StoreMode? LastStoreMode { get; private set; }
         public TimeSpan? LastExpiration { get; private set; }
-        public string? LastAddKey { get; private set; }
-        public TimeSpan? LastAddExpiration { get; private set; }
         public TimeSpan? LastIncrementExpiration { get; private set; }
         public int StoreCalls { get; private set; }
         public string? LastDeletedKey { get; private set; }
         public CancellationToken LastGetCancellationToken { get; private set; }
-        public bool AddShouldFail { get; set; }
         public bool StoreShouldFail { get; set; }
 
         public byte[]? LastValue { get; private set; }
@@ -228,17 +239,6 @@ public sealed class MemcachedProviderTests
                     LastKey = key;
                     LastValue = (byte[])args![1]!;
                     LastExpiration = args[2] is TimeSpan expiration ? expiration : null;
-                    LastStoreMode = (StoreMode)args[4]!;
-                    if (LastStoreMode == StoreMode.Add)
-                    {
-                        LastAddKey = key;
-                        LastAddExpiration = LastExpiration;
-                        if (AddShouldFail || _values.ContainsKey(key))
-                        {
-                            return Task.FromResult(MemcachedClientResult.Unsuccessful("test add conflict"));
-                        }
-                    }
-
                     if (StoreShouldFail)
                     {
                         return Task.FromResult(MemcachedClientResult.Unsuccessful("test store failure"));

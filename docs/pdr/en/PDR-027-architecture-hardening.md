@@ -187,6 +187,21 @@ Owner-approved constructor-signature breaks are allowed for this stage; do not r
    registers the
    [maintainer lifecycle](https://github.com/aliexpressru/memcached/blob/d3447bce7d32427a1090a89008b559b9bb2abe67/src/Aer.Memcached/Infrastructure/MemcachedMaintainer.cs),
    whose startup schedules the initial node rebuild.
+   **Counter integration evidence:** CI run [47514918686](https://github.com/km-arc/Naravel/actions/runs/47514918686)
+   then ran the real Memcached tests and found eight counter failures. Naravel's old increment path issued a separate
+   `StoreAsync(StoreMode.Add)` and returned the requested initial amount when that call reported success before trying
+   the native increment. The cache contract, rate-limit concurrency, expiry, and overflow assertions showed that this
+   check-then-update path did not preserve existing counter values in the service run. The fix uses Aerx `IncrAsync`
+   directly with `amountToAdd = by` and `initialValue = by`, which initializes a missing item or atomically increments
+   an existing one in a single command. Decrement similarly uses `DecrAsync` with `initialValue = 0`, preserving the
+   floor-at-zero behavior without a separate store. The Aerx interface documents both native operations and their
+   initial-value parameters. [MemcachedProviderTests.cs](../../../tests/Naravel.Cache.Tests/MemcachedProviderTests.cs)
+   now rejects the extra store request and covers overflow without a service. The real-server
+   `MemcachedCacheStoreContractTests.Shared_contract` invokes `AssertBasicOperationsAsync`, which covers 16 concurrent
+   increments and non-extending TTL expiry; `MemcachedRateLimiterServerTests.Replicas_share_one_limit` covers concurrent
+   counters across two instances, and `MemcachedRateLimiterServerTests.A_ttl_increment_expires_on_the_server_instead_of_becoming_permanent`
+   checks counter expiry. `MemcachedProviderTests.Real_server_set_get_counters_and_overflow` checks overflow against
+   Memcached. These tests run in the provider integration workflow.
 3. **AD-007 — Redis secret retention:** resolve configured Redis settings from `IOptionsMonitor` at connect/reconnect
    time, build `ConfigurationOptions`, and avoid retaining a separate raw connection string in a registry closure.
    `FromConnectionString` retains parsed `ConfigurationOptions` to support a caller-supplied connection and retry, not
