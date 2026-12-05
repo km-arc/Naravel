@@ -318,6 +318,15 @@ jobs:
           --results-directory TestResults/Providers/Cache
           --collect:"XPlat Code Coverage"
 
+      - name: "[TEMPORARY] Memcached cross-provider counter diagnostic"
+        if: always() && steps.build.outcome == 'success'
+        run: >-
+          dotnet test tests/Naravel.Cache.Tests/Naravel.Cache.Tests.csproj
+          -c Release --no-build --no-restore
+          --filter "FullyQualifiedName~Independent_clients_share_atomic_counters"
+          --logger "trx;LogFileName=MemcachedCounterDiagnostic.trx"
+          --results-directory TestResults/Providers/MemcachedCounterDiagnostic
+
       - name: Queue coordination integration tests
         if: always() && steps.build.outcome == 'success'
         run: >-

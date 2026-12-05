@@ -155,6 +155,20 @@ public sealed class MemcachedRateLimiterServerTests : RateLimiterServerTests
     protected override string EnvironmentVariable => "NARAVEL_TEST_MEMCACHED";
 
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]
+    public async Task Independent_clients_share_atomic_counters()
+    {
+        var prefix = NewPrefix();
+        await using var a = Replica(prefix);
+        await using var b = Replica(prefix);
+        var first = a.GetRequiredService<CacheManager>().Store("shared");
+        var second = b.GetRequiredService<CacheManager>().Store("shared");
+
+        (await first.IncrementAsync("shared-counter", 1, TimeSpan.FromMinutes(1))).Should().Be(1);
+        (await second.IncrementAsync("shared-counter", 1, TimeSpan.FromMinutes(1))).Should().Be(2);
+        (await first.TryGetAsync<long>("shared-counter")).Value.Should().Be(2);
+    }
+
+    [ServiceFact("NARAVEL_TEST_MEMCACHED")]
     public Task Replicas_share_one_limit() => Two_replicas_share_one_limit_under_concurrency();
 
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]
