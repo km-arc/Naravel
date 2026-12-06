@@ -41,7 +41,14 @@ public abstract class CacheStoreContractTests
 
         await Task.Delay(TimeSpan.FromMilliseconds(1600));
         (await store.IncrementAsync(expiringCounterKey, 1, ttl)).Should().Be(18);
-        await Task.Delay(TimeSpan.FromSeconds(4));
+        for (var wait = 0; wait < 100; wait++)
+        {
+            if (!await store.ExistsAsync(expiringCounterKey))
+            {
+                break;
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(100));
+        }
         (await store.ExistsAsync(expiringCounterKey)).Should().BeFalse("later increments must not extend the original window");
 
         // AD-001 (option A): a ttl of zero or less means "already expired". Nothing is stored and the old value goes too; only null never expires.

@@ -202,7 +202,7 @@ public sealed class MemcachedCacheStore : ICacheStore
         TimeSpan? ttl,
         CancellationToken cancellationToken)
     {
-        for (var attempt = 0; attempt < 10; attempt++)
+        for (var attempt = 0; attempt < 100; attempt++)
         {
             var result = await _client.IncrAsync(fullKey, by, initialValue, ttl, cancellationToken).ConfigureAwait(false);
             if (result.Success || result.RequestCancelled || cancellationToken.IsCancellationRequested)

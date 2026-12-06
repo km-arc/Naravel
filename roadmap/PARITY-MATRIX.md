@@ -355,7 +355,6 @@ Disposition only; each real adoption still needs its PDR. `Native` = .NET alread
 - Value: safe invalidation lifecycle, consistent provider behavior and bounded telemetry cardinality.
 - Native baseline: provider atomic operations and `System.Diagnostics.Metrics`/`ActivitySource`.
 - Decision: [PDR-027](../docs/pdr/en/PDR-027-architecture-hardening.md).
-- Status: DONE — bounded tag generations, native counter semantics, isolated Memcached topology clients and bounded telemetry are implemented and covered by the R36.2 PR CI.
 
 ## R36.3 — Architecture hardening: locks
 
