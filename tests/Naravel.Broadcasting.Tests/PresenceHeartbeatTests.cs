@@ -14,9 +14,10 @@ public sealed class PresenceHeartbeatTests
         var clock = new ControllableClock(DateTimeOffset.Parse("2026-10-26T09:00:00Z"));
         var options = new MutableOptionsMonitor(new BroadcastingOptions { PresenceEntryTtl = TimeSpan.FromSeconds(90) });
         var cache = new MemoryCacheStore("shared", new MemoryCache(new MemoryCacheOptions()));
-        var store = new PresenceStore(cache, new MemoryLock("shared"), clock, options, NullLogger.Instance);
+        var store = new PresenceStore(cache, new MemoryLock($"presence-heartbeat-{Guid.NewGuid():N}", clock), clock, options, NullLogger.Instance);
         var service = new PresenceService(store, new PresenceTracker());
-        await service.JoinAsync("presence-room.1", "c1", new PresenceMember("1"), CancellationToken.None);
+        using var joinTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await service.JoinAsync("presence-room.1", "c1", new PresenceMember("1"), joinTimeout.Token);
 
         using var heartbeat = new PresenceHeartbeatService(
             service,
@@ -24,7 +25,8 @@ public sealed class PresenceHeartbeatTests
             clock,
             NullLogger<PresenceHeartbeatService>.Instance);
 
-        await heartbeat.StartAsync(CancellationToken.None);
+        using var startTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await heartbeat.StartAsync(startTimeout.Token);
         var firstTimer = await clock.WaitForTimerAsync(0);
         firstTimer.DueTime.Should().Be(TimeSpan.FromSeconds(30));
 
@@ -40,9 +42,11 @@ public sealed class PresenceHeartbeatTests
         await refreshStarted.WaitAsync(TimeSpan.FromSeconds(10)); // fail instead of hanging if the refresh never reads the clock
         clock.Advance(TimeSpan.FromSeconds(7)); // 92s total: past initial 90s TTL, still inside the refreshed window.
 
-        (await store.MembersAsync("presence-room.1", CancellationToken.None)).Should().ContainSingle();
+        using var membersTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        (await store.MembersAsync("presence-room.1", membersTimeout.Token)).Should().ContainSingle();
 
-        await heartbeat.StopAsync(CancellationToken.None);
+        using var stopTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await heartbeat.StopAsync(stopTimeout.Token);
         secondTimer.Disposed.Should().BeTrue();
     }
 

@@ -43,7 +43,7 @@ public class PresenceStoreTests
         {
             // Two instances over one cache and one lock, as two servers over Redis.
             var cache = new MemoryCacheStore("shared", new MemoryCache(new MemoryCacheOptions()));
-            var locks = new MemoryLock("shared");
+            var locks = new MemoryLock($"presence-store-{Guid.NewGuid():N}");
             A = new PresenceStore(cache, locks, Clock, new FixedOptions(Options), NullLogger.Instance);
             B = new PresenceStore(cache, locks, Clock, new FixedOptions(Options), NullLogger.Instance);
         }
