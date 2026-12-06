@@ -4,6 +4,7 @@ using Aer.Memcached.Client.Interfaces;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Hosting;
 
 namespace Naravel.Cache.Memcached;
 
@@ -53,17 +54,23 @@ internal sealed class MemcachedTopologyRegistry : IDisposable, IAsyncDisposable
             values["MemcachedConfiguration:Protocol"] = topology.Protocol;
         }
 
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddMemcached(new ConfigurationBuilder().AddInMemoryCollection(values).Build());
-        foreach (var registration in services.Where(descriptor => descriptor.ServiceType == typeof(IMemcachedClient)).ToArray())
-        {
-            services.Remove(registration);
-        }
-        services.AddSingleton<IMemcachedClient, NaravelMemcachedClient>();
-        var provider = services.BuildServiceProvider();
-        var client = provider.GetRequiredService<IMemcachedClient>();
-        return new Entry(key: topology.Key, provider, client);
+        var host = new HostBuilder()
+            .ConfigureServices(services =>
+            {
+                services.AddLogging();
+                services.AddMemcached(new ConfigurationBuilder().AddInMemoryCollection(values).Build());
+                foreach (var registration in services
+                    .Where(descriptor => descriptor.ServiceType == typeof(IMemcachedClient))
+                    .ToArray())
+                {
+                    services.Remove(registration);
+                }
+                services.AddSingleton<IMemcachedClient, NaravelMemcachedClient>();
+            })
+            .Build();
+        host.StartAsync().GetAwaiter().GetResult();
+        var client = host.Services.GetRequiredService<IMemcachedClient>();
+        return new Entry(key: topology.Key, host, client);
     }
 
     public async ValueTask DisposeAsync()
@@ -94,7 +101,7 @@ internal sealed class MemcachedTopologyRegistry : IDisposable, IAsyncDisposable
         }
     }
 
-    internal sealed class Entry(string key, ServiceProvider provider, IMemcachedClient client) : IAsyncDisposable
+    internal sealed class Entry(string key, IHost host, IMemcachedClient client) : IAsyncDisposable
     {
         private int _disposeCount;
         public string Key { get; } = key;
@@ -104,7 +111,15 @@ internal sealed class MemcachedTopologyRegistry : IDisposable, IAsyncDisposable
         public async ValueTask DisposeAsync()
         {
             if (Interlocked.Exchange(ref _disposeCount, 1) != 0) return;
-            await provider.DisposeAsync().ConfigureAwait(false);
+            await host.StopAsync().ConfigureAwait(false);
+            if (host is IAsyncDisposable asyncDisposable)
+            {
+                await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+            }
+            else
+            {
+                host.Dispose();
+            }
         }
     }
 }
