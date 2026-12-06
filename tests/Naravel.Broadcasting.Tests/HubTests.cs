@@ -18,8 +18,8 @@ public class HubTests
         await using var client = app.Connect();
         var inbox = new Inbox();
         inbox.Listen(client, "Announced");
-        await client.StartAsync();
-        await client.InvokeAsync("Subscribe", "news");
+        await client.StartWithTimeoutAsync();
+        await client.InvokeWithTimeoutAsync("Subscribe", "news");
 
         await app.Services.GetRequiredService<IBroadcaster>().BroadcastAsync(new Announcement("hello"));
 
@@ -33,8 +33,8 @@ public class HubTests
         await using var client = app.Connect(order: "7");
         var inbox = new Inbox();
         inbox.Listen(client, "OrderShipped");
-        await client.StartAsync();
-        await client.InvokeAsync("Subscribe", "private-orders.7");
+        await client.StartWithTimeoutAsync();
+        await client.InvokeWithTimeoutAsync("Subscribe", "private-orders.7");
 
         await app.Services.GetRequiredService<IBroadcaster>().BroadcastAsync(new OrderShipped(7));
 
@@ -48,8 +48,8 @@ public class HubTests
         await using var client = app.Connect(order: "7");
         var inbox = new Inbox();
         inbox.Listen(client, "OrderShipped");
-        await client.StartAsync();
-        await client.InvokeAsync("Subscribe", "private-orders.7");
+        await client.StartWithTimeoutAsync();
+        await client.InvokeWithTimeoutAsync("Subscribe", "private-orders.7");
 
         await using var scope = app.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<IEventDispatcher>().DispatchAsync(new OrderShipped(7));
@@ -64,10 +64,10 @@ public class HubTests
         await using var client = app.Connect(order: "7");
         var inbox = new Inbox();
         inbox.Listen(client, "OrderShipped", "Announced");
-        await client.StartAsync();
-        await client.InvokeAsync("Subscribe", "news");
+        await client.StartWithTimeoutAsync();
+        await client.InvokeWithTimeoutAsync("Subscribe", "news");
 
-        var join = () => client.InvokeAsync("Subscribe", "private-orders.8");
+        var join = () => client.InvokeWithTimeoutAsync("Subscribe", "private-orders.8");
         await join.Should().ThrowAsync<HubException>();
 
         var broadcaster = app.Services.GetRequiredService<IBroadcaster>();
@@ -82,9 +82,9 @@ public class HubTests
     {
         await using var app = await BroadcastApp.StartAsync(Rules);
         await using var client = app.Connect();
-        await client.StartAsync();
+        await client.StartWithTimeoutAsync();
 
-        var join = () => client.InvokeAsync("Subscribe", "private-orders.7");
+        var join = () => client.InvokeWithTimeoutAsync("Subscribe", "private-orders.7");
 
         await join.Should().ThrowAsync<HubException>();
     }
@@ -94,10 +94,10 @@ public class HubTests
     {
         await using var app = await BroadcastApp.StartAsync(Rules);
         await using var client = app.Connect(order: "7");
-        await client.StartAsync();
+        await client.StartWithTimeoutAsync();
 
-        var private1 = () => client.InvokeAsync("Subscribe", "private-invoices.7");
-        var presence = () => client.InvokeAsync("Subscribe", "presence-room.1");
+        var private1 = () => client.InvokeWithTimeoutAsync("Subscribe", "private-invoices.7");
+        var presence = () => client.InvokeWithTimeoutAsync("Subscribe", "presence-room.1");
 
         await private1.Should().ThrowAsync<HubException>();
         await presence.Should().ThrowAsync<HubException>();
@@ -109,9 +109,9 @@ public class HubTests
         await using var app = await BroadcastApp.StartAsync(o =>
             o.Channels.Authorize("private-boom.{id}", (_, _) => throw new InvalidOperationException("rule bug")));
         await using var client = app.Connect(order: "7");
-        await client.StartAsync();
+        await client.StartWithTimeoutAsync();
 
-        var join = () => client.InvokeAsync("Subscribe", "private-boom.1");
+        var join = () => client.InvokeWithTimeoutAsync("Subscribe", "private-boom.1");
 
         await join.Should().ThrowAsync<HubException>();
     }
@@ -121,9 +121,9 @@ public class HubTests
     {
         await using var app = await BroadcastApp.StartAsync(Rules);
         await using var client = app.Connect();
-        await client.StartAsync();
+        await client.StartWithTimeoutAsync();
 
-        var join = () => client.InvokeAsync("Subscribe", "has space");
+        var join = () => client.InvokeWithTimeoutAsync("Subscribe", "has space");
 
         await join.Should().ThrowAsync<HubException>();
     }
@@ -135,10 +135,10 @@ public class HubTests
         await using var client = app.Connect();
         var inbox = new Inbox();
         inbox.Listen(client, "Announced", "Marker");
-        await client.StartAsync();
-        await client.InvokeAsync("Subscribe", "news");
-        await client.InvokeAsync("Unsubscribe", "news");
-        await client.InvokeAsync("Subscribe", "other");
+        await client.StartWithTimeoutAsync();
+        await client.InvokeWithTimeoutAsync("Subscribe", "news");
+        await client.InvokeWithTimeoutAsync("Unsubscribe", "news");
+        await client.InvokeWithTimeoutAsync("Subscribe", "other");
 
         var broadcaster = app.Services.GetRequiredService<IBroadcaster>();
         await broadcaster.BroadcastAsync(new Announcement("gone"));

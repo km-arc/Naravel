@@ -18,6 +18,14 @@ public sealed class RedisCacheStore : ICacheStore, IPrefixFlushableCacheStore, I
         end
         return value
         """;
+    private const string DecrementWithFloorScript = """
+        local value = redis.call('GET', KEYS[1])
+        local current = value and tonumber(value) or 0
+        local next = current - tonumber(ARGV[1])
+        if next < 0 then next = 0 end
+        redis.call('SET', KEYS[1], next)
+        return next
+        """;
     private readonly Func<CancellationToken, Task<IConnectionMultiplexer>> _getMultiplexer;
     private readonly IConnectionMultiplexer? _ownedMultiplexer;
     private readonly int _databaseNumber;
@@ -159,8 +167,16 @@ public sealed class RedisCacheStore : ICacheStore, IPrefixFlushableCacheStore, I
     public async Task<long> IncrementAsync(string key, long by, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        ArgumentOutOfRangeException.ThrowIfNegative(by);
         var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
-        return await database.StringIncrementAsync(Key(key), by).ConfigureAwait(false);
+        try
+        {
+            return await database.StringIncrementAsync(Key(key), by).ConfigureAwait(false);
+        }
+        catch (RedisServerException ex) when (ex.Message.Contains("increment", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new OverflowException("The Redis counter exceeds Int64.MaxValue.", ex);
+        }
     }
 
     /// <inheritdoc />
@@ -180,8 +196,11 @@ public sealed class RedisCacheStore : ICacheStore, IPrefixFlushableCacheStore, I
     public async Task<long> DecrementAsync(string key, long by, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        ArgumentOutOfRangeException.ThrowIfNegative(by);
         var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
-        return await database.StringDecrementAsync(Key(key), by).ConfigureAwait(false);
+        var result = await database.ScriptEvaluateAsync(DecrementWithFloorScript,
+            [Key(key)], [by]).ConfigureAwait(false);
+        return (long)result;
     }
 
     // Keys are removed in bounded batches of single-key deletes, never one multi-key DEL, which a Redis Cluster refuses when the keys sit in different slots.

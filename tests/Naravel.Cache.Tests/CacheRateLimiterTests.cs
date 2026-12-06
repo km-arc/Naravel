@@ -182,6 +182,39 @@ public class CacheRateLimiterTests
 public class CacheRateLimiterTelemetryTests
 {
     [Fact]
+    public async Task One_thousand_unregistered_names_produce_one_limiter_series()
+    {
+        var limiterSeries = new HashSet<string>();
+        using var meterListener = new MeterListener
+        {
+            InstrumentPublished = (instrument, listener) =>
+            {
+                if (instrument.Meter.Name == "Naravel.Cache") listener.EnableMeasurementEvents(instrument);
+            }
+        };
+        meterListener.SetMeasurementEventCallback<long>((instrument, _, tags, _) =>
+        {
+            if (instrument.Name is "naravel.cache.ratelimiter.allowed" or "naravel.cache.ratelimiter.rejected")
+            {
+                foreach (var tag in tags)
+                {
+                    if (tag.Key == "limiter") limiterSeries.Add(tag.Value?.ToString() ?? "");
+                }
+            }
+        });
+        meterListener.Start();
+        using var provider = CacheRateLimiterTests.BuildProvider("memory");
+        var limiter = provider.GetRequiredService<IRateLimiter>();
+
+        for (var index = 0; index < 1000; index++)
+        {
+            await limiter.AttemptAsync("unregistered-" + index, "subject-" + index, 1, TimeSpan.FromMinutes(1));
+        }
+
+        limiterSeries.Should().Equal("unregistered");
+    }
+
+    [Fact]
     public async Task Meter_records_allowed_rejected_duration_and_activity()
     {
         var counts = new ConcurrentDictionary<string, long>();

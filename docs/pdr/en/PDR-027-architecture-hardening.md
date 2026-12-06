@@ -242,6 +242,20 @@ guide.
    come only from registered policies; every other name maps to the constant `unregistered`. A test with 1,000 distinct
    unregistered names must produce one series.
 
+### R36.2 implementation evidence
+
+- R36.2 uses random GUID generation tokens and bounded version metadata for tags. A 31-day or other
+  TTL above Memcached's 30-day relative-expiration threshold is handled by Aerx 3.4.4: its
+  `ExpirationCalculator` converts `TimeSpan` inputs to an absolute Unix-time value, so it does not pass
+  31 days as a short relative lifetime. Docker was unavailable in the local environment, so the real
+  Memcached 31-day boundary is verified in CI.
+- Aerx 3.4.4 exposes native async `IncrAsync` and `DecrAsync`; Naravel uses them without `Task.Run`.
+- Broadcasting parallel suite passed locally. The earlier solution-run
+  Broadcasting stall was not reproduced by a focused parallel run, so it remains recorded as an unresolved
+  timing observation rather than a fixed runtime defect.
+- The flaky Memcached TTL assertion observed in R36.1 passed on rerun and passed repeated local <!-- check:allow-count -->
+  provider-loop evidence. Docker was unavailable locally, so real-server confirmation remains CI evidence.
+
 ## R36.3 — Locks
 
 The owner authorizes a direct redesign of `ICacheLock`; unlike earlier proposals, this is not an optional-interface

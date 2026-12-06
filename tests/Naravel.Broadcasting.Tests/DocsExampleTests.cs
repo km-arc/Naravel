@@ -44,7 +44,7 @@ public class DocsQuickstartTests
             await broadcaster.BroadcastAsync(new Announcement(text), ct);
             return Results.Accepted();
         });
-        await app.StartAsync();
+        await app.StartWithTimeoutAsync();
         try
         {
             var server = (TestServer)app.Services.GetRequiredService<IServer>();
@@ -57,19 +57,20 @@ public class DocsQuickstartTests
                 .Build();
             var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             client.On<ClientAnnouncement>("Announcement", a => received.TrySetResult(a.Text));
-            await client.StartAsync();
-            await client.InvokeAsync("Subscribe", "news");
+            await client.StartWithTimeoutAsync();
+            await client.InvokeWithTimeoutAsync("Subscribe", "news");
 
             using var http = server.CreateClient();
-            var response = await http.PostAsync("/announce?text=hello", null);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var response = await http.PostAsync("/announce?text=hello", null, timeout.Token);
 
             response.StatusCode.Should().Be(System.Net.HttpStatusCode.Accepted);
             (await received.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().Be("hello");
         }
         finally
         {
-            await app.StopAsync();
-            await app.DisposeAsync();
+            await app.StopWithTimeoutAsync();
+            await app.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(20));
         }
     }
 }
@@ -144,7 +145,7 @@ public class DocsTestingTests
             return next();
         });
         app.MapNaravelBroadcasting("/hubs/broadcast");
-        await app.StartAsync();
+        await app.StartWithTimeoutAsync();
         try
         {
             var server = (TestServer)app.Services.GetRequiredService<IServer>();
@@ -158,19 +159,20 @@ public class DocsTestingTests
                 .Build();
             var received = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
             connection.On<OrderShipped>("OrderShipped", shipped => received.TrySetResult(shipped.OrderId));   // the guide prints it; a test collects it
-            await connection.StartAsync();
+            await connection.StartWithTimeoutAsync();
 
-            await connection.InvokeAsync("Subscribe", "private-orders.7");                 // allowed
-            var other = () => connection.InvokeAsync("Subscribe", "private-orders.8");     // refused
+            await connection.InvokeWithTimeoutAsync("Subscribe", "private-orders.7");                 // allowed
+            var other = () => connection.InvokeWithTimeoutAsync("Subscribe", "private-orders.8");     // refused
             await other.Should().ThrowAsync<HubException>().WithMessage("*Subscription denied.*");
-            await app.Services.GetRequiredService<IBroadcaster>().BroadcastAsync(new OrderShipped(7, "DHL"));
+            await app.Services.GetRequiredService<IBroadcaster>().BroadcastAsync(new OrderShipped(7, "DHL"))
+                .WaitAsync(TimeSpan.FromSeconds(20));
 
             (await received.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().Be(7);
         }
         finally
         {
-            await app.StopAsync();
-            await app.DisposeAsync();
+            await app.StopWithTimeoutAsync();
+            await app.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(20));
         }
     }
 }
@@ -353,8 +355,8 @@ public class DocsErrorsTests
             services => services.AddSingleton<ILoggerProvider>(new Capture(log)));
         await using var anonymous = app.Connect();
         await using var signedIn = app.Connect(order: "7");
-        await anonymous.StartAsync();
-        await signedIn.StartAsync();
+        await anonymous.StartWithTimeoutAsync();
+        await signedIn.StartWithTimeoutAsync();
 
         (HubConnection Client, string Channel)[] refused =
         [
@@ -363,15 +365,15 @@ public class DocsErrorsTests
         ];
         foreach (var (client, channel) in refused)
         {
-            var join = () => client.InvokeAsync("Subscribe", channel);
+            var join = () => client.InvokeWithTimeoutAsync("Subscribe", channel);
             (await join.Should().ThrowAsync<HubException>()).Which.Message
                 .Should().Be("An unexpected error occurred invoking 'Subscribe' on the server. HubException: Subscription denied.");
         }
 
-        var leave = () => signedIn.InvokeAsync("Unsubscribe", "has space");
+        var leave = () => signedIn.InvokeWithTimeoutAsync("Unsubscribe", "has space");
         (await leave.Should().ThrowAsync<HubException>()).Which.Message
             .Should().Be("An unexpected error occurred invoking 'Unsubscribe' on the server. HubException: Subscription denied.");
-        await signedIn.InvokeAsync("Unsubscribe", "news");   // never joined: not an error
+        await signedIn.InvokeWithTimeoutAsync("Unsubscribe", "news");   // never joined: not an error
 
         LogEntry threw = (LogLevel.Warning, "Naravel.Broadcasting.BroadcastHub", "A channel authorization rule threw; the subscription was denied.", "rule bug");
         Own(log).Should().ContainSingle().Which.Should().Be(threw);
@@ -389,9 +391,9 @@ public class DocsErrorsTests
             },
             services => services.AddSingleton<ILoggerProvider>(new Capture(log)));
         await using var client = app.Connect(order: "7");
-        await client.StartAsync();
+        await client.StartWithTimeoutAsync();
 
-        var join = () => client.InvokeAsync<JsonElement>("Subscribe", "presence-room.1");
+        var join = () => client.InvokeWithTimeoutAsync<JsonElement>("Subscribe", "presence-room.1");
 
         (await join.Should().ThrowAsync<HubException>()).Which.Message.Should().EndWith("HubException: Presence is unavailable.");
         LogEntry failed = (LogLevel.Error, "Naravel.Broadcasting.BroadcastHub", "The presence list could not be updated; the subscription was undone.", "BroadcastingOptions.PresenceEntryTtl must be at least 3 seconds.");
@@ -407,10 +409,10 @@ public class DocsErrorsTests
             services => services.AddSingleton<ILoggerProvider>(new Capture(log)));
         await using var first = app.Connect(order: "7");
         await using var second = app.Connect(order: "8");
-        await first.StartAsync();
-        await second.StartAsync();
-        await first.InvokeAsync<JsonElement>("Subscribe", "presence-room.1");
-        await second.InvokeAsync<JsonElement>("Subscribe", "presence-room.1");
+        await first.StartWithTimeoutAsync();
+        await second.StartWithTimeoutAsync();
+        await first.InvokeWithTimeoutAsync<JsonElement>("Subscribe", "presence-room.1");
+        await second.InvokeWithTimeoutAsync<JsonElement>("Subscribe", "presence-room.1");
 
         var presence = app.Services.GetRequiredService<IPresence>();
 

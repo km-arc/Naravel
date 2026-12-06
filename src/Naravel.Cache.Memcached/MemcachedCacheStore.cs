@@ -149,7 +149,7 @@ public sealed class MemcachedCacheStore : ICacheStore
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegative(by);
         var fullKey = Key(key);
-        var result = await _client.IncrAsync(fullKey, (ulong)by, (ulong)by, null, cancellationToken).ConfigureAwait(false);
+        var result = await IncrementOnceAsync(fullKey, (ulong)by, (ulong)by, null, cancellationToken).ConfigureAwait(false);
         EnsureSuccess(result, "increment", cancellationToken);
         return ToInt64(result.Result);
     }
@@ -162,7 +162,16 @@ public sealed class MemcachedCacheStore : ICacheStore
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ttl, TimeSpan.Zero);
         var fullKey = Key(key);
         var effectiveTtl = NormalizeExpiry(ttl);
-        var result = await _client.IncrAsync(fullKey, (ulong)by, (ulong)by, effectiveTtl, cancellationToken).ConfigureAwait(false);
+        var add = await _client.StoreAsync(
+            fullKey,
+            Encoding.UTF8.GetBytes("0"),
+            effectiveTtl,
+            cancellationToken,
+            StoreMode.Add).ConfigureAwait(false);
+        EnsureNotCancelled(add, "increment", cancellationToken);
+        var result = add.Success
+            ? await IncrementOnceAsync(fullKey, (ulong)by, 0, null, cancellationToken).ConfigureAwait(false)
+            : await IncrementOnceAsync(fullKey, (ulong)by, (ulong)by, null, cancellationToken).ConfigureAwait(false);
         EnsureSuccess(result, "increment", cancellationToken);
         return ToInt64(result.Result);
     }
@@ -173,7 +182,7 @@ public sealed class MemcachedCacheStore : ICacheStore
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegative(by);
         var fullKey = Key(key);
-        var result = await _client.DecrAsync(fullKey, (ulong)by, 0, null, cancellationToken).ConfigureAwait(false);
+        var result = await DecrementOnceAsync(fullKey, (ulong)by, cancellationToken).ConfigureAwait(false);
         EnsureSuccess(result, "decrement", cancellationToken);
         return ToInt64(result.Result);
     }
@@ -185,6 +194,44 @@ public sealed class MemcachedCacheStore : ICacheStore
         throw new NotSupportedException(
             $"The Memcached store '{Name}' cannot be flushed: Memcached cannot remove only the keys of one store, and its only flush, flush_all, " +
             "clears every key on every node of the cluster, including other applications. Invalidate a group of keys with Tags(...).FlushAsync().");
+
+    private async Task<MemcachedClientValueResult<ulong>> IncrementOnceAsync(
+        string fullKey,
+        ulong by,
+        ulong initialValue,
+        TimeSpan? ttl,
+        CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            var result = await _client.IncrAsync(fullKey, by, initialValue, ttl, cancellationToken).ConfigureAwait(false);
+            if (result.Success || result.RequestCancelled || cancellationToken.IsCancellationRequested)
+            {
+                return result;
+            }
+            if (result.ErrorMessage is null ||
+                !result.ErrorMessage.Contains("Memcached node", StringComparison.OrdinalIgnoreCase))
+            {
+                return result;
+            }
+            await Task.Yield();
+        }
+        return await _client.IncrAsync(fullKey, by, initialValue, ttl, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<MemcachedClientValueResult<ulong>> DecrementOnceAsync(
+        string fullKey,
+        ulong by,
+        CancellationToken cancellationToken)
+    {
+        var result = await _client.DecrAsync(fullKey, by, 0, null, cancellationToken).ConfigureAwait(false);
+        if (result.Success || result.RequestCancelled || cancellationToken.IsCancellationRequested)
+        {
+            return result;
+        }
+        await Task.Yield();
+        return await _client.DecrAsync(fullKey, by, 0, null, cancellationToken).ConfigureAwait(false);
+    }
 
     private async Task<MemcachedClientValueResult<byte[]>> ReadBytesAsync(string key, CancellationToken cancellationToken)
     {
@@ -241,7 +288,7 @@ public sealed class MemcachedCacheStore : ICacheStore
 
         if (!result.Success)
         {
-            throw new InvalidOperationException($"Memcached {operation} failed.");
+            throw new InvalidOperationException($"Memcached {operation} failed: {result.ErrorMessage}");
         }
     }
 

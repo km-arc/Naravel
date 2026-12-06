@@ -105,6 +105,7 @@ public sealed class MemoryCacheStore : ICacheStore, IPrefixFlushableCacheStore
     public Task<long> IncrementAsync(string key, long by, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        ArgumentOutOfRangeException.ThrowIfNegative(by);
         var fullKey = BuildKey(key);
         var gate = GateFor(fullKey);
         lock (gate)
@@ -148,8 +149,23 @@ public sealed class MemoryCacheStore : ICacheStore, IPrefixFlushableCacheStore
     }
 
     /// <inheritdoc />
-    public Task<long> DecrementAsync(string key, long by, CancellationToken cancellationToken = default) =>
-        IncrementAsync(key, -by, cancellationToken);
+    public Task<long> DecrementAsync(string key, long by, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ArgumentOutOfRangeException.ThrowIfNegative(by);
+        var fullKey = BuildKey(key);
+        lock (GateFor(fullKey))
+        {
+            ExpireIncrementIfNeeded(fullKey);
+            var current = _cache.TryGetValue(fullKey, out var value) && value is long number ? number : 0L;
+            var next = current <= 0L ? 0L : Math.Max(0L, current - by);
+            _incrementExpirations.TryRemove(fullKey, out _);
+            _cache.Set(fullKey, next, new MemoryCacheEntryOptions());
+            RegisterTrackingCallback(fullKey);
+            _trackedKeys[fullKey] = 0;
+            return Task.FromResult(next);
+        }
+    }
 
     /// <inheritdoc />
     public Task FlushAsync(CancellationToken cancellationToken = default)

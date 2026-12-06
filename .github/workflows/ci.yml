@@ -25,6 +25,7 @@ jobs:
   fast:
     name: Build and test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -68,13 +69,21 @@ jobs:
 
       - name: Test projects and collect coverage
         shell: bash
+        timeout-minutes: 15
         run: |
           set -euo pipefail
+          test_filter=()
+          if [[ "${{ matrix.os }}" == "macos-latest" ]]; then
+            test_filter=(--filter "Category!=Integration")
+          fi
           for project in tests/*/*.csproj; do
             project_name="$(basename "$project" .csproj)"
             results_dir="TestResults/$project_name"
             dotnet test "$project" -c Release --no-build --no-restore \
+              "${test_filter[@]}" \
               --logger "trx;LogFileName=$project_name.trx" \
+              --logger "console;verbosity=detailed" \
+              --blame-hang --blame-hang-timeout 2m --blame-hang-dump-type mini \
               --results-directory "$results_dir" \
               --collect:"XPlat Code Coverage"
           done

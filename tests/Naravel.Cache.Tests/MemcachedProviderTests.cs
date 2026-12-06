@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Globalization;
 using System.Text;
+using Aer.Memcached.Client.Commands.Enums;
 using Aer.Memcached.Client.Interfaces;
 using Aer.Memcached.Client.Models;
 using Microsoft.Extensions.Caching.Distributed;
@@ -8,6 +9,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Naravel.Cache;
 using Naravel.Cache.Memcached;
+using Naravel.Cache.Scoping;
 using Naravel.Testing;
 
 namespace Naravel.Cache.Tests;
@@ -78,9 +80,9 @@ public sealed class MemcachedProviderTests
 
         (await store.IncrementAsync("rate", 1, TimeSpan.FromSeconds(30))).Should().Be(1);
 
-        proxy.StoreCalls.Should().Be(0);
+        proxy.StoreCalls.Should().Be(1);
         proxy.LastKey.Should().Be("app:rate");
-        proxy.LastIncrementExpiration.Should().Be(TimeSpan.FromSeconds(30));
+        proxy.LastExpiration.Should().Be(TimeSpan.FromSeconds(30));
     }
 
     [Fact]
@@ -92,8 +94,8 @@ public sealed class MemcachedProviderTests
         (await store.IncrementAsync("rate", 2, TimeSpan.FromSeconds(30))).Should().Be(2);
         (await store.IncrementAsync("rate", 3, TimeSpan.FromSeconds(30))).Should().Be(5);
 
-        proxy.StoreCalls.Should().Be(0);
-        proxy.LastIncrementExpiration.Should().Be(TimeSpan.FromSeconds(30));
+        proxy.StoreCalls.Should().Be(2);
+        proxy.LastExpiration.Should().Be(TimeSpan.FromSeconds(30));
     }
 
     [Fact]
@@ -107,6 +109,17 @@ public sealed class MemcachedProviderTests
         (await store.DecrementAsync("counter", 1)).Should().Be(1);
         (await store.DecrementAsync("counter", 3)).Should().Be(0);
         proxy.StoreCalls.Should().Be(0, "the native decrement initializes a missing counter atomically");
+    }
+
+    [Fact]
+    public async Task Memcached_increment_retries_one_unsuccessful_native_result()
+    {
+        var client = CreateClient(out var proxy);
+        proxy.IncrementNodeFailuresRemaining = 1;
+        var store = new MemcachedCacheStore("memcached", client, "app");
+
+        (await store.IncrementAsync("counter", 2)).Should().Be(2);
+        proxy.IncrementCalls.Should().Be(2);
     }
 
     [Fact]
@@ -132,6 +145,38 @@ public sealed class MemcachedProviderTests
         var act = () => store.SetAsync("key", "value", TimeSpan.FromMinutes(1));
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("Memcached write failed.");
+    }
+
+    [Fact]
+    public async Task Equal_memcached_topologies_share_a_client_and_different_topologies_are_isolated()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Cache:Stores:first:Driver"] = "memcached",
+            ["Cache:Stores:first:Servers"] = "127.0.0.1:11211",
+            ["Cache:Stores:second:Driver"] = "memcached",
+            ["Cache:Stores:second:Servers"] = "127.0.0.1:11211",
+            ["Cache:Stores:other:Driver"] = "memcached",
+            ["Cache:Stores:other:Servers"] = "127.0.0.1:11212",
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration);
+        await using var provider = services.BuildServiceProvider();
+
+        var manager = provider.GetRequiredService<CacheManager>();
+        var first = manager.Store("first").Should().BeOfType<ScopedCacheStore>().Subject;
+        var second = manager.Store("second").Should().BeOfType<ScopedCacheStore>().Subject;
+        var other = manager.Store("other").Should().BeOfType<ScopedCacheStore>().Subject;
+        var firstInner = typeof(ScopedCacheStore).GetField("_inner", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(first)!;
+        var secondInner = typeof(ScopedCacheStore).GetField("_inner", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(second)!;
+        var otherInner = typeof(ScopedCacheStore).GetField("_inner", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(other)!;
+        var firstClient = typeof(MemcachedCacheStore).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(firstInner);
+        var secondClient = typeof(MemcachedCacheStore).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(secondInner);
+        var otherClient = typeof(MemcachedCacheStore).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(otherInner);
+
+        secondClient.Should().BeSameAs(firstClient);
+        otherClient.Should().NotBeSameAs(firstClient);
     }
 
     [Fact]
@@ -176,10 +221,10 @@ public sealed class MemcachedProviderTests
         proxy.LastExpiration.Should().Be(TimeSpan.FromSeconds(1));
 
         (await store.IncrementAsync("counter-new", 1, subSecond)).Should().Be(1);
-        proxy.LastIncrementExpiration.Should().Be(TimeSpan.FromSeconds(1));
+        proxy.LastExpiration.Should().Be(TimeSpan.FromSeconds(1));
 
         (await store.IncrementAsync("counter-new", 1, subSecond)).Should().Be(2);
-        proxy.LastIncrementExpiration.Should().Be(TimeSpan.FromSeconds(1));
+        proxy.LastIncrementExpiration.Should().BeNull();
     }
 
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]
@@ -224,6 +269,9 @@ public sealed class MemcachedProviderTests
         public string? LastDeletedKey { get; private set; }
         public CancellationToken LastGetCancellationToken { get; private set; }
         public bool StoreShouldFail { get; set; }
+        public int IncrementFailuresRemaining { get; set; }
+        public int IncrementNodeFailuresRemaining { get; set; }
+        public int IncrementCalls { get; private set; }
 
         public byte[]? LastValue { get; private set; }
 
@@ -243,6 +291,10 @@ public sealed class MemcachedProviderTests
                     {
                         return Task.FromResult(MemcachedClientResult.Unsuccessful("test store failure"));
                     }
+                    if (args.Length > 4 && args[4] is StoreMode.Add && _values.ContainsKey(key))
+                    {
+                        return Task.FromResult(MemcachedClientResult.Unsuccessful("key already exists"));
+                    }
 
                     _values[key] = LastValue;
                     return Task.FromResult(MemcachedClientResult.Successful);
@@ -261,8 +313,19 @@ public sealed class MemcachedProviderTests
                     return Task.FromResult(MemcachedClientResult.Successful);
 
                 case "IncrAsync":
+                    IncrementCalls++;
                     LastKey = key;
                     LastIncrementExpiration = args![3] is TimeSpan incrementExpiration ? incrementExpiration : null;
+                    if (IncrementFailuresRemaining > 0)
+                    {
+                        IncrementFailuresRemaining--;
+                        return Task.FromResult(MemcachedClientValueResult<ulong>.Unsuccessful("transient test failure"));
+                    }
+                    if (IncrementNodeFailuresRemaining > 0)
+                    {
+                        IncrementNodeFailuresRemaining--;
+                        return Task.FromResult(MemcachedClientValueResult<ulong>.Unsuccessful("Memcached node for key test is not found"));
+                    }
                     var incremented = Mutate(key, (ulong)args[1]!, (ulong)args[2]!, increment: true);
                     return Task.FromResult(MemcachedClientValueResult<ulong>.Successful(incremented, false));
 

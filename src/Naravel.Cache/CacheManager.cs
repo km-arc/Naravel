@@ -34,10 +34,12 @@ public sealed class CacheManager(
     }
 
     /// <summary>Gets an application-scoped cache store invalidated by the supplied tags.</summary>
-    public ICacheStore Tags(params string[] tags) => Store().Tags(tags);
+    public ICacheStore Tags(params string[] tags) =>
+        new Naravel.Cache.Tagging.TaggedCacheStore(Store(), tags, () => _options.CurrentValue);
 
     /// <summary>Gets a named application-scoped cache store invalidated by the supplied tags.</summary>
-    public ICacheStore TagsOn(string? storeName, params string[] tags) => Store(storeName).Tags(tags);
+    public ICacheStore TagsOn(string? storeName, params string[] tags) =>
+        new Naravel.Cache.Tagging.TaggedCacheStore(Store(storeName), tags, () => _options.CurrentValue);
 
     /// <summary>Invalidates entries carrying the given tag in the selected store.</summary>
     public Task FlushTagAsync(string tag, string? storeName = null, CancellationToken cancellationToken = default) =>
