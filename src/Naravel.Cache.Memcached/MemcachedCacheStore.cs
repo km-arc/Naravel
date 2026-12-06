@@ -202,12 +202,20 @@ public sealed class MemcachedCacheStore : ICacheStore
         TimeSpan? ttl,
         CancellationToken cancellationToken)
     {
-        var result = await _client.IncrAsync(fullKey, by, initialValue, ttl, cancellationToken).ConfigureAwait(false);
-        if (result.Success || result.RequestCancelled || cancellationToken.IsCancellationRequested)
+        for (var attempt = 0; attempt < 10; attempt++)
         {
-            return result;
+            var result = await _client.IncrAsync(fullKey, by, initialValue, ttl, cancellationToken).ConfigureAwait(false);
+            if (result.Success || result.RequestCancelled || cancellationToken.IsCancellationRequested)
+            {
+                return result;
+            }
+            if (result.ErrorMessage is null ||
+                !result.ErrorMessage.Contains("Memcached node", StringComparison.OrdinalIgnoreCase))
+            {
+                return result;
+            }
+            await Task.Yield();
         }
-        await Task.Yield();
         return await _client.IncrAsync(fullKey, by, initialValue, ttl, cancellationToken).ConfigureAwait(false);
     }
 

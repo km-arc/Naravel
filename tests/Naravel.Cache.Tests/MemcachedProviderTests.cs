@@ -115,7 +115,7 @@ public sealed class MemcachedProviderTests
     public async Task Memcached_increment_retries_one_unsuccessful_native_result()
     {
         var client = CreateClient(out var proxy);
-        proxy.IncrementFailuresRemaining = 1;
+        proxy.IncrementNodeFailuresRemaining = 1;
         var store = new MemcachedCacheStore("memcached", client, "app");
 
         (await store.IncrementAsync("counter", 2)).Should().Be(2);
@@ -270,6 +270,7 @@ public sealed class MemcachedProviderTests
         public CancellationToken LastGetCancellationToken { get; private set; }
         public bool StoreShouldFail { get; set; }
         public int IncrementFailuresRemaining { get; set; }
+        public int IncrementNodeFailuresRemaining { get; set; }
         public int IncrementCalls { get; private set; }
 
         public byte[]? LastValue { get; private set; }
@@ -319,6 +320,11 @@ public sealed class MemcachedProviderTests
                     {
                         IncrementFailuresRemaining--;
                         return Task.FromResult(MemcachedClientValueResult<ulong>.Unsuccessful("transient test failure"));
+                    }
+                    if (IncrementNodeFailuresRemaining > 0)
+                    {
+                        IncrementNodeFailuresRemaining--;
+                        return Task.FromResult(MemcachedClientValueResult<ulong>.Unsuccessful("Memcached node for key test is not found"));
                     }
                     var incremented = Mutate(key, (ulong)args[1]!, (ulong)args[2]!, increment: true);
                     return Task.FromResult(MemcachedClientValueResult<ulong>.Successful(incremented, false));
