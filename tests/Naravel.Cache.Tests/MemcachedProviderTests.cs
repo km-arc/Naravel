@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Globalization;
 using System.Text;
+using Aer.Memcached.Client.Commands.Enums;
 using Aer.Memcached.Client.Interfaces;
 using Aer.Memcached.Client.Models;
 using Microsoft.Extensions.Caching.Distributed;
@@ -79,9 +80,9 @@ public sealed class MemcachedProviderTests
 
         (await store.IncrementAsync("rate", 1, TimeSpan.FromSeconds(30))).Should().Be(1);
 
-        proxy.StoreCalls.Should().Be(0);
+        proxy.StoreCalls.Should().Be(1);
         proxy.LastKey.Should().Be("app:rate");
-        proxy.LastIncrementExpiration.Should().Be(TimeSpan.FromSeconds(30));
+        proxy.LastExpiration.Should().Be(TimeSpan.FromSeconds(30));
     }
 
     [Fact]
@@ -93,8 +94,8 @@ public sealed class MemcachedProviderTests
         (await store.IncrementAsync("rate", 2, TimeSpan.FromSeconds(30))).Should().Be(2);
         (await store.IncrementAsync("rate", 3, TimeSpan.FromSeconds(30))).Should().Be(5);
 
-        proxy.StoreCalls.Should().Be(0);
-        proxy.LastIncrementExpiration.Should().Be(TimeSpan.FromSeconds(30));
+        proxy.StoreCalls.Should().Be(2);
+        proxy.LastExpiration.Should().Be(TimeSpan.FromSeconds(30));
     }
 
     [Fact]
@@ -220,10 +221,10 @@ public sealed class MemcachedProviderTests
         proxy.LastExpiration.Should().Be(TimeSpan.FromSeconds(1));
 
         (await store.IncrementAsync("counter-new", 1, subSecond)).Should().Be(1);
-        proxy.LastIncrementExpiration.Should().Be(TimeSpan.FromSeconds(1));
+        proxy.LastExpiration.Should().Be(TimeSpan.FromSeconds(1));
 
         (await store.IncrementAsync("counter-new", 1, subSecond)).Should().Be(2);
-        proxy.LastIncrementExpiration.Should().Be(TimeSpan.FromSeconds(1));
+        proxy.LastIncrementExpiration.Should().BeNull();
     }
 
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]
@@ -288,6 +289,10 @@ public sealed class MemcachedProviderTests
                     if (StoreShouldFail)
                     {
                         return Task.FromResult(MemcachedClientResult.Unsuccessful("test store failure"));
+                    }
+                    if (args.Length > 4 && args[4] is StoreMode.Add && _values.ContainsKey(key))
+                    {
+                        return Task.FromResult(MemcachedClientResult.Unsuccessful("key already exists"));
                     }
 
                     _values[key] = LastValue;

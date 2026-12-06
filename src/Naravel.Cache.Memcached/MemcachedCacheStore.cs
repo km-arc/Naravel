@@ -149,7 +149,7 @@ public sealed class MemcachedCacheStore : ICacheStore
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegative(by);
         var fullKey = Key(key);
-        var result = await IncrementOnceAsync(fullKey, (ulong)by, null, cancellationToken).ConfigureAwait(false);
+        var result = await IncrementOnceAsync(fullKey, (ulong)by, (ulong)by, null, cancellationToken).ConfigureAwait(false);
         EnsureSuccess(result, "increment", cancellationToken);
         return ToInt64(result.Result);
     }
@@ -162,7 +162,16 @@ public sealed class MemcachedCacheStore : ICacheStore
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ttl, TimeSpan.Zero);
         var fullKey = Key(key);
         var effectiveTtl = NormalizeExpiry(ttl);
-        var result = await IncrementOnceAsync(fullKey, (ulong)by, effectiveTtl, cancellationToken).ConfigureAwait(false);
+        var add = await _client.StoreAsync(
+            fullKey,
+            Encoding.UTF8.GetBytes("0"),
+            effectiveTtl,
+            cancellationToken,
+            StoreMode.Add).ConfigureAwait(false);
+        EnsureNotCancelled(add, "increment", cancellationToken);
+        var result = add.Success
+            ? await IncrementOnceAsync(fullKey, (ulong)by, 0, null, cancellationToken).ConfigureAwait(false)
+            : await IncrementOnceAsync(fullKey, (ulong)by, (ulong)by, null, cancellationToken).ConfigureAwait(false);
         EnsureSuccess(result, "increment", cancellationToken);
         return ToInt64(result.Result);
     }
@@ -189,16 +198,17 @@ public sealed class MemcachedCacheStore : ICacheStore
     private async Task<MemcachedClientValueResult<ulong>> IncrementOnceAsync(
         string fullKey,
         ulong by,
+        ulong initialValue,
         TimeSpan? ttl,
         CancellationToken cancellationToken)
     {
-        var result = await _client.IncrAsync(fullKey, by, by, ttl, cancellationToken).ConfigureAwait(false);
+        var result = await _client.IncrAsync(fullKey, by, initialValue, ttl, cancellationToken).ConfigureAwait(false);
         if (result.Success || result.RequestCancelled || cancellationToken.IsCancellationRequested)
         {
             return result;
         }
         await Task.Yield();
-        return await _client.IncrAsync(fullKey, by, by, ttl, cancellationToken).ConfigureAwait(false);
+        return await _client.IncrAsync(fullKey, by, initialValue, ttl, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<MemcachedClientValueResult<ulong>> DecrementOnceAsync(
