@@ -309,6 +309,19 @@ jobs:
           --results-directory TestResults/Providers/Cache
           --collect:"XPlat Code Coverage"
 
+      # Temporary R36.2 diagnostic: loop the Memcached TTL/counter contract 20 times.
+      # Remove this step before closing R36.2.
+      - name: Memcached TTL 20-run diagnostic
+        if: always() && steps.build.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for run in $(seq 1 20); do
+            dotnet test tests/Naravel.Cache.Tests/Naravel.Cache.Tests.csproj \
+              -c Release --no-build --no-restore \
+              --filter "FullyQualifiedName~MemcachedProviderTests"
+          done
+
       - name: Queue coordination integration tests
         if: always() && steps.build.outcome == 'success'
         run: >-

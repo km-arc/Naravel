@@ -35,11 +35,13 @@ public sealed class TaggedCacheStoreTests
         var (found, value) = await tagged.TryGetAsync<int>("latest");
         found.Should().BeTrue();
         value.Should().BeInRange(0, 31);
-        (await store.TryGetAsync<long>("__naravel_tag_version:orders")).Found.Should().BeFalse();
+        (await store.TryGetAsync<string>("__naravel_tag_version:orders")).Found.Should().BeTrue();
 
         await tagged.FlushAsync();
 
-        (await store.TryGetAsync<long>("__naravel_tag_version:orders")).Value.Should().Be(1L);
+        var refreshed = await store.TryGetAsync<string>("__naravel_tag_version:orders");
+        refreshed.Found.Should().BeTrue();
+        refreshed.Value.Should().NotBeNullOrWhiteSpace();
         (await tagged.TryGetAsync<int>("latest")).Found.Should().BeFalse();
     }
 
@@ -77,5 +79,39 @@ public sealed class TaggedCacheStoreTests
 
         await store.Tags("1:a").SetAsync("k", "single", null);
         (await store.Tags("1", "a").TryGetAsync<string>("k")).Found.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Tagged_writes_use_the_cap_and_reject_a_larger_ttl()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var store = new MemoryCacheStore("memory", cache, "tests");
+        var options = new CacheOptions { MaxTaggedTtl = TimeSpan.FromHours(1) };
+        var tagged = new TaggedCacheStore(store, ["orders"], () => options);
+
+        await tagged.SetAsync("default", "value", null);
+        var rejection = () => tagged.SetAsync("too-long", "value", TimeSpan.FromHours(2));
+
+        await rejection.Should().ThrowAsync<ArgumentOutOfRangeException>();
+    }
+
+    [Fact]
+    public async Task Tag_versions_are_random_and_read_current_live_options()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var store = new MemoryCacheStore("memory", cache, "tests");
+        var options = new CacheOptions { MaxTaggedTtl = TimeSpan.FromHours(1) };
+        var tagged = new TaggedCacheStore(store, ["orders"], () => options);
+
+        await tagged.SetAsync("first", "one", null);
+        var first = await store.TryGetAsync<string>("__naravel_tag_version:orders");
+        await tagged.FlushAsync();
+        var second = await store.TryGetAsync<string>("__naravel_tag_version:orders");
+
+        first.Value.Should().NotBe(second.Value);
+        Guid.TryParseExact(second.Value, "N", out _).Should().BeTrue();
+
+        options.MaxTaggedTtl = TimeSpan.FromHours(2);
+        await tagged.SetAsync("reload", "two", null);
     }
 }

@@ -4,3 +4,6 @@ static Naravel.Cache.CacheLockExtensions.BlockAsync(this Naravel.Cache.Abstracti
 Naravel.Cache.Locks.MemoryLock.MemoryLock(string? prefix = null, System.TimeProvider? timeProvider = null) -> void
 Naravel.Cache.RateLimiting.CacheRateLimiter.CacheRateLimiter(Naravel.Cache.CacheManager! cacheManager, Naravel.Cache.LockManager! lockManager, string? storeName = null, System.TimeProvider? timeProvider = null) -> void
 Naravel.Cache.Stores.MemoryCacheStore.MemoryCacheStore(string! name, Microsoft.Extensions.Caching.Memory.IMemoryCache! cache, string? prefix = null, System.TimeProvider? timeProvider = null) -> void
+Naravel.Cache.CacheOptions.MaxTaggedTtl.get -> System.TimeSpan
+Naravel.Cache.CacheOptions.MaxTaggedTtl.set -> void
+Naravel.Cache.Tagging.TaggedCacheStore.TaggedCacheStore(Naravel.Cache.Abstractions.ICacheStore! inner, System.Collections.Generic.IEnumerable<string!>! tags, System.Func<Naravel.Cache.CacheOptions!>! options) -> void

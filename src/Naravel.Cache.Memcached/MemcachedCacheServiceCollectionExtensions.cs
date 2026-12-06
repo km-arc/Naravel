@@ -32,7 +32,10 @@ public static class MemcachedCacheServiceCollectionExtensions
                 .Distinct()
                 .OrderBy(server => server.Address, StringComparer.Ordinal)
                 .ThenBy(server => server.Port)
-                .ToArray()))
+                .ToArray(),
+                Username: store["Username"],
+                Password: store["Password"],
+                Protocol: store["Protocol"]))
             .ToArray();
 
         foreach (var group in serverGroups)
@@ -43,47 +46,43 @@ public static class MemcachedCacheServiceCollectionExtensions
             }
         }
 
-        var servers = serverGroups[0].Servers;
-        foreach (var group in serverGroups.Skip(1))
-        {
-            if (!group.Servers.SequenceEqual(servers))
-            {
-                throw new InvalidOperationException(
-                    $"Memcached stores '{serverGroups[0].Store}' and '{group.Store}' must use the same server list because Naravel registers one shared Memcached client. Restart the host after changing the server list.");
-            }
-        }
-
-        var clientConfiguration = new Dictionary<string, string?>
-        {
-            ["MemcachedConfiguration:Diagnostics:DisableDiagnostics"] = "true",
-            ["MemcachedConfiguration:Diagnostics:EnableTracing"] = "false",
-        };
-        for (var index = 0; index < servers.Length; index++)
-        {
-            clientConfiguration[$"MemcachedConfiguration:Servers:{index}:IpAddress"] = servers[index].Address;
-            clientConfiguration[$"MemcachedConfiguration:Servers:{index}:Port"] = servers[index].Port.ToString();
-        }
-
-        var packageRegistrationStart = services.Count;
-        services.AddMemcached(new ConfigurationBuilder().AddInMemoryCollection(clientConfiguration).Build());
-        foreach (var registration in services.Skip(packageRegistrationStart)
-            .Where(descriptor => descriptor.ServiceType == typeof(IMemcachedClient))
-            .ToArray())
-        {
-            services.Remove(registration);
-        }
-
-        services.AddSingleton<IMemcachedClient, NaravelMemcachedClient>();
+        services.TryAddSingleton<MemcachedTopologyRegistry>();
 
         foreach (var store in memcachedStores)
         {
             var storeSection = store;
             services.AddNaravelDriver<ICacheStore>(store.Key, provider =>
-                new MemcachedCacheStore(storeSection.Key, provider.GetRequiredService<IMemcachedClient>(), storeSection["Prefix"] ?? storeSection.Key));
+            {
+                var group = serverGroups.Single(candidate => candidate.Store == storeSection.Key);
+                var topology = new MemcachedTopology(group.Servers, group.Username, group.Password, group.Protocol);
+                var entry = provider.GetRequiredService<MemcachedTopologyRegistry>().GetOrCreate(topology);
+                return new MemcachedCacheStore(storeSection.Key, entry.Client, storeSection["Prefix"] ?? storeSection.Key);
+            });
+        }
+
+        var distinctTopologies = serverGroups
+            .Select(group => new MemcachedTopology(group.Servers, group.Username, group.Password, group.Protocol))
+            .GroupBy(topology => TopologyFingerprint(topology), StringComparer.Ordinal)
+            .Select(group => group.First())
+            .ToArray();
+        if (distinctTopologies.Length == 1)
+        {
+            var topology = distinctTopologies[0];
+            services.TryAddSingleton<IMemcachedClient>(provider =>
+                provider.GetRequiredService<MemcachedTopologyRegistry>().GetOrCreate(topology).Client);
         }
 
         return services;
     }
+
+    private static string TopologyFingerprint(MemcachedTopology topology) =>
+        string.Join("|",
+            topology.Servers
+                .Select(server => $"{server.Address.ToLowerInvariant()}:{server.Port}")
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal))
+        + "|auth=" + (topology.Username ?? string.Empty)
+        + "|protocol=" + (topology.Protocol ?? "default");
 
     private static IEnumerable<(string Address, int Port)> ReadServers(IConfigurationSection store)
     {

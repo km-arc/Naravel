@@ -54,7 +54,7 @@ public sealed class CacheRateLimiter : IRateLimiter
 
         var startedAt = _timeProvider.GetTimestamp();
         using var activity = CacheTelemetry.ActivitySource.StartActivity("cache.rate_limit.attempt", ActivityKind.Client);
-        activity?.SetTag("naravel.cache.rate_limiter", limiter);
+        activity?.SetTag("naravel.cache.rate_limiter", "unregistered");
         var keys = BuildKeys(limiter, subjectKey);
         var store = _cacheManager.Store(_storeName);
 
@@ -69,7 +69,7 @@ public sealed class CacheRateLimiter : IRateLimiter
             : new RateLimitDecision(false, 0, retryAfter);
 
         var outcome = decision.Allowed ? "allowed" : "rejected";
-        var tags = new TagList { { "limiter", limiter }, { "outcome", outcome } };
+        var tags = new TagList { { "limiter", "unregistered" }, { "outcome", outcome } };
         if (decision.Allowed) CacheTelemetry.Allowed.Add(1, tags);
         else CacheTelemetry.Rejected.Add(1, tags);
         CacheTelemetry.Duration.Record(_timeProvider.GetElapsedTime(startedAt).TotalMilliseconds, tags);

@@ -8,6 +8,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Naravel.Cache;
 using Naravel.Cache.Memcached;
+using Naravel.Cache.Scoping;
 using Naravel.Testing;
 
 namespace Naravel.Cache.Tests;
@@ -132,6 +133,38 @@ public sealed class MemcachedProviderTests
         var act = () => store.SetAsync("key", "value", TimeSpan.FromMinutes(1));
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("Memcached write failed.");
+    }
+
+    [Fact]
+    public void Equal_memcached_topologies_share_a_client_and_different_topologies_are_isolated()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Cache:Stores:first:Driver"] = "memcached",
+            ["Cache:Stores:first:Servers"] = "127.0.0.1:11211",
+            ["Cache:Stores:second:Driver"] = "memcached",
+            ["Cache:Stores:second:Servers"] = "127.0.0.1:11211",
+            ["Cache:Stores:other:Driver"] = "memcached",
+            ["Cache:Stores:other:Servers"] = "127.0.0.1:11212",
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration);
+        using var provider = services.BuildServiceProvider();
+
+        var manager = provider.GetRequiredService<CacheManager>();
+        var first = manager.Store("first").Should().BeOfType<ScopedCacheStore>().Subject;
+        var second = manager.Store("second").Should().BeOfType<ScopedCacheStore>().Subject;
+        var other = manager.Store("other").Should().BeOfType<ScopedCacheStore>().Subject;
+        var firstInner = typeof(ScopedCacheStore).GetField("_inner", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(first)!;
+        var secondInner = typeof(ScopedCacheStore).GetField("_inner", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(second)!;
+        var otherInner = typeof(ScopedCacheStore).GetField("_inner", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(other)!;
+        var firstClient = typeof(MemcachedCacheStore).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(firstInner);
+        var secondClient = typeof(MemcachedCacheStore).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(secondInner);
+        var otherClient = typeof(MemcachedCacheStore).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(otherInner);
+
+        secondClient.Should().BeSameAs(firstClient);
+        otherClient.Should().NotBeSameAs(firstClient);
     }
 
     [Fact]

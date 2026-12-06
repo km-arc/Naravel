@@ -102,6 +102,7 @@ public sealed class CacheFake : ICacheStore, IPrefixFlushableCacheStore
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        ArgumentOutOfRangeException.ThrowIfNegative(by);
         lock (_gate)
         {
             var current = TryGetLive(key, out var entry) && entry.Value is long number ? number : 0L;
@@ -130,8 +131,19 @@ public sealed class CacheFake : ICacheStore, IPrefixFlushableCacheStore
     }
 
     /// <inheritdoc />
-    public Task<long> DecrementAsync(string key, long by, CancellationToken cancellationToken = default) =>
-        IncrementAsync(key, -by, cancellationToken);
+    public Task<long> DecrementAsync(string key, long by, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        ArgumentOutOfRangeException.ThrowIfNegative(by);
+        lock (_gate)
+        {
+            var current = TryGetLive(key, out var entry) && entry.Value is long number ? number : 0L;
+            var next = current <= 0L ? 0L : Math.Max(0L, current - by);
+            _entries[key] = new Entry(next, null);
+            return Task.FromResult(next);
+        }
+    }
 
     /// <inheritdoc />
     public Task FlushAsync(CancellationToken cancellationToken = default)

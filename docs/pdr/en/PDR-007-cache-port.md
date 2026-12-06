@@ -89,7 +89,7 @@ On 2026-12-01 the owner deferred tag-version metadata reclamation until after 0.
 
 ## Owner-approved amendment — AD-005 (2026-12-02)
 
-The owner approves a positive additive `CacheOptions.MaxTaggedTtl` (`TimeSpan`), default 30 days. A tagged write without a TTL uses the cap; a TTL above it throws `ArgumentOutOfRangeException`. There is no 365-day maximum and no silent clamp. Tag versions are random GUID/ULID tokens, never counters. The version-key TTL is the current cap plus one day, refreshed on every tagged write using current options so reload applies to the next write. The behavior change is intentional: formerly unbounded tagged values now expire at the configured cap. Drivers unable to preserve the lifecycle reject tagged operations. This is R36.2; current code still uses non-expiring integer versions.
+The owner approves a positive additive `CacheOptions.MaxTaggedTtl` (`TimeSpan`), default 30 days. A tagged write without a TTL uses the cap; a TTL above it throws `ArgumentOutOfRangeException`. There is no 365-day maximum and no silent clamp. Tag versions are random GUID/ULID tokens, never counters. The version-key TTL is the current cap plus one day, refreshed on tagged reads and writes using current options so reload applies to the next operation. The behavior change is intentional: formerly unbounded tagged values now expire at the configured cap. Drivers unable to preserve the lifecycle reject tagged operations. R36.2 implements this for stores that support expiring string metadata.
 
 ## Owner-approved amendment — AD-006 (2026-12-02)
 
