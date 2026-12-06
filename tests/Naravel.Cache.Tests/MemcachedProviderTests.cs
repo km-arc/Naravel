@@ -111,6 +111,17 @@ public sealed class MemcachedProviderTests
     }
 
     [Fact]
+    public async Task Memcached_increment_retries_one_unsuccessful_native_result()
+    {
+        var client = CreateClient(out var proxy);
+        proxy.IncrementFailuresRemaining = 1;
+        var store = new MemcachedCacheStore("memcached", client, "app");
+
+        (await store.IncrementAsync("counter", 2)).Should().Be(2);
+        proxy.IncrementCalls.Should().Be(2);
+    }
+
+    [Fact]
     public async Task Memcached_increment_throws_when_result_exceeds_signed_counter_range()
     {
         var client = CreateClient(out var proxy);
@@ -257,6 +268,8 @@ public sealed class MemcachedProviderTests
         public string? LastDeletedKey { get; private set; }
         public CancellationToken LastGetCancellationToken { get; private set; }
         public bool StoreShouldFail { get; set; }
+        public int IncrementFailuresRemaining { get; set; }
+        public int IncrementCalls { get; private set; }
 
         public byte[]? LastValue { get; private set; }
 
@@ -294,8 +307,14 @@ public sealed class MemcachedProviderTests
                     return Task.FromResult(MemcachedClientResult.Successful);
 
                 case "IncrAsync":
+                    IncrementCalls++;
                     LastKey = key;
                     LastIncrementExpiration = args![3] is TimeSpan incrementExpiration ? incrementExpiration : null;
+                    if (IncrementFailuresRemaining > 0)
+                    {
+                        IncrementFailuresRemaining--;
+                        return Task.FromResult(MemcachedClientValueResult<ulong>.Unsuccessful("transient test failure"));
+                    }
                     var incremented = Mutate(key, (ulong)args[1]!, (ulong)args[2]!, increment: true);
                     return Task.FromResult(MemcachedClientValueResult<ulong>.Successful(incremented, false));
 
