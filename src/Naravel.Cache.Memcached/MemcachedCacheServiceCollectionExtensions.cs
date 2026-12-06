@@ -46,6 +46,37 @@ public static class MemcachedCacheServiceCollectionExtensions
             }
         }
 
+        var primary = serverGroups[0];
+        var clientConfiguration = new Dictionary<string, string?>
+        {
+            ["MemcachedConfiguration:Diagnostics:DisableDiagnostics"] = "true",
+            ["MemcachedConfiguration:Diagnostics:EnableTracing"] = "false",
+        };
+        for (var index = 0; index < primary.Servers.Length; index++)
+        {
+            clientConfiguration[$"MemcachedConfiguration:Servers:{index}:IpAddress"] = primary.Servers[index].Address;
+            clientConfiguration[$"MemcachedConfiguration:Servers:{index}:Port"] = primary.Servers[index].Port.ToString();
+        }
+        if (!string.IsNullOrWhiteSpace(primary.Username))
+        {
+            clientConfiguration["MemcachedConfiguration:MemcachedAuth:Username"] = primary.Username;
+            clientConfiguration["MemcachedConfiguration:MemcachedAuth:Password"] = primary.Password;
+        }
+        if (!string.IsNullOrWhiteSpace(primary.Protocol))
+        {
+            clientConfiguration["MemcachedConfiguration:Protocol"] = primary.Protocol;
+        }
+
+        var packageRegistrationStart = services.Count;
+        services.AddMemcached(new ConfigurationBuilder().AddInMemoryCollection(clientConfiguration).Build());
+        foreach (var registration in services.Skip(packageRegistrationStart)
+            .Where(descriptor => descriptor.ServiceType == typeof(IMemcachedClient))
+            .ToArray())
+        {
+            services.Remove(registration);
+        }
+        services.AddSingleton<IMemcachedClient, NaravelMemcachedClient>();
+
         services.TryAddSingleton<MemcachedTopologyRegistry>();
 
         foreach (var store in memcachedStores)
