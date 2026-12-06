@@ -73,7 +73,7 @@ internal sealed class BroadcastApp : IAsyncDisposable
             await next();
         });
         app.MapNaravelBroadcasting("/hubs/broadcast");
-        await app.StartAsync();
+        await app.StartWithTimeoutAsync();
         return new BroadcastApp(app);
     }
 
@@ -93,8 +93,49 @@ internal sealed class BroadcastApp : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await _app.StopAsync();
-        await _app.DisposeAsync();
+        await _app.StopWithTimeoutAsync();
+        await _app.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(20));
+    }
+}
+
+internal static class TestTimeoutExtensions
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
+
+    public static async Task StartWithTimeoutAsync(this IHost host)
+    {
+        using var cts = new CancellationTokenSource(Timeout);
+        await host.StartAsync(cts.Token);
+    }
+
+    public static async Task StopWithTimeoutAsync(this IHost host)
+    {
+        using var cts = new CancellationTokenSource(Timeout);
+        await host.StopAsync(cts.Token);
+    }
+
+    public static async Task StartWithTimeoutAsync(this HubConnection connection)
+    {
+        using var cts = new CancellationTokenSource(Timeout);
+        await connection.StartAsync(cts.Token);
+    }
+
+    public static async Task StopWithTimeoutAsync(this HubConnection connection)
+    {
+        using var cts = new CancellationTokenSource(Timeout);
+        await connection.StopAsync(cts.Token);
+    }
+
+    public static async Task InvokeWithTimeoutAsync(this HubConnection connection, string method, object? argument)
+    {
+        using var cts = new CancellationTokenSource(Timeout);
+        await connection.InvokeAsync(method, argument, cts.Token);
+    }
+
+    public static async Task<T> InvokeWithTimeoutAsync<T>(this HubConnection connection, string method, object? argument)
+    {
+        using var cts = new CancellationTokenSource(Timeout);
+        return await connection.InvokeAsync<T>(method, argument, cts.Token);
     }
 }
 

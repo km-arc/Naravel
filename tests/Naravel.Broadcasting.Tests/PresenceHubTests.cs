@@ -12,7 +12,7 @@ public class PresenceHubTests
             new PresenceMember(user.FindFirst("order")!.Value, new { name = "user " + user.FindFirst("order")!.Value }));
 
     private static async Task<JsonElement> JoinAsync(HubConnection client, string channel = "presence-room.1") =>
-        await client.InvokeAsync<JsonElement>("Subscribe", channel);
+        await client.InvokeWithTimeoutAsync<JsonElement>("Subscribe", channel);
 
     [Fact]
     public async Task Joining_returns_the_members_and_the_others_are_told_once_per_user()
@@ -23,9 +23,9 @@ public class PresenceHubTests
         await using var bob2 = app.Connect(order: "8");
         var inbox = new Inbox();
         inbox.Listen(ann, "MemberJoined", "MemberLeft", "Announced");
-        await ann.StartAsync();
-        await bob.StartAsync();
-        await bob2.StartAsync();
+        await ann.StartWithTimeoutAsync();
+        await bob.StartWithTimeoutAsync();
+        await bob2.StartWithTimeoutAsync();
 
         var first = await JoinAsync(ann);
         first.GetArrayLength().Should().Be(1);
@@ -41,7 +41,7 @@ public class PresenceHubTests
         // A second connection of the same user or a repeat Subscribe on an active connection is not a new member.
         (await JoinAsync(bob2)).GetArrayLength().Should().Be(2);
         (await JoinAsync(bob)).GetArrayLength().Should().Be(2);
-        await ann.InvokeAsync("Subscribe", "news");
+        await ann.InvokeWithTimeoutAsync("Subscribe", "news");
         await app.Services.GetRequiredService<IBroadcaster>().BroadcastAsync(new Announcement("marker"));
         await inbox.NextAsync();
         inbox.Methods.Should().Equal("MemberJoined", "Announced");
@@ -55,13 +55,13 @@ public class PresenceHubTests
         await using var bob = app.Connect(order: "8");
         var inbox = new Inbox();
         inbox.Listen(ann, "MemberJoined", "MemberLeft");
-        await ann.StartAsync();
-        await bob.StartAsync();
+        await ann.StartWithTimeoutAsync();
+        await bob.StartWithTimeoutAsync();
         await JoinAsync(ann);
         await JoinAsync(bob);
         await inbox.NextAsync();   // Bob joined
 
-        await bob.StopAsync();
+        await bob.StopWithTimeoutAsync();
 
         var left = await inbox.NextAsync();
         left.GetProperty("member").GetProperty("userId").GetString().Should().Be("8");
@@ -76,13 +76,13 @@ public class PresenceHubTests
         await using var bob = app.Connect(order: "8");
         var inbox = new Inbox();
         inbox.Listen(ann, "MemberJoined", "MemberLeft");
-        await ann.StartAsync();
-        await bob.StartAsync();
+        await ann.StartWithTimeoutAsync();
+        await bob.StartWithTimeoutAsync();
         await JoinAsync(ann);
         await JoinAsync(bob);
         await inbox.NextAsync();
 
-        await bob.InvokeAsync("Unsubscribe", "presence-room.1");
+        await bob.InvokeWithTimeoutAsync("Unsubscribe", "presence-room.1");
 
         (await inbox.NextAsync()).GetProperty("member").GetProperty("userId").GetString().Should().Be("8");
     }
@@ -93,9 +93,9 @@ public class PresenceHubTests
         await using var app = await BroadcastApp.StartAsync(o =>
             o.Channels.AuthorizePresence("presence-vip.{id}", (_, _) => null));
         await using var client = app.Connect(order: "7");
-        await client.StartAsync();
+        await client.StartWithTimeoutAsync();
 
-        var join = () => client.InvokeAsync<JsonElement>("Subscribe", "presence-vip.1");
+        var join = () => client.InvokeWithTimeoutAsync<JsonElement>("Subscribe", "presence-vip.1");
 
         await join.Should().ThrowAsync<HubException>();
         (await app.Services.GetRequiredService<IPresence>().MembersAsync("presence-vip.1")).Should().BeEmpty();
@@ -106,9 +106,9 @@ public class PresenceHubTests
     {
         await using var app = await BroadcastApp.StartAsync(Rules);
         await using var client = app.Connect();
-        await client.StartAsync();
+        await client.StartWithTimeoutAsync();
 
-        var join = () => client.InvokeAsync<JsonElement>("Subscribe", "presence-room.1");
+        var join = () => client.InvokeWithTimeoutAsync<JsonElement>("Subscribe", "presence-room.1");
 
         await join.Should().ThrowAsync<HubException>();
     }
@@ -122,9 +122,9 @@ public class PresenceHubTests
             o.Channels.Authorize("private-orders.{id}", (_, _) => true);
         });
         await using var client = app.Connect(order: "7");
-        await client.StartAsync();
+        await client.StartWithTimeoutAsync();
 
-        (await client.InvokeAsync<JsonElement>("Subscribe", "news")).GetArrayLength().Should().Be(0);
-        (await client.InvokeAsync<JsonElement>("Subscribe", "private-orders.7")).GetArrayLength().Should().Be(0);
+        (await client.InvokeWithTimeoutAsync<JsonElement>("Subscribe", "news")).GetArrayLength().Should().Be(0);
+        (await client.InvokeWithTimeoutAsync<JsonElement>("Subscribe", "private-orders.7")).GetArrayLength().Should().Be(0);
     }
 }
