@@ -86,6 +86,17 @@ public static class MemcachedCacheServiceCollectionExtensions
             {
                 var group = serverGroups.Single(candidate => candidate.Store == storeSection.Key);
                 var topology = new MemcachedTopology(group.Servers, group.Username, group.Password, group.Protocol);
+                if (TopologyFingerprint(topology) == TopologyFingerprint(new MemcachedTopology(
+                        primary.Servers,
+                        primary.Username,
+                        primary.Password,
+                        primary.Protocol)))
+                {
+                    return new MemcachedCacheStore(
+                        storeSection.Key,
+                        provider.GetRequiredService<IMemcachedClient>(),
+                        storeSection["Prefix"] ?? storeSection.Key);
+                }
                 var entry = provider.GetRequiredService<MemcachedTopologyRegistry>().GetOrCreate(topology);
                 return new MemcachedCacheStore(storeSection.Key, entry.Client, storeSection["Prefix"] ?? storeSection.Key);
             });

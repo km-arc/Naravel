@@ -148,7 +148,7 @@ public sealed class MemcachedProviderTests
     }
 
     [Fact]
-    public void Equal_memcached_topologies_share_a_client_and_different_topologies_are_isolated()
+    public async Task Equal_memcached_topologies_share_a_client_and_different_topologies_are_isolated()
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -162,7 +162,7 @@ public sealed class MemcachedProviderTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration);
-        using var provider = services.BuildServiceProvider();
+        await using var provider = services.BuildServiceProvider();
 
         var manager = provider.GetRequiredService<CacheManager>();
         var first = manager.Store("first").Should().BeOfType<ScopedCacheStore>().Subject;

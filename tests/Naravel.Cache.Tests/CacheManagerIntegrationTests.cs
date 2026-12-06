@@ -210,7 +210,7 @@ public sealed class CacheManagerIntegrationTests
     }
 
     [Fact]
-    public void Memcached_provider_isolates_different_server_pools()
+    public async Task Memcached_provider_isolates_different_server_pools()
     {
         var config = Config(
             ("Default", "first"),
@@ -222,7 +222,7 @@ public sealed class CacheManagerIntegrationTests
         services.AddNaravelCache(config);
 
         services.AddNaravelMemcachedCache(config);
-        using var provider = services.BuildServiceProvider();
+        await using var provider = services.BuildServiceProvider();
         var manager = provider.GetRequiredService<CacheManager>();
 
         manager.Store("first").Name.Should().Be("first");
