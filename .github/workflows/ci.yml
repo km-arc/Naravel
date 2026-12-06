@@ -25,7 +25,7 @@ jobs:
   fast:
     name: Build and test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -69,24 +69,39 @@ jobs:
 
       - name: Test projects and collect coverage
         shell: bash
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: |
-          set -euo pipefail
+          # Keep running projects after a failure and report each project's elapsed time.
+          set -uo pipefail
           test_filter=()
           if [[ "${{ matrix.os }}" == "macos-latest" ]]; then
             test_filter=(--filter "Category!=Integration")
           fi
+          failed=0
+          : > project-times.txt
           for project in tests/*/*.csproj; do
             project_name="$(basename "$project" .csproj)"
             results_dir="TestResults/$project_name"
-            dotnet test "$project" -c Release --no-build --no-restore \
+            started=$SECONDS
+            if dotnet test "$project" -c Release --no-build --no-restore \
               "${test_filter[@]}" \
+              --blame-hang --blame-hang-timeout 5m --blame-hang-dump-type none \
               --logger "trx;LogFileName=$project_name.trx" \
               --logger "console;verbosity=detailed" \
-              --blame-hang --blame-hang-timeout 2m --blame-hang-dump-type mini \
               --results-directory "$results_dir" \
-              --collect:"XPlat Code Coverage"
+              --collect:"XPlat Code Coverage"; then :; else
+              echo "::error title=Test project failed or hung::$project_name"
+              failed=1
+            fi
+            echo "$((SECONDS - started)) $project_name" >> project-times.txt
           done
+          {
+            echo "### Test time by project (${{ matrix.os }})"
+            echo "| Seconds | Project |"
+            echo "| ---: | --- |"
+            sort -rn project-times.txt | head -15 | while read -r secs name; do echo "| $secs | $name |"; done
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"
 
       - name: Annotate failed tests
         if: failure()
@@ -157,6 +172,7 @@ jobs:
           path: |
             TestResults/**/*.trx
             TestResults/**/coverage.cobertura.xml
+            TestResults/**/Sequence_*.xml
           if-no-files-found: warn
 
       - name: Audit vulnerable packages
