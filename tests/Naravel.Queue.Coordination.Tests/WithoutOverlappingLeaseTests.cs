@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Naravel.Cache;
 using Naravel.Cache.Abstractions;
 using Naravel.Queue.Coordination;
 using Naravel.Queue.Drivers;
@@ -43,14 +44,14 @@ public sealed class WithoutOverlappingLeaseTests
     }
 
     [Fact]
-    public async Task A_lock_that_cannot_refresh_keeps_one_fixed_lease_of_ExpireAfter()
+    public async Task A_provider_without_fencing_still_uses_a_renewable_lease()
     {
         var cacheLock = new PlainLock();
         var middleware = new WithoutOverlapping("k").ExpireAfter(TimeSpan.FromMinutes(15));
 
         await middleware.InvokeAsync(Context(cacheLock, new ManualClock()), () => Task.CompletedTask);
 
-        cacheLock.AcquireTtls.Should().Equal(new[] { TimeSpan.FromMinutes(15) }, "a lock that cannot refresh, without ownership-checked refresh, gets the whole hold time as its lease");
+        cacheLock.AcquireTtls.Should().Equal(new[] { OneMinute }, "the lease is renewed automatically while held");
         cacheLock.ReleasedTokens.Should().Equal(cacheLock.IssuedToken);
     }
 
@@ -138,50 +139,64 @@ public sealed class WithoutOverlappingLeaseTests
     }
 
     [Fact]
-    public void ExpireAfter_rejects_a_lifetime_too_short_for_a_lease_when_the_middleware_is_built_and_not_when_a_job_runs()
+    public void ExpireAfter_rejects_a_nonpositive_lifetime_when_the_middleware_is_built()
     {
-        FluentActions.Invoking(() => new WithoutOverlapping("k").ExpireAfter(TimeSpan.FromTicks(1)))
-            .Should().Throw<ArgumentOutOfRangeException>().WithMessage("The lock lifetime must be at least two ticks.*");
-        FluentActions.Invoking(() => new WithoutOverlapping("k").ExpireAfter(TimeSpan.FromTicks(2))).Should().NotThrow();
+        FluentActions.Invoking(() => new WithoutOverlapping("k").ExpireAfter(TimeSpan.Zero))
+            .Should().Throw<ArgumentOutOfRangeException>().WithMessage("The lock lifetime must be positive.*");
+        FluentActions.Invoking(() => new WithoutOverlapping("k").ExpireAfter(TimeSpan.FromTicks(1))).Should().NotThrow();
     }
 
     private static JobContext Context(ICacheLock cacheLock, ManualClock time, LogSink? log = null)
     {
+        if (cacheLock is PlainLock plainLock) plainLock.TimeProvider = time;
         var services = new ServiceCollection().AddSingleton(cacheLock).AddSingleton<TimeProvider>(time);
         if (log is not null) services.AddSingleton<ILoggerFactory>(log);
         var message = new QueuedMessage { Id = "job-1", Queue = "emails", Connection = "test", JobType = "x", Payload = "{}" };
         return new JobContext(services.BuildServiceProvider(), message);
     }
 
-    // A lock that cannot refresh a lease.
+    // A non-fencing lock provider with observable lease operations.
     private class PlainLock : ICacheLock
     {
         private int _releaseCount;
 
         public bool Blocked { get; init; }
         public string IssuedToken { get; } = "token-" + Guid.NewGuid().ToString("N");
+        public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
         public List<string> AcquireNames { get; } = [];
         public List<TimeSpan> AcquireTtls { get; } = [];
         public List<string> ReleasedTokens { get; } = [];
         public int ReleaseCount => Volatile.Read(ref _releaseCount);
 
-        public Task<string?> AcquireAsync(string name, TimeSpan ttl, CancellationToken cancellationToken = default)
+        public bool SupportsFencing => false;
+
+        public Task<CacheLockLease?> AcquireAsync(string name, TimeSpan ttl, string? ownerToken = null, bool requireFencing = false, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             AcquireNames.Add(name);
             AcquireTtls.Add(ttl);
-            return Task.FromResult<string?>(Blocked ? null : IssuedToken);
+            if (requireFencing) throw new NotSupportedException();
+            return Task.FromResult(Blocked ? null : CacheLockLease.Create(
+                this, name, ownerToken ?? IssuedToken, null, ttl, TimeProvider, TimeProvider.GetTimestamp()));
         }
 
-        public Task<bool> ReleaseAsync(string name, string token, CancellationToken cancellationToken = default)
+        public Task<bool> ReleaseAsync(string name, string ownerToken, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Interlocked.Increment(ref _releaseCount);
-            ReleasedTokens.Add(token);
+            ReleasedTokens.Add(ownerToken);
+            return Task.FromResult(true);
+        }
+
+        public virtual Task<bool> RenewAsync(string name, string ownerToken, TimeSpan ttl, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             return Task.FromResult(true);
         }
     }
 
     // A lock that can refresh a lease (the Memory and Redis locks), with a scripted answer to every refresh.
-    private sealed class RefreshableLock : PlainLock, IRefreshableCacheLock
+    private sealed class RefreshableLock : PlainLock
     {
         private int _refreshCount;
         private readonly TaskCompletionSource _refreshCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -191,7 +206,7 @@ public sealed class WithoutOverlappingLeaseTests
         public int RefreshCount => Volatile.Read(ref _refreshCount);
         public Task RefreshCompleted => _refreshCompleted.Task;
 
-        public Task<bool> RefreshAsync(string name, string token, TimeSpan ttl, CancellationToken cancellationToken = default)
+        public override Task<bool> RenewAsync(string name, string ownerToken, TimeSpan ttl, CancellationToken cancellationToken = default)
         {
             RefreshTtls.Add(ttl);
             Interlocked.Increment(ref _refreshCount);

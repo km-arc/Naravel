@@ -95,6 +95,23 @@ public abstract class QueueDriverContractTests : IDisposable
             if (SupportsSize)
                 (await driver.SizeAsync(ackQueue)).Should().Be(0);
 
+            var staleQueue = QueueName("stale-reservation");
+            await WarmUpQueueAsync(driver, staleQueue);
+            var uniqueOwnerToken = Guid.NewGuid().ToString("N");
+            var staleMessage = Msg(staleQueue);
+            staleMessage.UniqueOwnerToken = uniqueOwnerToken;
+            await driver.PushAsync(staleMessage);
+            var staleReservation = (await PopEventuallyAsync(driver, staleQueue))!;
+            staleReservation.ReservationId.Should().NotBeNullOrEmpty();
+            staleReservation.UniqueOwnerToken.Should().Be(uniqueOwnerToken);
+            await driver.ReleaseAsync(staleReservation, TimeSpan.Zero);
+            var currentReservation = (await PopEventuallyAsync(driver, staleQueue))!;
+            currentReservation.ReservationId.Should().NotBe(staleReservation.ReservationId);
+            currentReservation.UniqueOwnerToken.Should().Be(uniqueOwnerToken);
+            (await driver.TryAckAsync(staleReservation)).Should().BeFalse();
+            (await driver.TryFailAsync(staleReservation)).Should().BeFalse();
+            (await driver.TryAckAsync(currentReservation)).Should().BeTrue();
+
             var timestampQueue = QueueName("default-timestamps");
             await WarmUpQueueAsync(driver, timestampQueue);
             var beforePush = DateTimeOffset.UtcNow;
@@ -282,7 +299,7 @@ public sealed class MemoryQueueTimeProviderTests
         (await driver.PopAsync(queue)).Should().BeNull();
         timeProvider.Advance(TimeSpan.FromSeconds(5));
 
-        (await driver.PopAsync(queue)).Should().BeSameAs(message);
+        (await driver.PopAsync(queue))!.Id.Should().Be(message.Id);
     }
 
     [Fact]
@@ -313,7 +330,7 @@ public sealed class MemoryQueueTimeProviderTests
         (await driver.PopAsync(queue)).Should().BeNull();
         timeProvider.Advance(TimeSpan.FromSeconds(5));
 
-        (await driver.PopAsync(queue)).Should().BeSameAs(message);
+        (await driver.PopAsync(queue))!.Id.Should().Be(message.Id);
     }
 }
 

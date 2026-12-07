@@ -133,30 +133,26 @@ public sealed class DocsExampleTests
         acquired.Should().BeTrue();
         ran.Should().BeTrue();
 
-        var token = await cacheLock.AcquireAsync("held", TimeSpan.FromSeconds(30));
-        token.Should().NotBeNull();
+        var lease = await cacheLock.AcquireAsync("held", TimeSpan.FromSeconds(30));
+        lease.Should().NotBeNull();
         (await cacheLock.AcquireAsync("held", TimeSpan.FromSeconds(30))).Should().BeNull();
         (await cacheLock.ReleaseAsync("held", "not-the-token")).Should().BeFalse();
-        (await cacheLock.ReleaseAsync("held", token!)).Should().BeTrue();
+        await lease!.DisposeAsync();
     }
 
     [Fact]
-    public async Task Memory_lock_offers_refresh_and_force_release_through_its_capability_interfaces()
+    public async Task Memory_lock_exposes_a_fencing_token_and_renews_until_disposed()
     {
         await using var provider = Build();
         var cacheLock = provider.GetRequiredService<LockManager>().Driver("memory");
 
-        var token = await cacheLock.AcquireAsync("import:nightly", TimeSpan.FromMinutes(1));
-        token.Should().NotBeNull();
-
-        var refreshable = cacheLock.Should().BeAssignableTo<IRefreshableCacheLock>().Subject;
-        (await refreshable.RefreshAsync("import:nightly", token!, TimeSpan.FromMinutes(1))).Should().BeTrue();
-        (await refreshable.RefreshAsync("import:nightly", "not-the-token", TimeSpan.FromMinutes(1))).Should().BeFalse();
-
-        var forceReleasable = cacheLock.Should().BeAssignableTo<IForceReleasableCacheLock>().Subject;
-        (await forceReleasable.ForceReleaseAsync("import:nightly")).Should().BeTrue();
-        (await refreshable.RefreshAsync("import:nightly", token!, TimeSpan.FromMinutes(1))).Should().BeFalse();
-        (await cacheLock.AcquireAsync("import:nightly", TimeSpan.FromMinutes(1))).Should().NotBeNull();
+        var lease = await cacheLock.AcquireAsync("import:nightly", TimeSpan.FromMinutes(1), requireFencing: true);
+        lease.Should().NotBeNull();
+        lease!.FencingToken.Should().BePositive();
+        await lease.DisposeAsync();
+        var next = await cacheLock.AcquireAsync("import:nightly", TimeSpan.FromMinutes(1));
+        next.Should().NotBeNull();
+        await next!.DisposeAsync();
     }
 
     [Fact]

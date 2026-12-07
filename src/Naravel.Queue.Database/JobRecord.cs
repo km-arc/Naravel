@@ -29,6 +29,8 @@ public class JobRecord
 
     /// <summary>Token of the current reservation; Ack/Release/Fail only affect the row while it still matches.</summary>
     public string? ReservationId { get; set; }
+    /// <summary>Opaque owner token for the unique-job cache lock.</summary>
+    public string? UniqueOwnerToken { get; set; }
     /// <summary>Gets or sets when the job failed permanently, or null if it has not.</summary>
     public DateTimeOffset? FailedAt { get; set; }
     /// <summary>Gets or sets the last error text recorded for the job.</summary>

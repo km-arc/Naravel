@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS "QueueJobs" (
     "AvailableAt"       INTEGER NOT NULL,
     "ReservedAt"        INTEGER NULL,
     "ReservationId"     TEXT    NULL,
+    "UniqueOwnerToken"  TEXT    NULL,
     "FailedAt"          INTEGER NULL,
     "Error"             TEXT    NULL,
     "ChainedJobPayload" TEXT    NULL,

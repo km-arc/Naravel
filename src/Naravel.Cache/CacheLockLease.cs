@@ -2,41 +2,32 @@ using Naravel.Cache.Abstractions;
 
 namespace Naravel.Cache;
 
-/// <summary>A held lock whose lease is renewed in the background, until it is disposed, lost, or has been held for the longest allowed time.</summary>
+/// <summary>A held lock whose lease is renewed in the background until it is disposed or lost.</summary>
 /// <remarks>
-/// <para><b>Why it exists:</b> the lifetime given to <see cref="ICacheLock.AcquireAsync"/> is a lease, so work that runs longer than the lease loses the lock while it is still running. A lease renews itself every
-/// <see cref="CacheLockLeaseOptions.RenewInterval"/> while the lock is refreshable (<see cref="IRefreshableCacheLock"/>), and tells the work when it can no longer be sure that it holds the lock.</para>
-/// <para><b>When the lease is lost:</b> <see cref="IsLost"/> becomes <see langword="true"/> and <see cref="LostToken"/> is cancelled, once, for good, in any of these cases: a renewal answers that the token does not own the lock any more; the lease
-/// ended without a successful renewal (a renewal that failed, for example because the backend was unreachable, is tried again at the next interval, and counts as lost only when the previous lease has ended); or
-/// <see cref="CacheLockLeaseOptions.MaxHold"/> was reached. A lease is judged lost as soon as it can no longer be proven held, even if the lock itself still exists on the server.
-/// Every time is measured with the monotonic timestamp of the clock in <see cref="CacheLockLeaseOptions.TimeProvider"/>, from immediately before the acquisition request or refresh request, so the estimate never runs later than the real expiry.</para>
-/// <para><b>What it does not do:</b> cancelling <see cref="LostToken"/> only asks the work to stop. Work that never looks at the token keeps running, and so does work that is stuck in a call that cannot be cancelled. A lease therefore makes a second holder rare and
-/// visible; it does not make it impossible. For a resource that must never see two writers, the resource itself has to check a fencing token, which this type does not provide.</para>
-/// <para>Dispose the lease to stop the renewal and release the lock. Releasing compares the token, so it never releases a lock that another process took after the lease was lost.</para>
+/// <para><b>Laravel equivalent:</b> the held lease returned by <c>Cache::lock()</c>.</para>
+/// <para><b>Why it exists:</b> it exposes owner and fencing identities and signals when ownership can no longer be proven.</para>
+/// <para><b>What was intentionally not ported:</b> cancellation is not fencing; a protected resource must enforce the fencing token itself.</para>
 /// </remarks>
 public sealed class CacheLockLease : IAsyncDisposable
 {
-    private const string NotOwnerReason = "the lock no longer belonged to this holder when the lease was renewed (the lease had ended and another process took the lock, or the lock was force released)";
-    private const string RenewalFailedReason = "the lease could not be renewed before it ended";
-    private const string MaxHoldReason = "the longest allowed hold time was reached";
+    private const string NotOwnerReason = "the provider reports that this owner no longer holds the lock";
+    private const string RenewalFailedReason = "the lease could not be renewed before its confirmed deadline";
     private const string EndedReason = "the lease ended before it could be renewed";
 
     private static readonly TimeSpan LongestDelay = TimeSpan.FromHours(24);
 
     private readonly ICacheLock _cacheLock;
-    private readonly IRefreshableCacheLock? _refreshable;
+    private readonly string _name;
     private readonly TimeProvider _time;
     private readonly TimeSpan _ttl;
-    private readonly string _token;
-    private readonly TimeSpan _renewInterval;
+    private readonly long _renewIntervalTicks;
     private readonly long _origin;
-    private readonly long _maxHoldEnd;
-    // Not disposed: it has no timer and no linked source, and LostToken must stay usable by work that outlives the lease.
     private readonly CancellationTokenSource _lostSource = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly object _gate = new();
     private readonly object _disposeGate = new();
     private Task? _disposeTask;
+    private bool _releaseOnDispose = true;
     private long _leaseEnd;
     private int _lost;
     private int _disposed;
@@ -44,28 +35,36 @@ public sealed class CacheLockLease : IAsyncDisposable
     private Exception? _renewalError;
     private Task _renewal = Task.CompletedTask;
 
-    private CacheLockLease(ICacheLock cacheLock, string name, string token, CacheLockLeaseOptions options, TimeProvider time, long origin, TimeSpan firstLease)
+    private CacheLockLease(
+        ICacheLock cacheLock,
+        string name,
+        string ownerToken,
+        long? fencingToken,
+        TimeSpan ttl,
+        TimeProvider timeProvider,
+        long acquisitionTimestamp)
     {
         _cacheLock = cacheLock;
-        _refreshable = cacheLock as IRefreshableCacheLock;
-        Name = name;
-        _token = token;
-        _time = time;
-        _ttl = options.Ttl;
-        _renewInterval = options.ResolvedRenewInterval;
-        _origin = origin;
-        _maxHoldEnd = options.MaxHold.Ticks;
-        _leaseEnd = firstLease.Ticks;
+        _name = name;
+        OwnerToken = ownerToken;
+        FencingToken = fencingToken;
+        _ttl = ttl;
+        _time = timeProvider;
+        _origin = acquisitionTimestamp;
+        _renewIntervalTicks = Math.Max(1, ttl.Ticks / 3);
+        _leaseEnd = ttl.Ticks;
     }
 
-    /// <summary>The name of the lock.</summary>
-    public string Name { get; }
+    /// <summary>The opaque identity that owns the lock. Do not log or expose it.</summary>
+    public string OwnerToken { get; }
 
-    /// <summary>Whether the selected driver supports ownership-checked lease refresh.</summary>
-    /// <remarks>When this is <see langword="false"/>, for a provider without this capability, the lease is fixed for <see cref="CacheLockLeaseOptions.MaxHold"/> and is not renewed.</remarks>
-    public bool CanRenew => _refreshable is not null;
+    /// <summary>The fencing token issued by a fencing-capable provider; otherwise null.</summary>
+    public long? FencingToken { get; }
 
-    /// <summary>Whether the lease can no longer be proven held. Once <see langword="true"/> it stays so. After <see cref="DisposeAsync"/> it tells whether the lease was lost before the disposal.</summary>
+    /// <summary>A cooperative token cancelled when renewal fails or ownership is lost.</summary>
+    public CancellationToken CancellationToken => _lostSource.Token;
+
+    /// <summary>Whether the lease can no longer be proven held. Once true, it remains true.</summary>
     public bool IsLost
     {
         get
@@ -75,42 +74,32 @@ public sealed class CacheLockLease : IAsyncDisposable
             var leaseEnd = Volatile.Read(ref _leaseEnd);
             var elapsed = Elapsed();
             if (elapsed < leaseEnd) return false;
-            MarkLost(DeadlineLossReason(leaseEnd, elapsed));
+            MarkLost(DeadlineLossReason());
             return true;
         }
     }
 
-    /// <summary>A token that is cancelled when the lease is lost. Pass it to the work that the lock protects, so that the work can stop; it is not cancelled when the lease is disposed normally.</summary>
-    public CancellationToken LostToken => _lostSource.Token;
-
-    internal static async Task<CacheLockLease?> TryAcquireAsync(ICacheLock cacheLock, string name, CacheLockLeaseOptions options, CancellationToken cancellationToken)
+    internal static CacheLockLease Create(
+        ICacheLock cacheLock,
+        string name,
+        string ownerToken,
+        long? fencingToken,
+        TimeSpan ttl,
+        TimeProvider timeProvider,
+        long acquisitionTimestamp)
     {
-        ArgumentNullException.ThrowIfNull(cacheLock);
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentNullException.ThrowIfNull(options);
-
-        var time = options.TimeProvider ?? TimeProvider.System;
-
-        // A lock that cannot refresh gets one fixed lease for the whole hold time, so that its end is the end of MaxHold.
-        var firstLease = cacheLock is IRefreshableCacheLock ? options.Ttl : options.MaxHold;
-        var origin = time.GetTimestamp();
-        var token = await cacheLock.AcquireAsync(name, firstLease, cancellationToken).ConfigureAwait(false);
-        if (token is null) return null;
-
-        var lease = new CacheLockLease(cacheLock, name, token, options, time, origin, firstLease);
+        var lease = new CacheLockLease(cacheLock, name, ownerToken, fencingToken, ttl, timeProvider, acquisitionTimestamp);
         lease._renewal = lease.RenewAsync();
         return lease;
     }
 
-    /// <summary>Stops the renewal and releases the lock when the token still owns it. It does nothing when called again.</summary>
-    /// <returns>A task that ends when the renewal has stopped and the lock has been released.</returns>
+    /// <summary>Stops renewal and releases the lock when this owner still holds it.</summary>
     public ValueTask DisposeAsync()
     {
         lock (_disposeGate)
         {
             if (_disposeTask is not null) return new ValueTask(_disposeTask);
 
-            // Settle the verdict while the lease can still be judged, so that IsLost keeps telling the truth afterwards.
             _ = IsLost;
             Volatile.Write(ref _disposed, 1);
             _disposeTask = DisposeCoreAsync();
@@ -118,19 +107,17 @@ public sealed class CacheLockLease : IAsyncDisposable
         }
     }
 
-    private async Task DisposeCoreAsync()
+    internal ValueTask StopRenewingWithoutReleaseAsync()
     {
-        try
+        lock (_disposeGate)
         {
-            CancelSafely(_stop);
-            await _renewal.ConfigureAwait(false);
-            var released = await _cacheLock.ReleaseAsync(Name, _token, CancellationToken.None).ConfigureAwait(false);
-            if (!released) MarkLost(NotOwnerReason);
-        }
-        finally
-        {
-            // This source is field-owned: its lifetime ends only after DisposeAsync has cancelled and awaited the renewal task.
-            _stop.Dispose();
+            if (_disposeTask is not null) return new ValueTask(_disposeTask);
+
+            _ = IsLost;
+            _releaseOnDispose = false;
+            Volatile.Write(ref _disposed, 1);
+            _disposeTask = DisposeCoreAsync();
+            return new ValueTask(_disposeTask);
         }
     }
 
@@ -138,12 +125,33 @@ public sealed class CacheLockLease : IAsyncDisposable
     {
         var reason = Volatile.Read(ref _lossReason) ?? EndedReason;
         return new CacheLockLostException(
-            Name,
-            $"The lease of lock '{Name}' was lost while the work was running: {reason}. Another process may have entered the same critical section, so the work may not have been exclusive.",
+            $"The lock lease was lost: {reason}. The protected operation may no longer be exclusive.",
             cause ?? Volatile.Read(ref _renewalError));
     }
 
     private long Elapsed() => _time.GetElapsedTime(_origin).Ticks;
+
+    private async Task DisposeCoreAsync()
+    {
+        try
+        {
+            CancelSafely(_stop);
+            await _renewal.ConfigureAwait(false);
+            if (_releaseOnDispose
+                && !await _cacheLock.ReleaseAsync(_name, OwnerToken, CancellationToken.None).ConfigureAwait(false))
+                MarkLost(NotOwnerReason);
+        }
+        catch (Exception exception)
+        {
+            Volatile.Write(ref _renewalError, exception);
+            MarkLost(RenewalFailedReason);
+            throw;
+        }
+        finally
+        {
+            _stop.Dispose();
+        }
+    }
 
     private void MarkLost(string reason)
     {
@@ -154,14 +162,7 @@ public sealed class CacheLockLease : IAsyncDisposable
             Volatile.Write(ref _lost, 1);
         }
 
-        try
-        {
-            _lostSource.Cancel();
-        }
-        catch (AggregateException)
-        {
-            // A callback that the work registered on LostToken threw. That is the work's own fault and must not stop the lease.
-        }
+        CancelSafely(_lostSource);
     }
 
     private async Task RenewAsync()
@@ -178,19 +179,11 @@ public sealed class CacheLockLease : IAsyncDisposable
                 var leaseEnd = Volatile.Read(ref _leaseEnd);
                 if (now >= leaseEnd)
                 {
-                    // The previous lease has ended and no renewal made it longer, so the lock cannot be proven held any more.
-                    MarkLost(DeadlineLossReason(leaseEnd, now));
+                    MarkLost(DeadlineLossReason());
                     return;
                 }
 
-                // Nothing to renew when the lease already reaches the longest hold time, which is always so for a lock that cannot refresh: only wait for its end.
-                if (_refreshable is null || leaseEnd >= _maxHoldEnd)
-                {
-                    await DelayUntilAsync(leaseEnd, stop).ConfigureAwait(false);
-                    continue;
-                }
-
-                var nextRenewal = lastAttempt + _renewInterval.Ticks;
+                var nextRenewal = lastAttempt + _renewIntervalTicks;
                 if (now < nextRenewal)
                 {
                     await DelayUntilAsync(Math.Min(nextRenewal, leaseEnd), stop).ConfigureAwait(false);
@@ -198,67 +191,55 @@ public sealed class CacheLockLease : IAsyncDisposable
                 }
 
                 lastAttempt = now;
-                await RefreshOnceAsync(_refreshable, now, stop).ConfigureAwait(false);
+                await RenewOnceAsync(now, leaseEnd, stop).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
-            // The lease was disposed.
         }
-        // Any unexpected monitor failure must fail closed; otherwise the caller could keep working without a trustworthy lease.
         catch (Exception exception)
         {
-            // Not expected: a lease that cannot be tracked is a lease that cannot be trusted.
             Volatile.Write(ref _renewalError, exception);
             MarkLost(RenewalFailedReason);
         }
     }
 
-    private async Task RefreshOnceAsync(IRefreshableCacheLock refreshable, long startedAt, CancellationToken stop)
+    private async Task RenewOnceAsync(long startedAt, long confirmedLeaseEnd, CancellationToken stop)
     {
-        // The new lease never reaches beyond the longest hold time, so the lock also ends by itself if this process dies.
-        var length = TimeSpan.FromTicks(Math.Min(_ttl.Ticks, _maxHoldEnd - startedAt));
-        var confirmedLeaseEnd = Volatile.Read(ref _leaseEnd);
-        var refreshCancellation = CancellationTokenSource.CreateLinkedTokenSource(stop);
-
-        Task<bool> refreshTask;
+        var renewalCancellation = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        Task<bool> renewalTask;
         try
         {
-            refreshTask = refreshable.RefreshAsync(Name, _token, length, refreshCancellation.Token);
+            renewalTask = _cacheLock.RenewAsync(_name, OwnerToken, _ttl, renewalCancellation.Token);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
-            refreshCancellation.Dispose();
+            renewalCancellation.Dispose();
             throw;
         }
-        // Backend faults are retried while the last confirmed lease is still valid.
         catch (Exception exception)
         {
-            refreshCancellation.Dispose();
+            renewalCancellation.Dispose();
             Volatile.Write(ref _renewalError, exception);
+            MarkLost(RenewalFailedReason);
             return;
         }
 
-        // The refresh call must never be allowed to suspend the only task that watches the
-        // currently confirmed lease. Race the provider operation against that lease's deadline.
         using var deadlineStop = CancellationTokenSource.CreateLinkedTokenSource(stop);
         var deadlineTask = DelayUntilAsync(confirmedLeaseEnd, deadlineStop.Token);
-        var completed = await Task.WhenAny(refreshTask, deadlineTask).ConfigureAwait(false);
-
-        if (completed != refreshTask)
+        var completed = await Task.WhenAny(renewalTask, deadlineTask).ConfigureAwait(false);
+        if (completed != renewalTask)
         {
-            // Disposal wins over a simultaneous deadline. Retain the per-attempt token source
-            // until the provider task finishes, even when that provider ignores cancellation.
             if (stop.IsCancellationRequested)
             {
-                ObserveLateRefresh(refreshTask, refreshCancellation);
+                ObserveLateRenewal(renewalTask, renewalCancellation);
                 await deadlineTask.ConfigureAwait(false);
                 return;
             }
 
-            CancelSafely(refreshCancellation);
-            MarkLost(DeadlineLossReason(confirmedLeaseEnd, Elapsed()));
-            ObserveLateRefresh(refreshTask, refreshCancellation);
+            CancelSafely(renewalCancellation);
+            MarkLost(DeadlineLossReason());
+            ObserveLateRenewal(renewalTask, renewalCancellation);
             return;
         }
 
@@ -269,37 +250,30 @@ public sealed class CacheLockLease : IAsyncDisposable
         }
         catch (OperationCanceledException) when (deadlineStop.IsCancellationRequested)
         {
-            // The refresh completed first; stop the unused deadline timer.
         }
 
         if (stop.IsCancellationRequested)
         {
-            ObserveLateRefresh(refreshTask, refreshCancellation);
+            ObserveLateRenewal(renewalTask, renewalCancellation);
             return;
         }
 
         try
         {
-            var refreshed = await refreshTask.ConfigureAwait(false);
-
-            // A response observed at or after the old deadline is too late, even if it says that
-            // the backend accepted the refresh. The local owner must fail closed.
-            var elapsed = Elapsed();
-            if (elapsed >= confirmedLeaseEnd)
+            var renewed = await renewalTask.ConfigureAwait(false);
+            if (Elapsed() >= confirmedLeaseEnd)
             {
-                MarkLost(DeadlineLossReason(confirmedLeaseEnd, elapsed));
+                MarkLost(DeadlineLossReason());
                 return;
             }
 
-            if (!refreshed)
+            if (!renewed)
             {
                 MarkLost(NotOwnerReason);
                 return;
             }
 
-            // Counted from before the call, so the estimate is never later than the expiry that the server set.
-            // The backend starts its TTL when it processes the refresh, but MaxHold is a local hard stop.
-            Volatile.Write(ref _leaseEnd, Math.Min(startedAt + length.Ticks, _maxHoldEnd));
+            Volatile.Write(ref _leaseEnd, startedAt + _ttl.Ticks);
             Volatile.Write(ref _renewalError, null);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -308,19 +282,24 @@ public sealed class CacheLockLease : IAsyncDisposable
         }
         catch (Exception exception)
         {
-            // Retry on the next interval, but only while the previous confirmed lease remains valid.
             Volatile.Write(ref _renewalError, exception);
+            MarkLost(RenewalFailedReason);
         }
         finally
         {
-            refreshCancellation.Dispose();
+            renewalCancellation.Dispose();
         }
     }
 
-    private string DeadlineLossReason(long leaseEnd, long elapsed) =>
-        elapsed >= _maxHoldEnd || leaseEnd >= _maxHoldEnd
-            ? MaxHoldReason
-            : _renewalError is not null ? RenewalFailedReason : EndedReason;
+    private string DeadlineLossReason() =>
+        Volatile.Read(ref _renewalError) is not null ? RenewalFailedReason : EndedReason;
+
+    private async Task DelayUntilAsync(long offsetTicks, CancellationToken cancellationToken)
+    {
+        var wait = TimeSpan.FromTicks(offsetTicks - Elapsed());
+        if (wait <= TimeSpan.Zero) return;
+        await Task.Delay(wait < LongestDelay ? wait : LongestDelay, _time, cancellationToken).ConfigureAwait(false);
+    }
 
     private static void CancelSafely(CancellationTokenSource cancellation)
     {
@@ -330,28 +309,20 @@ public sealed class CacheLockLease : IAsyncDisposable
         }
         catch (AggregateException)
         {
-            // A provider cancellation callback must not prevent the lease from being marked lost.
         }
     }
 
-    private static void ObserveLateRefresh(Task refreshTask, CancellationTokenSource refreshCancellation)
+    private static void ObserveLateRenewal(Task renewalTask, CancellationTokenSource renewalCancellation)
     {
-        _ = refreshTask.ContinueWith(
+        _ = renewalTask.ContinueWith(
             static (completed, state) =>
             {
                 if (completed.IsFaulted) _ = completed.Exception;
                 ((CancellationTokenSource)state!).Dispose();
             },
-            refreshCancellation,
+            renewalCancellation,
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
-    }
-
-    private async Task DelayUntilAsync(long offsetTicks, CancellationToken stop)
-    {
-        var wait = TimeSpan.FromTicks(offsetTicks - Elapsed());
-        if (wait <= TimeSpan.Zero) return;
-        await Task.Delay(wait < LongestDelay ? wait : LongestDelay, _time, stop).ConfigureAwait(false);
     }
 }

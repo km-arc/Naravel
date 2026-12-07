@@ -160,10 +160,9 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     private const string AckScript = """
         if ARGV[2] ~= '' then
             local current = redis.call('HGET', KEYS[2], ARGV[1])
-            if current then
-                local stored = cjson.decode(current)
-                if stored.ReservationId ~= ARGV[2] then return 0 end
-            end
+            if not current then return 0 end
+            local stored = cjson.decode(current)
+            if stored.ReservationId ~= ARGV[2] then return 0 end
         end
         redis.call('ZREM', KEYS[1], ARGV[1])
         redis.call('HDEL', KEYS[2], ARGV[1])
@@ -233,11 +232,16 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
 
     /// <inheritdoc />
     public async Task AckAsync(QueuedMessage message, CancellationToken cancellationToken = default)
+        => await TryAckAsync(message, cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<bool> TryAckAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
-        await db.ScriptEvaluateAsync(AckScript,
+        var result = await db.ScriptEvaluateAsync(AckScript,
             [ReservedKey(message.Queue), MessagesKey(message.Queue)], [message.Id, message.ReservationId ?? string.Empty]);
+        return (long)result == 1;
     }
 
     /// <inheritdoc />

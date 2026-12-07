@@ -96,9 +96,21 @@ public sealed class SchedulerFake
 
         public bool IsShared => true;
 
-        public Task<string?> AcquireAsync(string name, TimeSpan ttl, CancellationToken cancellationToken = default) => _inner.AcquireAsync(name, ttl, cancellationToken);
+        public bool SupportsFencing => _inner.SupportsFencing;
 
-        public Task<bool> ReleaseAsync(string name, string token, CancellationToken cancellationToken = default) => _inner.ReleaseAsync(name, token, cancellationToken);
+        public Task<Naravel.Cache.CacheLockLease?> AcquireAsync(
+            string name,
+            TimeSpan ttl,
+            string? ownerToken = null,
+            bool requireFencing = false,
+            CancellationToken cancellationToken = default) =>
+            _inner.AcquireAsync(name, ttl, ownerToken, requireFencing, cancellationToken);
+
+        public Task<bool> ReleaseAsync(string name, string ownerToken, CancellationToken cancellationToken = default) =>
+            _inner.ReleaseAsync(name, ownerToken, cancellationToken);
+
+        public Task<bool> RenewAsync(string name, string ownerToken, TimeSpan ttl, CancellationToken cancellationToken = default) =>
+            _inner.RenewAsync(name, ownerToken, ttl, cancellationToken);
     }
 
     private sealed class EmptyServices : IServiceProvider, IServiceScopeFactory, IServiceScope

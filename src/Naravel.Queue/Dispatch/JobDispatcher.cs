@@ -56,7 +56,9 @@ public class JobDispatcher : IJobDispatcher, IJobMessageFactory
             $"{job.GetType().Name} implements IUniqueJob, but no IUniqueJobGate is registered, so uniqueness cannot be enforced. " +
             "Call services.AddQueueCoordination() (package Naravel.Queue.Coordination, which needs AddNaravelCache()).");
 
-        if (!await gate.TryAcquireAsync(unique.UniqueKey, message.Id, unique.UniqueFor, cancellationToken))
+        var ownerToken = message.UniqueOwnerToken
+            ?? throw new InvalidOperationException("A unique job was created without its owner token.");
+        if (!await gate.TryAcquireAsync(unique.UniqueKey, ownerToken, unique.UniqueFor, renewWhileHeld: false, cancellationToken: cancellationToken))
             return null;
 
         try
@@ -67,7 +69,7 @@ public class JobDispatcher : IJobDispatcher, IJobMessageFactory
         {
             // The job never reached the queue, so nothing would ever release this key: free it now instead of
             // blocking every later dispatch until the TTL runs out.
-            try { await gate.ReleaseAsync(unique.UniqueKey, message.Id, CancellationToken.None); }
+            try { await gate.ReleaseAsync(unique.UniqueKey, ownerToken, CancellationToken.None); }
             catch { /* the original push failure is the error the caller needs; the TTL is the fallback */ }
             throw;
         }
@@ -183,7 +185,8 @@ public class JobDispatcher : IJobDispatcher, IJobMessageFactory
             AvailableAt = options.ResolveAvailableAt(_timeProvider),
             Priority = options.Priority,
             TraceParent = Activity.Current?.Id,
-            TraceState = Activity.Current?.TraceStateString
+            TraceState = Activity.Current?.TraceStateString,
+            UniqueOwnerToken = job is IUniqueJob ? Guid.NewGuid().ToString("N") : null
         };
     }
 }

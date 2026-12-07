@@ -229,8 +229,13 @@ public class QueueWorkerService : BackgroundService
                 if (!string.IsNullOrEmpty(message.BatchId) &&
                     await _batchRepository.IsCancelledAsync(message.BatchId, stoppingToken))
                 {
-                    await driver.AckAsync(message, stoppingToken);
+                    var batchAcknowledged = await driver.TryAckAsync(message, stoppingToken);
                     reservation.Settle();
+                    if (!batchAcknowledged)
+                    {
+                        RecordStaleTerminal(message, "batch cancellation acknowledgement");
+                        return;
+                    }
                     await _batchRepository.MarkJobCancelledAsync(message.BatchId, stoppingToken);
                     return;
                 }
@@ -250,6 +255,29 @@ public class QueueWorkerService : BackgroundService
                     var exhausted = new InvalidOperationException("The job exhausted its attempts while its reservation was reclaimed.");
                     await HandleFailureAsync(driver, message, runnable, exhausted, sp, listeners, reservation, stoppingToken, attemptAlreadyCounted: true);
                     return;
+                }
+
+                if (runnable is IUniqueJob { UniqueUntilProcessing: false } unique
+                    && message.UniqueOwnerToken is { Length: > 0 } ownerToken)
+                {
+                    var gate = _rootProvider.GetRequiredService<IUniqueJobGate>();
+                    if (!await gate.TryAcquireAsync(
+                        unique.UniqueKey,
+                        ownerToken,
+                        unique.UniqueFor,
+                        renewWhileHeld: true,
+                        cancellationToken: stoppingToken))
+                    {
+                        var uniqueAck = await driver.TryAckAsync(message, stoppingToken);
+                        reservation.Settle();
+                        if (!uniqueAck)
+                        {
+                            RecordStaleTerminal(message, "unique-lock-loss acknowledgement");
+                            return;
+                        }
+                        QueueTelemetry.Outcome.Add(1, new KeyValuePair<string, object?>("outcome", "unique_lock_lost"));
+                        return;
+                    }
                 }
 
                 var perJobTimeout = (runnable as Job)?.Timeout;
@@ -293,8 +321,13 @@ public class QueueWorkerService : BackgroundService
                     }
                     if (context.Outcome == JobOutcome.Skipped)
                     {
-                        await driver.AckAsync(message, stoppingToken);
+                        var skippedAcknowledged = await driver.TryAckAsync(message, stoppingToken);
                         reservation.Settle();
+                        if (!skippedAcknowledged)
+                        {
+                            RecordStaleTerminal(message, "skip acknowledgement");
+                            return;
+                        }
                         await ReleaseUniqueAsync(runnable, message);
                         QueueTelemetry.Outcome.Add(1, new KeyValuePair<string, object?>("outcome", "skipped"));
                         if (!string.IsNullOrEmpty(message.BatchId))
@@ -308,8 +341,13 @@ public class QueueWorkerService : BackgroundService
                 // At-least-once delivery: publish follow-up jobs BEFORE acknowledging, so a failure here retries this
                 // job instead of silently losing the chain. Jobs must therefore be idempotent (documented in README).
                 await ContinueChainAsync(message, context, stoppingToken);
-                await driver.AckAsync(message, stoppingToken);
+                var acknowledged = await driver.TryAckAsync(message, stoppingToken);
                 reservation.Settle();
+                if (!acknowledged)
+                {
+                    RecordStaleTerminal(message, "completion acknowledgement");
+                    return;
+                }
                 await ReleaseUniqueAsync(runnable, message);
                 QueueTelemetry.Processed.Add(1);
             }
@@ -397,20 +435,29 @@ public class QueueWorkerService : BackgroundService
     /// <summary>
     /// Frees the <see cref="IUniqueJob"/> key of a finished job. Never throws: it runs on the success path after the
     /// message was acknowledged, where an exception would re-queue a completed job. A failure here only leaves the key
-    /// locked until its TTL, which is logged.
+    /// locked until lease loss, which is logged.
     /// </summary>
     private async Task ReleaseUniqueAsync(IJob? job, QueuedMessage message)
     {
         if (job is not IUniqueJob unique) return;
+        if (message.UniqueOwnerToken is not { Length: > 0 } ownerToken) return;
         try
         {
             var gate = _rootProvider.GetService<IUniqueJobGate>();
-            if (gate is not null) await gate.ReleaseAsync(unique.UniqueKey, message.Id, CancellationToken.None);
+            if (gate is not null) await gate.ReleaseAsync(unique.UniqueKey, ownerToken, CancellationToken.None);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Naravel.Queue: could not release the unique key of job {JobId}; it stays locked until its TTL expires.", message.Id);
+            _logger.LogWarning(ex, "Naravel.Queue: could not release the unique key of job {JobId}; its lease will expire after renewal stops.", message.Id);
         }
+    }
+
+    private void RecordStaleTerminal(QueuedMessage message, string operation)
+    {
+        QueueTelemetry.Outcome.Add(1, new KeyValuePair<string, object?>("outcome", "stale_reservation"));
+        _logger.LogDebug(
+            "Naravel.Queue: job {JobId} on queue '{Queue}' did not complete its {Operation}; its reservation is no longer current.",
+            message.Id, message.Queue, operation);
     }
 
     private async Task ContinueChainAsync(QueuedMessage message, JobContext context, CancellationToken stoppingToken)
@@ -470,16 +517,13 @@ public class QueueWorkerService : BackgroundService
             reservation.Settle(); // failed, or fenced out: either way nothing is left for this worker to hand back
             if (!failedByUs)
             {
-                // Fenced out: this worker outlived the visibility timeout and another worker now owns the job, so the job
-                // is not ours to fail. Drop the record written just above and skip every failure side effect.
                 await _failedJobStore.ForgetAsync(message.Id, stoppingToken);
-                _logger.LogWarning(
-                    "Naravel.Queue: job {JobId} on queue '{Queue}' exhausted its attempts, but this worker no longer owns the reservation; the failure was not recorded.",
-                    message.Id, message.Queue);
+                RecordStaleTerminal(message, "permanent-failure operation");
                 return;
             }
 
             await ReleaseUniqueAsync(job, message);
+            await _failedJobStore.RecordAsync(message, ex, stoppingToken);
             QueueTelemetry.Failed.Add(1);
             _logger.LogError(ex, "Naravel.Queue: job {JobId} on queue '{Queue}' failed permanently after {Attempts} attempts.",
                 message.Id, message.Queue, message.Attempts);

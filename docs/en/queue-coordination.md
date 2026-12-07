@@ -168,10 +168,19 @@ never `null`, so existing code keeps working apart from the nullable annotation.
 | Job fails and will be retried | **stays locked**, the retry is the same job |
 | Job fails permanently (attempts exhausted) | released, so a fresh dispatch can try again |
 | Middleware skips the job (`Skip()`) | released |
+| Batch cancellation acknowledges a pending job | released after the acknowledgement succeeds |
 | Middleware releases the job back (`Release(delay)`) | stays locked, the job is still pending |
 | `UniqueUntilProcessing => true` | released as soon as the job **starts**, so one more can queue while it runs |
 | Worker dies | released when `UniqueFor` ends |
 | The push to the queue itself fails | released immediately, so a broker outage does not block the key |
+
+The worker releases a unique lock only after its reservation-aware terminal queue operation is confirmed. A stale
+delivery that cannot acknowledge or fail its reservation does not release the key or run permanent-failure handlers.
+The worker records this as a bounded `stale_reservation` queue outcome and writes a Debug log containing the message
+and queue identifiers, not the payload or owner token. A retry or `Release(delay)` keeps the same owner token and lock;
+the token is generated once at dispatch and persisted in the queue envelope. The reservation token is different and
+changes for each delivery. If a process stops after the queue confirms completion but before the lock is released, the
+key remains until its TTL expires.
 
 Rules and limits:
 
@@ -183,8 +192,6 @@ Rules and limits:
   Redis (or another shared store).
 - The key is text you choose, never a class name. A different job type with the same key is "the same job".
 - Release is owner-checked: a worker that finished late, after the key expired and a newer dispatch took it, cannot free the newer dispatch's key.
-- Acquiring the key and recording its owner are two writes. A crash between them leaves the key locked until `UniqueFor` ends (never forever).
-- Owner-metadata cleanup is not atomic with the lock: a stale releaser or delayed write can strand the current unique-job key until its TTL expires. This can delay a later dispatch but does not admit a duplicate in the documented interleaving. The owner deferred AD-021 remediation until after 0.3.0; see the [changelog](../../CHANGELOG.md).
 
 ### Why it is built this way
 
@@ -192,7 +199,7 @@ Rules and limits:
 |---|---|
 | A rejected dispatch returns `null` (owner decision 2026-10-13) | Laravel returns nothing for a rejected unique dispatch too; an exception would make a normal, expected event look like an error, and a made-up id would lie about a job that does not exist. |
 | The gate is an interface in `Naravel.Queue` (`IUniqueJobGate`), implemented in `Naravel.Queue.Coordination` | Queue-only users must not pull Cache (AGENTS.md rule 3). The core only knows "ask the gate"; the Cache lock stays in the adapter. |
-| The lock owner is the **message id** | The worker that releases the key knows the message id but not the lock token. Storing the token in the queued envelope would need a new column in every Database queue table. The adapter keeps `messageId\|token` next to the lock instead, so no driver or schema changes. |
+| The lock owner is a persisted opaque token for the message | Retries represent the same unique job and reuse the token; the separate reservation token changes on every delivery and fences stale workers. Persisting the token in the envelope avoids a second metadata key and its racy write/delete sequence. Database users add the nullable `UniqueOwnerToken` column. |
 | Throw when no gate is registered | A unique job that silently allows duplicates is worse than one that fails loudly on the first dispatch. |
 | Default `UniqueFor` of one hour | Laravel's default is "until the job finishes" with no bound, which turns one crashed worker into a permanently blocked key. A TTL bound is the safe default; raise it for long jobs. |
 
@@ -205,7 +212,7 @@ These are the names the middleware use in the Cache, so you can find them in Red
 | `WithoutOverlapping(key)` | `naravel:queue:overlap:{key}` | the lock |
 | `RateLimited(limiter, ...)` | the limiter is named `naravel:queue:limiter:{limiter}`; the Cache holds `rate-limit:{digest}:count` and `rate-limit:{digest}:started`, where `{digest}` is the SHA-256 (hex) of that name and the subject, so the names cannot be read back; to clear one subject call `IRateLimiter.ClearAsync` with the limiter name above and the subject | the store |
 | `ThrottlesExceptions` | `naravel:queue:throttle:{key}:count` and `naravel:queue:throttle:{key}:open`, where `{key}` is the `key:` you pass or the job type | the store |
-| `IUniqueJob` | `naravel:queue:unique:{key}` and `naravel:queue:unique:{key}:owner` (the message id and the lock token, separated by a vertical bar) | the lock and the store |
+| `IUniqueJob` | `naravel:queue:unique:{key}` | the lock, with the opaque owner token stored in the queued message |
 
 ## What is and is not guaranteed
 

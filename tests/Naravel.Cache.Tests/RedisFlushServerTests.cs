@@ -16,14 +16,14 @@ public sealed class RedisFlushServerTests
         using var store = new RedisCacheStore("flush", multiplexer, prefix, ownsConnection: false);
         using var locks = new RedisLock(multiplexer, prefix, ownsConnection: false);
         await Task.WhenAll(Enumerable.Range(0, 700).Select(i => store.SetAsync($"key-{i}", i, null)));
-        var token = await locks.AcquireAsync("job", TimeSpan.FromMinutes(1));
-        token.Should().NotBeNull();
+        var lease = await locks.AcquireAsync("job", TimeSpan.FromMinutes(1));
+        lease.Should().NotBeNull();
 
         await store.FlushAsync();
 
         (await store.ExistsAsync("key-0")).Should().BeFalse();
         (await store.ExistsAsync("key-699")).Should().BeFalse("every batch of deletes must run");
         (await locks.AcquireAsync("job", TimeSpan.FromMinutes(1))).Should().BeNull("clearing the cache must not release a lock that is held");
-        (await locks.ReleaseAsync("job", token!)).Should().BeTrue();
+        await lease!.DisposeAsync();
     }
 }

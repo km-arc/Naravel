@@ -85,6 +85,23 @@ public sealed class RedisQueueAtomicityTests
     }
 
     [Fact]
+    public async Task Ack_with_a_reservation_rejects_a_missing_message()
+    {
+        var (multiplexer, database) = CreateRedisProxy();
+        var driver = new RedisQueueDriver(multiplexer, TimeSpan.FromMinutes(1));
+
+        await driver.AckAsync(new QueuedMessage
+        {
+            Queue = "fence-test",
+            JobType = "x",
+            Payload = "{}",
+            ReservationId = "token-1"
+        });
+
+        database.LastScript.Should().Contain("if not current then return 0 end");
+    }
+
+    [Fact]
     public async Task A_message_without_a_reservation_id_sends_an_empty_token_and_stays_unfenced()
     {
         var (multiplexer, database) = CreateRedisProxy();

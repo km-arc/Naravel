@@ -146,8 +146,9 @@ public class SchedulerTests
     {
         // A run that never releases (a crash) is simulated by taking the lock by hand with a short ttl.
         var shared = new SharedLock();
-        var token = await shared.AcquireAsync("schedule:overlap:t", TimeSpan.FromMilliseconds(100));
-        token.Should().NotBeNull();
+        var lease = await shared.AcquireAsync("schedule:overlap:t", TimeSpan.FromMilliseconds(100));
+        lease.Should().NotBeNull();
+        await lease!.StopRenewingWithoutReleaseAsync();
         var runs = 0;
         var fake = new SchedulerFake(schedule => schedule.Call("t", (_, _) => { runs++; return Task.CompletedTask; }).WithoutOverlapping(TimeSpan.FromMinutes(5)), shared);
 

@@ -20,6 +20,7 @@ EF Core-backed queue driver for Naravel.Queue - works with any EF Core provider 
 - **No locking hints.** A worker claims a job with a compare-and-swap update, so two workers cannot take the same row on any provider.
 - **Priorities and delays.** Jobs come out by priority, then by the time they become available.
 - **Fenced reservations.** A worker that outlives its visibility timeout cannot acknowledge the copy that another worker now owns; the job simply runs a second time.
+- **Unique-job token persistence.** The `QueueJobs` table includes nullable `ReservationId` and `UniqueOwnerToken` columns. Apply both through an EF migration before deploying the 0.4.0 schema; see the [migration guide](https://github.com/km-arc/Naravel/blob/main/docs/migration/0.3-to-0.4.md#unique-job-locks-and-queue-reservations).
 - **Dispatch inside your transaction.** `AddTransactionalEnqueue()` lets one `SaveChanges` commit an order and its job together, or neither.
 - **Batch history you can prune.** `DatabaseBatchRepository<TContext>` implements `IPrunableBatchRepository`: `PruneFinishedAsync` deletes, with one `DELETE`, the batches that are finished and whose callbacks were all delivered, and never a running batch or one with undelivered callbacks.
 

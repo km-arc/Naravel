@@ -28,6 +28,16 @@ public interface IQueueDriver
     /// <summary>Permanently remove a message after it has been processed successfully.</summary>
     Task AckAsync(QueuedMessage message, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Acknowledges a message and reports whether this reservation still owned it.
+    /// Drivers that fence reservations return <see langword="false"/> when the message was reclaimed or taken over.
+    /// </summary>
+    async Task<bool> TryAckAsync(QueuedMessage message, CancellationToken cancellationToken = default)
+    {
+        await AckAsync(message, cancellationToken);
+        return true;
+    }
+
     /// <summary>Return a reserved message back to the queue after a failed attempt, to be retried after the given delay.</summary>
     Task ReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken = default);
 

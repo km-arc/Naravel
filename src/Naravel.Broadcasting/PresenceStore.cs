@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Naravel.Cache;
 using Naravel.Cache.Abstractions;
 
 namespace Naravel.Broadcasting;
@@ -130,14 +131,14 @@ internal sealed class PresenceStore(
         }
 
         var name = Prefix + "lock:" + channel;
-        string? token = null;
-        for (var attempt = 0; attempt < 100 && token is null; attempt++)
+        CacheLockLease? lease = null;
+        for (var attempt = 0; attempt < 100 && lease is null; attempt++)
         {
-            token = await locks.AcquireAsync(name, TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);
-            if (token is null) await Task.Delay(TimeSpan.FromMilliseconds(20), time, cancellationToken).ConfigureAwait(false);
+            lease = await locks.AcquireAsync(name, TimeSpan.FromSeconds(10), cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (lease is null) await Task.Delay(TimeSpan.FromMilliseconds(20), time, cancellationToken).ConfigureAwait(false);
         }
 
-        if (token is null) throw new TimeoutException("The presence list of the channel is busy; try again.");
+        if (lease is null) throw new TimeoutException("The presence list of the channel is busy; try again.");
 
         try
         {
@@ -145,7 +146,7 @@ internal sealed class PresenceStore(
         }
         finally
         {
-            await locks.ReleaseAsync(name, token, CancellationToken.None).ConfigureAwait(false);
+            await lease.DisposeAsync().ConfigureAwait(false);
         }
     }
 }

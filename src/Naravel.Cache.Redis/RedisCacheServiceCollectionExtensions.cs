@@ -44,7 +44,8 @@ public static class RedisCacheServiceCollectionExtensions
                 return new RedisLock(
                     Resolve(provider, store),
                     store["Prefix"] ?? store.Key,
-                    database);
+                    database,
+                    provider.GetService<TimeProvider>());
             },
             sectionName);
     }

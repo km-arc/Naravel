@@ -122,8 +122,8 @@ public sealed class ScheduledTask
 
     /// <summary>
     /// Skips a run while the previous run of this task is still going, on this or any other instance that shares the lock driver.
-    /// <paramref name="expiresAfter"/> (default: <see cref="SchedulingOptions.OverlapTtl"/>, one hour) is the longest the lock may be held. While the task runs the lock keeps a lease of at most a minute that is renewed, so a crash cannot block the task for long;
-    /// a lock driver without ownership-checked refresh keeps one fixed lease of <paramref name="expiresAfter"/>. If the lock is lost while the task runs, the token given to the task is cancelled and an error is logged. Laravel: <c>withoutOverlapping</c>.
+    /// <paramref name="expiresAfter"/> (default: <see cref="SchedulingOptions.OverlapTtl"/>, one hour) is the requested lease duration, not a maximum task runtime. Individual leases are capped at one minute and renewed while the task runs, so a crash cannot block another run for long.
+    /// If renewal fails, the token given to the task is cancelled and an error is logged. Laravel: <c>withoutOverlapping</c>.
     /// </summary>
     public ScheduledTask WithoutOverlapping(TimeSpan? expiresAfter = null)
     {

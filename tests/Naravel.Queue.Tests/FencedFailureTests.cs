@@ -3,8 +3,10 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Naravel.Queue.Drivers;
+using Naravel.Queue.Dispatch;
 using Naravel.Queue.Extensions;
 using Naravel.Queue.Failed;
+using Naravel.Queue.Jobs;
 
 namespace Naravel.Queue.Tests;
 
@@ -14,6 +16,47 @@ namespace Naravel.Queue.Tests;
 /// </summary>
 public class FencedFailureTests
 {
+    private sealed class UniqueJob : Job, IUniqueJob
+    {
+        public string UniqueKey => "fenced-terminal-test";
+        public override Task HandleAsync(JobContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class TerminalDriver(QueuedMessage message, List<string> operations, bool acknowledge) : IQueueDriver
+    {
+        private int _popped;
+        public Task PushAsync(QueuedMessage queued, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<QueuedMessage?> PopAsync(string queue, CancellationToken ct = default)
+            => Task.FromResult<QueuedMessage?>(Interlocked.Exchange(ref _popped, 1) == 0 ? message : null);
+        public Task AckAsync(QueuedMessage queued, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<bool> TryAckAsync(QueuedMessage queued, CancellationToken ct = default)
+        {
+            operations.Add("ack");
+            return Task.FromResult(acknowledge);
+        }
+        public Task ReleaseAsync(QueuedMessage queued, TimeSpan delay, CancellationToken ct = default) => Task.CompletedTask;
+        public Task FailAsync(QueuedMessage queued, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<long> SizeAsync(string queue, CancellationToken ct = default) => Task.FromResult(0L);
+    }
+
+    private sealed class RecordingUniqueGate(List<string> operations) : IUniqueJobGate
+    {
+        public string? AcquiredOwnerToken { get; private set; }
+        public string? ReleasedOwnerToken { get; private set; }
+        public Task<bool> TryAcquireAsync(string key, string ownerToken, TimeSpan ttl, bool renewWhileHeld, CancellationToken cancellationToken)
+        {
+            AcquiredOwnerToken = ownerToken;
+            return Task.FromResult(true);
+        }
+
+        public Task ReleaseAsync(string key, string ownerToken, CancellationToken cancellationToken)
+        {
+            ReleasedOwnerToken = ownerToken;
+            operations.Add("release");
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed class FencedOutDriver(QueuedMessage message) : IQueueDriver
     {
         private int _popped;
@@ -75,5 +118,53 @@ public class FencedFailureTests
         (await provider.GetRequiredService<IFailedJobStore>().ListAsync(CancellationToken.None)).Should().BeEmpty();
         Recorder.Count(id, "failed").Should().Be(0);
         Recorder.Count(id, "attempt").Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Unique_lock_is_released_only_after_terminal_acknowledgement_is_confirmed(bool acknowledge)
+    {
+        var operations = new List<string>();
+        var ownerToken = Guid.NewGuid().ToString("N");
+        var job = new UniqueJob();
+        var message = new QueuedMessage
+        {
+            Queue = "q",
+            Connection = "unique-terminal",
+            JobType = typeof(UniqueJob).FullName!,
+            Payload = JsonSerializer.Serialize(job),
+            UniqueOwnerToken = ownerToken,
+            ReservationId = Guid.NewGuid().ToString("N")
+        };
+        var driver = new TerminalDriver(message, operations, acknowledge);
+        var gate = new RecordingUniqueGate(operations);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["NaravelQueue:Default"] = "unique-terminal",
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddQueue(config);
+        services.AddJob<UniqueJob>();
+        services.AddSingleton<IUniqueJobGate>(gate);
+        services.AddQueueWorker(options =>
+        {
+            options.Connection = "unique-terminal";
+            options.Queues = new[] { "q" };
+            options.StopWhenEmpty = true;
+            options.Rest = TimeSpan.FromMilliseconds(5);
+        });
+        await using var provider = services.BuildServiceProvider();
+        provider.GetRequiredService<QueueManager>().Extend("unique-terminal", _ => driver);
+        var worker = provider.GetServices<IHostedService>().Single();
+
+        await worker.StartAsync(CancellationToken.None);
+        if (worker is BackgroundService { ExecuteTask: { } task }) await task.WaitAsync(TimeSpan.FromSeconds(5));
+        await worker.StopAsync(CancellationToken.None);
+
+        gate.AcquiredOwnerToken.Should().Be(ownerToken);
+        gate.ReleasedOwnerToken.Should().Be(acknowledge ? ownerToken : null);
+        operations.Should().Equal(acknowledge ? new[] { "ack", "release" } : new[] { "ack" });
     }
 }

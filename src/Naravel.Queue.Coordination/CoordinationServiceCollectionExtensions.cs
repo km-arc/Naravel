@@ -33,7 +33,7 @@ public static class CoordinationServiceCollectionExtensions
         {
             try
             {
-                return new CacheUniqueJobGate(provider.GetRequiredService<ICacheLock>(), provider.GetRequiredService<ICacheStore>());
+                return new CacheUniqueJobGate(provider.GetRequiredService<ICacheLock>());
             }
             catch (InvalidOperationException exception)
             {

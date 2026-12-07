@@ -304,8 +304,6 @@ Naravel.Queue.Jobs.JobContext.Skip() -> void
 Naravel.Queue.Middleware.IHasJobMiddleware
 Naravel.Queue.Middleware.IHasJobMiddleware.Middleware(Naravel.Queue.Jobs.JobContext! context) -> System.Collections.Generic.IEnumerable<Naravel.Queue.Middleware.IJobMiddleware!>!
 Naravel.Queue.Dispatch.IUniqueJobGate
-Naravel.Queue.Dispatch.IUniqueJobGate.ReleaseAsync(string! key, string! owner, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Naravel.Queue.Dispatch.IUniqueJobGate.TryAcquireAsync(string! key, string! owner, System.TimeSpan ttl, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Naravel.Queue.Jobs.IUniqueJob
 Naravel.Queue.Jobs.IUniqueJob.UniqueFor.get -> System.TimeSpan
 Naravel.Queue.Jobs.IUniqueJob.UniqueKey.get -> string!

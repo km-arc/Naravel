@@ -19,10 +19,10 @@ Named cache stores, tagging, scoping and locks for Naravel, built on Naravel.Fou
 - **Named stores.** The default store is `memory`, so it runs with no configuration; `CacheManager` picks another store by name at run time.
 - **The everyday calls.** `SetAsync` with a TTL (`null` never expires; zero or less removes the key), `TryGetAsync`, `PullAsync`, counters with `IncrementAsync`, and `RememberAsync`, which loads a value on a miss and stores it.
 - **Scopes and tags.** `ForUser(userId)` and `Scope(...)` prefix the keys, `FlushAsync()` on a scope removes only that scope's keys (Memory and Redis; Memcached throws), and `Tags("orders").FlushAsync()` clears a tag without scanning keys.
-- **Locks.** `LockManager` and `BlockAsync` run a callback while holding a lock; with the Redis provider the lock is shared between instances. The built-in Memory and Redis locks can also extend a lease (`IRefreshableCacheLock`) and clear a stuck lock (`IForceReleasableCacheLock`). Memcached is cache-only and is not a lock provider.
+- **Fenced lock leases.** `ICacheLock.AcquireAsync` returns an auto-renewing `CacheLockLease` with an owner token, a fencing token, and a cooperative loss token. Memory fences within one process; Redis fences clients sharing its database. Memcached does not support safe owner compare-and-delete, so lock operations throw rather than degrade.
 - **A fixed-window rate limiter and a test fake.** `AddNaravelRateLimiter` counts attempts in a named store; `CacheFake` is an in-memory `ICacheStore` for your tests.
 
-**Lease-loss limitation:** cancellation is cooperative, not fencing. `CacheLockLease` asks work to stop through `LostToken`, but work that ignores the token or is stuck in a non-cancellable operation may continue after expiry and overlap another holder. No fencing token is provided or enforced at the protected resource; correctness-sensitive resources must reject stale writes themselves. The owner approved AV-002 Option A for 0.3.0: this limitation does not block the tag and is highlighted in the [release notes](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md). Resource-side fencing (AD-002 step 5) remains deferred post-0.3.0.
+**Fencing requirement:** a token is effective only when the protected resource atomically rejects any token not greater than its last accepted token. Redis replication is asynchronous and failover can move its counter backwards; use a database sequence when hard monotonicity is required. Redis fencing counters have no TTL, so prefer bounded, stable lock names.
 
 ## Quick start
 

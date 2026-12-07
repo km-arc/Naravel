@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Naravel.Cache;
 using Naravel.Cache.Abstractions;
 
 namespace Naravel.Scheduling.Tests;
@@ -59,21 +60,21 @@ public sealed class SchedulerOverlapLeaseTests
     }
 
     [Fact]
-    public async Task A_lock_that_cannot_refresh_keeps_one_fixed_lease_of_the_overlap_time()
+    public async Task A_provider_without_fencing_still_uses_a_renewable_lease()
     {
         var cacheLock = new PlainLock();
         var (scheduler, _) = Build(schedule => schedule.Call("t", (_, _) => Task.CompletedTask).WithoutOverlapping(TimeSpan.FromHours(6)), cacheLock, new ManualClock(), new LogSink());
 
         await scheduler.RunDueAsync(Minute).WaitAsync(TimeSpan.FromSeconds(10));
 
-        cacheLock.AcquireTtls.Should().Equal(new[] { TimeSpan.FromHours(6) }, "a lock that cannot refresh, without ownership-checked refresh, gets the whole hold time as its lease");
+        cacheLock.AcquireTtls.Should().Equal(new[] { OneMinute }, "the lease is renewed automatically while held");
         cacheLock.ReleasedTokens.Should().Equal(cacheLock.IssuedToken);
     }
 
     [Fact]
-    public async Task An_expired_fixed_overlap_lease_cancels_the_running_task_and_releases_its_token()
+    public async Task A_failed_renewal_cancels_the_running_task_and_releases_its_token()
     {
-        var cacheLock = new PlainLock();
+        var cacheLock = new PlainLock { RenewResult = false };
         var time = new ManualClock();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var sawCancellation = false;
@@ -281,6 +282,7 @@ public sealed class SchedulerOverlapLeaseTests
 
     private static (Scheduler Scheduler, List<string> Outcomes) Build(Action<Schedule> configure, ICacheLock cacheLock, ManualClock time, LogSink log)
     {
+        if (cacheLock is PlainLock plainLock) plainLock.TimeProvider = time;
         var schedule = new Schedule();
         configure(schedule);
         var outcomes = new List<string>();
@@ -298,37 +300,51 @@ public sealed class SchedulerOverlapLeaseTests
         return (scheduler, outcomes);
     }
 
-    // A lock that cannot refresh a lease.
+    // A non-fencing lock provider with observable lease operations.
     private class PlainLock : ICacheLock
     {
         private int _releaseCount;
 
         public bool ReleaseThrows { get; init; }
         public bool ReleaseResult { get; init; } = true;
+        public bool RenewResult { get; init; } = true;
         public bool Busy { get; init; }
         public string IssuedToken { get; } = "token-" + Guid.NewGuid().ToString("N");
+        public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
         public List<string> AcquireNames { get; } = [];
         public List<TimeSpan> AcquireTtls { get; } = [];
         public List<string> ReleasedTokens { get; } = [];
         public int ReleaseCount => Volatile.Read(ref _releaseCount);
 
-        public Task<string?> AcquireAsync(string name, TimeSpan ttl, CancellationToken cancellationToken = default)
+        public bool SupportsFencing => false;
+
+        public Task<CacheLockLease?> AcquireAsync(string name, TimeSpan ttl, string? ownerToken = null, bool requireFencing = false, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             AcquireNames.Add(name);
             AcquireTtls.Add(ttl);
-            return Task.FromResult<string?>(Busy ? null : IssuedToken);
+            if (requireFencing) throw new NotSupportedException();
+            return Task.FromResult(Busy ? null : CacheLockLease.Create(
+                this, name, ownerToken ?? IssuedToken, null, ttl, TimeProvider, TimeProvider.GetTimestamp()));
         }
 
-        public Task<bool> ReleaseAsync(string name, string token, CancellationToken cancellationToken = default)
+        public Task<bool> ReleaseAsync(string name, string ownerToken, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Interlocked.Increment(ref _releaseCount);
-            ReleasedTokens.Add(token);
+            ReleasedTokens.Add(ownerToken);
             return ReleaseThrows ? Task.FromException<bool>(new IOException("the lock store is unreachable")) : Task.FromResult(ReleaseResult);
+        }
+
+        public virtual Task<bool> RenewAsync(string name, string ownerToken, TimeSpan ttl, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(RenewResult);
         }
     }
 
     // A lock that can refresh a lease (the Memory and Redis locks), with a scripted answer to every refresh.
-    private sealed class RefreshableLock : PlainLock, IRefreshableCacheLock
+    private sealed class RefreshableLock : PlainLock
     {
         private readonly TaskCompletionSource _refreshCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -336,7 +352,7 @@ public sealed class SchedulerOverlapLeaseTests
         public List<TimeSpan> RefreshTtls { get; } = [];
         public Task RefreshCompleted => _refreshCompleted.Task;
 
-        public Task<bool> RefreshAsync(string name, string token, TimeSpan ttl, CancellationToken cancellationToken = default)
+        public override Task<bool> RenewAsync(string name, string ownerToken, TimeSpan ttl, CancellationToken cancellationToken = default)
         {
             RefreshTtls.Add(ttl);
             _refreshCompleted.TrySetResult();

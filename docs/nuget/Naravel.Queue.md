@@ -21,6 +21,7 @@ A Laravel-inspired, driver-based background job queue for .NET: dispatch, retry 
 - **A background worker.** `AddQueueWorker` runs the jobs; failed jobs land in a failed-job store that `FailedJobManager` lets you inspect.
 - **The driver is a configuration value.** Memory, file, Redis, database (any EF Core provider), RabbitMQ or Kafka: the store's `Driver` picks the backend. Kafka is the one driver without delayed delivery.
 - **At-least-once delivery, stated plainly.** A job can run more than once after a crash, so write jobs that can safely run twice.
+- **Reservation-aware completion.** Built-in drivers identify each delivery independently; the worker releases unique-job locks only after successful terminal acknowledgement/failure, and stale deliveries cannot release them.
 
 ## Quick start
 

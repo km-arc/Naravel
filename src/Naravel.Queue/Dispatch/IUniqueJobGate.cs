@@ -6,9 +6,13 @@ namespace Naravel.Queue.Dispatch;
 /// </summary>
 public interface IUniqueJobGate
 {
-    /// <summary>Tries to claim <paramref name="key"/> for the message <paramref name="owner"/>. Returns false when it is already claimed.</summary>
-    Task<bool> TryAcquireAsync(string key, string owner, TimeSpan ttl, CancellationToken cancellationToken);
+    /// <summary>
+    /// Tries to claim <paramref name="key"/> with the opaque <paramref name="ownerToken"/>.
+    /// <paramref name="renewWhileHeld"/> keeps the lease renewed while a worker is processing or retrying the message;
+    /// dispatch-time claims stop renewing and therefore retain their configured expiry window.
+    /// </summary>
+    Task<bool> TryAcquireAsync(string key, string ownerToken, TimeSpan ttl, bool renewWhileHeld, CancellationToken cancellationToken);
 
-    /// <summary>Releases <paramref name="key"/> only if <paramref name="owner"/> still holds it; a stale owner is a no-op.</summary>
-    Task ReleaseAsync(string key, string owner, CancellationToken cancellationToken);
+    /// <summary>Releases <paramref name="key"/> only if <paramref name="ownerToken"/> still holds it; a stale owner is a no-op.</summary>
+    Task ReleaseAsync(string key, string ownerToken, CancellationToken cancellationToken);
 }

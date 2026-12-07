@@ -8,7 +8,7 @@ using StackExchange.Redis;
 
 namespace Naravel.Redis.Tests;
 
-// A multiplexer that is only a counter: every member returns its default, Dispose is counted. No server and no Redis protocol is faked (PDR-010 D4).
+// A multiplexer counter for lifecycle tests: script evaluations return a successful lock result so lease ownership can be disposed.
 public class CountingMultiplexer : DispatchProxy
 {
     public int Disposed { get; private set; }
@@ -38,8 +38,13 @@ public class CountingMultiplexer : DispatchProxy
 
 public class CountingDatabase : DispatchProxy
 {
-    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
-        CountingMultiplexer.DefaultReturn(targetMethod?.ReturnType);
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        if (targetMethod?.Name == nameof(IDatabase.ScriptEvaluateAsync))
+            return Task.FromResult(RedisResult.Create((RedisValue)1));
+
+        return CountingMultiplexer.DefaultReturn(targetMethod?.ReturnType);
+    }
 }
 
 public sealed class Opener

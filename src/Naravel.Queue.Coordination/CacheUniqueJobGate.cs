@@ -1,57 +1,86 @@
+using System.Collections.Concurrent;
+using Naravel.Cache;
 using Naravel.Cache.Abstractions;
 using Naravel.Queue.Dispatch;
 
 namespace Naravel.Queue.Coordination;
 
-/// <summary>
-/// <see cref="IUniqueJobGate"/> on top of the Cache lock (PDR-012b). The lock decides who owns a key; a second entry records
-/// which message holds it, because the worker that releases the key knows the message id but not the lock token.
-/// </summary>
+/// <summary>Implements unique-job ownership directly with the cache lock's owner token.</summary>
 /// <remarks>
-/// Acquisition is exactly as atomic as the configured <see cref="ICacheLock"/> (cross-process with Redis, single-process with
-/// Memory). Recording the owner is a separate write: if the process dies between the two, the key stays locked until its TTL.
-/// Release re-checks the owner, so a worker that outlived its TTL cannot free a key now held by a newer dispatch.
+/// <para><b>Laravel equivalent:</b> the cache lock used by unique queued jobs.</para>
+/// <para><b>Why it exists:</b> the queued envelope carries the exact opaque token needed to release its unique lock, without a second metadata key.</para>
+/// <para><b>What was intentionally not ported:</b> ownership is not inferred from a job type or payload; only the persisted opaque token is used.</para>
 /// </remarks>
-internal sealed class CacheUniqueJobGate(ICacheLock locks, ICacheStore store) : IUniqueJobGate
+internal sealed class CacheUniqueJobGate(ICacheLock locks) : IUniqueJobGate
 {
-    private const char Separator = '|';
+    private sealed class LeaseEntry(string lockName, CacheLockLease lease)
+    {
+        public string LockName { get; } = lockName;
+        public CacheLockLease Lease { get; } = lease;
+    }
 
-    public async Task<bool> TryAcquireAsync(string key, string owner, TimeSpan ttl, CancellationToken cancellationToken)
+    private readonly ConcurrentDictionary<string, LeaseEntry> _leases = new(StringComparer.Ordinal);
+
+    public async Task<bool> TryAcquireAsync(
+        string key,
+        string ownerToken,
+        TimeSpan ttl,
+        bool renewWhileHeld,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
-        ArgumentException.ThrowIfNullOrEmpty(owner);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerToken);
         if (ttl <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(ttl), "The unique lock lifetime must be positive.");
 
-        var token = await locks.AcquireAsync(CoordinationKeys.Unique(key), ttl, cancellationToken).ConfigureAwait(false);
-        if (token is null) return false;
+        var lockName = CoordinationKeys.Unique(key);
+        if (renewWhileHeld
+            && _leases.TryGetValue(ownerToken, out var existing)
+            && string.Equals(existing.LockName, lockName, StringComparison.Ordinal)
+            && !existing.Lease.IsLost)
+            return true;
 
-        try
+        var lease = await locks.AcquireAsync(
+            lockName,
+            ttl,
+            ownerToken,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (lease is null) return false;
+
+        if (!renewWhileHeld)
         {
-            await store.SetAsync(CoordinationKeys.UniqueOwner(key), owner + Separator + token, ttl, cancellationToken).ConfigureAwait(false);
-        }
-        catch
-        {
-            // Without the owner record nobody could release this key, so give it back right away.
-            await locks.ReleaseAsync(CoordinationKeys.Unique(key), token, CancellationToken.None).ConfigureAwait(false);
-            throw;
+            await lease.StopRenewingWithoutReleaseAsync().ConfigureAwait(false);
+            return true;
         }
 
+        var entry = new LeaseEntry(lockName, lease);
+        if (!_leases.TryAdd(ownerToken, entry))
+        {
+            await lease.StopRenewingWithoutReleaseAsync().ConfigureAwait(false);
+            return _leases.TryGetValue(ownerToken, out existing)
+                && string.Equals(existing.LockName, lockName, StringComparison.Ordinal)
+                && !existing.Lease.IsLost;
+        }
+
+        _ = lease.CancellationToken.Register(() =>
+            _leases.TryRemove(new KeyValuePair<string, LeaseEntry>(ownerToken, entry)));
         return true;
     }
 
-    public async Task ReleaseAsync(string key, string owner, CancellationToken cancellationToken)
+    public async Task ReleaseAsync(string key, string ownerToken, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
-        ArgumentException.ThrowIfNullOrEmpty(owner);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerToken);
+        cancellationToken.ThrowIfCancellationRequested();
 
-        var ownerKey = CoordinationKeys.UniqueOwner(key);
-        var (found, value) = await store.TryGetAsync<string>(ownerKey, cancellationToken).ConfigureAwait(false);
-        if (!found || value is null) return;
+        var lockName = CoordinationKeys.Unique(key);
+        if (_leases.TryGetValue(ownerToken, out var entry)
+            && string.Equals(entry.LockName, lockName, StringComparison.Ordinal)
+            && _leases.TryRemove(new KeyValuePair<string, LeaseEntry>(ownerToken, entry)))
+        {
+            await entry.Lease.DisposeAsync().ConfigureAwait(false);
+            return;
+        }
 
-        var separator = value.IndexOf(Separator);
-        if (separator <= 0 || !string.Equals(value[..separator], owner, StringComparison.Ordinal)) return;
-
-        await locks.ReleaseAsync(CoordinationKeys.Unique(key), value[(separator + 1)..], cancellationToken).ConfigureAwait(false);
-        await store.RemoveAsync(ownerKey, cancellationToken).ConfigureAwait(false);
+        await locks.ReleaseAsync(lockName, ownerToken, cancellationToken).ConfigureAwait(false);
     }
 }

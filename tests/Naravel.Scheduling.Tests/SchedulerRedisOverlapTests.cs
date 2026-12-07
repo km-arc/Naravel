@@ -17,8 +17,8 @@ public sealed class SchedulerRedisOverlapTests
     private static readonly DateTimeOffset Minute = new(2026, 10, 26, 12, 0, 0, TimeSpan.Zero);
     private static readonly TimeSpan Timeout10 = TimeSpan.FromSeconds(10);
 
-    // RedisLock keeps a lock under "<prefix>:lock:<name>"; the scheduler names its overlap lock "schedule:overlap:<task>".
-    private static string LockKey(string prefix) => prefix + ":lock:schedule:overlap:t";
+    private static string LockKey(string prefix)
+        => RedisLock.GetKeys(prefix + ":lock:v2:", "schedule:overlap:t").Lease.ToString();
 
     [ServiceFact("NARAVEL_TEST_REDIS")]
     public async Task Two_instances_over_one_Redis_skip_the_overlap_and_the_running_instance_keeps_the_lock_through_a_renewal()
@@ -115,7 +115,7 @@ public sealed class SchedulerRedisOverlapTests
 
         var run = first.Scheduler.RunDueAsync(Minute);
         await started.Task.WaitAsync(Timeout10);
-        (await operatorClient.Locks.ForceReleaseAsync("schedule:overlap:t")).Should().BeTrue();
+        (await operatorClient.Database.KeyDeleteAsync(LockKey(prefix))).Should().BeTrue();
 
         // The next renewal finds that the token no longer owns the lock, so the lease is lost and the task is told to stop.
         clock.Advance(TimeSpan.FromSeconds(20));

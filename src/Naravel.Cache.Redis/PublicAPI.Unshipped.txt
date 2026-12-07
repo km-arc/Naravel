@@ -1,1 +1,7 @@
 #nullable enable
+Naravel.Cache.Redis.RedisLock.AcquireAsync(string! name, System.TimeSpan ttl, string? ownerToken = null, bool requireFencing = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Naravel.Cache.CacheLockLease?>!
+Naravel.Cache.Redis.RedisLock.IsShared.get -> bool
+Naravel.Cache.Redis.RedisLock.SupportsFencing.get -> bool
+Naravel.Cache.Redis.RedisLock.ReleaseAsync(string! name, string! ownerToken, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+Naravel.Cache.Redis.RedisLock.RenewAsync(string! name, string! ownerToken, System.TimeSpan ttl, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+Naravel.Cache.Redis.RedisLock.RedisLock(StackExchange.Redis.IConnectionMultiplexer! multiplexer, string! prefix, int database = -1, bool ownsConnection = true, System.TimeProvider? timeProvider = null) -> void

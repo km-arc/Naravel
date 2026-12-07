@@ -39,7 +39,9 @@ public sealed class SharedConnectionMigrationTests
             });
 
         await Store(provider, "app").SetAsync("key", "value", null);
-        await Lock(provider, "app").AcquireAsync("key", TimeSpan.FromMinutes(1));
+        var lease = (await Lock(provider, "app").AcquireAsync("key", TimeSpan.FromMinutes(1)))
+            ?? throw new InvalidOperationException("The test lock should be acquired.");
+        await lease.DisposeAsync();
 
         opener.Opened.Should().ContainSingle().Which.Should().Be("host:6379");
     }
@@ -104,7 +106,9 @@ public sealed class SharedConnectionMigrationTests
         var store = Store(provider, "app");
         var cacheLock = Lock(provider, "app");
         await store.SetAsync("key", "value", null);
-        await cacheLock.AcquireAsync("key", TimeSpan.FromMinutes(1));
+        var lease = (await cacheLock.AcquireAsync("key", TimeSpan.FromMinutes(1)))
+            ?? throw new InvalidOperationException("The test lock should be acquired.");
+        await lease.DisposeAsync();
         ((IDisposable)store).Dispose();
         ((IDisposable)cacheLock).Dispose();
 
