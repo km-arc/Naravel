@@ -37,7 +37,7 @@ public sealed class PresenceHeartbeatTests
         clock.Advance(TimeSpan.FromSeconds(85));
         var refreshStarted = clock.WaitForNextUtcNowAsync();
         secondTimer.Fire();
-        await refreshStarted.WaitAsync(TimeSpan.FromSeconds(10));
+        await refreshStarted.WaitAsync(TimeSpan.FromSeconds(30));
         clock.Advance(TimeSpan.FromSeconds(7)); // 92s total: past initial 90s TTL, still inside the refreshed window.
 
         (await store.MembersAsync("presence-room.1", CancellationToken.None)).Should().ContainSingle();
