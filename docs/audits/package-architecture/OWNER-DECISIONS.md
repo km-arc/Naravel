@@ -300,6 +300,8 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 Redefine the `ICacheStore` counter contract for all drivers: counters are non-negative, decrement floors at zero, and increment beyond `long.MaxValue` throws an explicit overflow exception. Memory and Redis must match (Redis decrement uses atomic Lua); Memcached reports non-numeric or out-of-range stored values explicitly. Use a shared contract test base class inherited by every driver. Reject signed-value bias encoding because wrap detection is not atomic and breaks interop. R36.2 owns implementation.
 
+**Owner amendment (2026-12-07):** for release 0.4.0, disable Memcached counter operations rather than weakening the Add-only, TTL-bounded creation requirement. Both `ICacheStore.IncrementAsync` overloads and `DecrementAsync` throw `NotSupportedException` on Memcached; `TryGetAsync`/`ExistsAsync` treat legacy untyped counter entries as missing and never invoke a native increment. Numeric values written through `SetAsync` remain supported. Move counter-dependent work, including Cache-backed rate limiting, to Memory or Redis. Existing native counters are not automatically deleted. This release-specific restriction supersedes the Memcached implementation portion above; the Memory/Redis counter contract remains.
+
 ## MCD-008 — Independent Memcached topologies (owner decision, 2026-12-02)
 
 Allow one Memcached client per normalized topology, keyed by the sorted normalized server list plus authentication/protocol options. Equivalent topologies share; different ones remain isolated. Use ref-counted ownership, exactly-once disposal and hot-reload-safe retirement. Remove the single-cluster restriction. R36.2 owns implementation and lifecycle tests.

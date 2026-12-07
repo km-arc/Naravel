@@ -99,3 +99,7 @@ A benchmark of the in-process path (must not regress) and of the shared path on 
 ## Update of 2026-11-22
 
 The cost of `IRateLimiter` described in the background and in alternative 4 (a per-subject lock with a 5 second wait, and five to six store calls per request) is the cost of the limiter as it was when this PDR was decided. Since owner decision AD-002 (see [OWNER-DECISIONS.md](../../audits/package-architecture/OWNER-DECISIONS.md)) `CacheRateLimiter` takes no lock and makes two store calls per attempt. The decision of this PDR, a counter of its own for the route throttle, is unchanged.
+
+## Update for 0.4.0
+
+The original provider-independent counter decision above is superseded for Memcached in 0.4.0. Aerx does not expose a counter increment that disables auto-creation, so it cannot meet the Cache contract's required Add-only creation and expiry guarantees. Memcached counter operations therefore throw `NotSupportedException` in this release; `AddNaravelSharedThrottle` must use a counter-capable provider such as Redis. This does not change the adapter's counter-based design or the Memory and Redis implementations. See [PDR-027](PDR-027-architecture-hardening.md) and [PDR-007a](PDR-007a-rate-limiter.md).

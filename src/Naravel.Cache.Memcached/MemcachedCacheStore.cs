@@ -10,11 +10,12 @@ using Naravel.Cache.Abstractions;
 
 namespace Naravel.Cache.Memcached;
 
-/// <summary>Memcached cache store using native asynchronous client operations.</summary>
+/// <summary>Memcached value cache store using native asynchronous client operations.</summary>
 /// <remarks>
 /// <b>Laravel equivalent:</b> the Memcached cache store.
-/// <b>Why it exists:</b> it adapts Naravel's typed store contract to Memcached's key/value and counter operations.
+/// <b>Why it exists:</b> it adapts Naravel's typed store contract to Memcached key/value operations.
 /// <b>Not ported:</b> Laravel's cluster-wide flush; this store throws instead of clearing keys outside its namespace.
+/// Counter operations are unsupported because Aerx cannot safely prevent its native counter commands from creating keys.
 /// Values are stored as raw bytes so existence checks do not depend on Aerx's typed deserializer.
 /// </remarks>
 public sealed class MemcachedCacheStore : ICacheStore
@@ -66,14 +67,7 @@ public sealed class MemcachedCacheStore : ICacheStore
         var data = stored.Result;
         if (data is null)
         {
-            if (TryGetIntegralType(typeof(T), out var integralType))
-            {
-                var counter = await _client.IncrAsync(Key(key), 0, 0, null, cancellationToken).ConfigureAwait(false);
-                EnsureSuccess(counter, "counter read", cancellationToken);
-                return (true, ConvertCounter<T>(counter.Result, integralType));
-            }
-
-            throw new InvalidOperationException("Memcached returned an empty payload for a stored key.");
+            return (false, default);
         }
 
         if (TryGetIntegralType(typeof(T), out var type))
@@ -140,51 +134,35 @@ public sealed class MemcachedCacheStore : ICacheStore
     {
         cancellationToken.ThrowIfCancellationRequested();
         var result = await ReadBytesAsync(Key(key), cancellationToken).ConfigureAwait(false);
-        return !result.IsEmptyResult;
+        return !result.IsEmptyResult && result.Result is not null;
     }
 
     /// <inheritdoc />
-    public async Task<long> IncrementAsync(string key, long by, CancellationToken cancellationToken = default)
+    public Task<long> IncrementAsync(string key, long by, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegative(by);
-        var fullKey = Key(key);
-        var result = await IncrementOnceAsync(fullKey, (ulong)by, (ulong)by, null, cancellationToken).ConfigureAwait(false);
-        EnsureSuccess(result, "increment", cancellationToken);
-        return ToInt64(result.Result);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        throw CounterOperationsNotSupported();
     }
 
     /// <inheritdoc />
-    public async Task<long> IncrementAsync(string key, long by, TimeSpan ttl, CancellationToken cancellationToken = default)
+    public Task<long> IncrementAsync(string key, long by, TimeSpan ttl, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(by);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ttl, TimeSpan.Zero);
-        var fullKey = Key(key);
-        var effectiveTtl = NormalizeExpiry(ttl);
-        var add = await _client.StoreAsync(
-            fullKey,
-            Encoding.UTF8.GetBytes("0"),
-            effectiveTtl,
-            cancellationToken,
-            StoreMode.Add).ConfigureAwait(false);
-        EnsureNotCancelled(add, "increment", cancellationToken);
-        var result = add.Success
-            ? await IncrementOnceAsync(fullKey, (ulong)by, 0, null, cancellationToken).ConfigureAwait(false)
-            : await IncrementOnceAsync(fullKey, (ulong)by, (ulong)by, null, cancellationToken).ConfigureAwait(false);
-        EnsureSuccess(result, "increment", cancellationToken);
-        return ToInt64(result.Result);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        throw CounterOperationsNotSupported();
     }
 
     /// <inheritdoc />
-    public async Task<long> DecrementAsync(string key, long by, CancellationToken cancellationToken = default)
+    public Task<long> DecrementAsync(string key, long by, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegative(by);
-        var fullKey = Key(key);
-        var result = await DecrementOnceAsync(fullKey, (ulong)by, cancellationToken).ConfigureAwait(false);
-        EnsureSuccess(result, "decrement", cancellationToken);
-        return ToInt64(result.Result);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        throw CounterOperationsNotSupported();
     }
 
     /// <summary>Always throws: Memcached cannot remove only the keys of this store.</summary>
@@ -194,44 +172,6 @@ public sealed class MemcachedCacheStore : ICacheStore
         throw new NotSupportedException(
             $"The Memcached store '{Name}' cannot be flushed: Memcached cannot remove only the keys of one store, and its only flush, flush_all, " +
             "clears every key on every node of the cluster, including other applications. Invalidate a group of keys with Tags(...).FlushAsync().");
-
-    private async Task<MemcachedClientValueResult<ulong>> IncrementOnceAsync(
-        string fullKey,
-        ulong by,
-        ulong initialValue,
-        TimeSpan? ttl,
-        CancellationToken cancellationToken)
-    {
-        for (var attempt = 0; attempt < 100; attempt++)
-        {
-            var result = await _client.IncrAsync(fullKey, by, initialValue, ttl, cancellationToken).ConfigureAwait(false);
-            if (result.Success || result.RequestCancelled || cancellationToken.IsCancellationRequested)
-            {
-                return result;
-            }
-            if (result.ErrorMessage is null ||
-                !result.ErrorMessage.Contains("Memcached node", StringComparison.OrdinalIgnoreCase))
-            {
-                return result;
-            }
-            await Task.Yield();
-        }
-        return await _client.IncrAsync(fullKey, by, initialValue, ttl, cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task<MemcachedClientValueResult<ulong>> DecrementOnceAsync(
-        string fullKey,
-        ulong by,
-        CancellationToken cancellationToken)
-    {
-        var result = await _client.DecrAsync(fullKey, by, 0, null, cancellationToken).ConfigureAwait(false);
-        if (result.Success || result.RequestCancelled || cancellationToken.IsCancellationRequested)
-        {
-            return result;
-        }
-        await Task.Yield();
-        return await _client.DecrAsync(fullKey, by, 0, null, cancellationToken).ConfigureAwait(false);
-    }
 
     private async Task<MemcachedClientValueResult<byte[]>> ReadBytesAsync(string key, CancellationToken cancellationToken)
     {
@@ -250,16 +190,11 @@ public sealed class MemcachedCacheStore : ICacheStore
         return JsonSerializer.SerializeToUtf8Bytes(value, TypeInfo<T>());
     }
 
-    private static long ToInt64(ulong value) =>
-        value <= long.MaxValue
-            ? (long)value
-            : throw new OverflowException("The Memcached counter exceeds Int64.MaxValue.");
-
-    private static T? ConvertCounter<T>(ulong value, Type targetType) =>
-        (T?)Convert.ChangeType(value, targetType, CultureInfo.InvariantCulture);
-
     private static TimeSpan NormalizeExpiry(TimeSpan ttl) =>
         ttl < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : ttl;
+
+    private static NotSupportedException CounterOperationsNotSupported() =>
+        new("Memcached cache counter operations are not supported. Use a Memory or Redis store.");
 
     private static void EnsureSuccess(MemcachedClientResult result, string operation, CancellationToken cancellationToken)
     {

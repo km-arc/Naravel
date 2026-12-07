@@ -1,6 +1,6 @@
 namespace Naravel.Cache.Abstractions;
 
-/// <summary>A named cache store supporting values, counters, expiry and store-scoped flush.</summary>
+/// <summary>A named cache store supporting values, provider-dependent counters, expiry and store-scoped flush.</summary>
 /// <remarks><b>Laravel equivalent:</b> <c>Illuminate\Contracts\Cache\Store</c>.</remarks>
 public interface ICacheStore
 {
@@ -25,12 +25,15 @@ public interface ICacheStore
     Task<bool> ExistsAsync(string key, CancellationToken cancellationToken = default);
 
     /// <summary>Atomically increments an integer value by the given amount.</summary>
+    /// <exception cref="NotSupportedException">The selected provider does not support counter operations.</exception>
     Task<long> IncrementAsync(string key, long by, CancellationToken cancellationToken = default);
 
     /// <summary>Atomically increments an integer value and sets its expiry only when the key is first created.</summary>
+    /// <exception cref="NotSupportedException">The selected provider does not support counter operations.</exception>
     Task<long> IncrementAsync(string key, long by, TimeSpan ttl, CancellationToken cancellationToken = default);
 
     /// <summary>Atomically decrements an integer value by the given amount.</summary>
+    /// <exception cref="NotSupportedException">The selected provider does not support counter operations.</exception>
     Task<long> DecrementAsync(string key, long by, CancellationToken cancellationToken = default);
 
     /// <summary>Flushes this store's configured namespace. Provider limitations may apply.</summary>

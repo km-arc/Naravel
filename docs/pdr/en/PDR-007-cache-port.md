@@ -99,6 +99,8 @@ Register a shared `TimeProvider` with Cache DI, defaulting to `TimeProvider.Syst
 
 Across all drivers, counters are non-negative, decrement floors at zero, and increment overflow throws explicitly; Redis decrement uses atomic Lua. Memcached must use native async counter operations if available. If the pinned client has no async API, evaluate true non-blocking alternatives, including replacing the dependency, and record the choice; do not keep synchronous network calls behind `Task.Run`. Negative stored values and failed/out-of-range mutations are explicit errors. A shared contract-test base proves the behavior. This is R36.2.
 
+**Release-specific owner amendment (2026-12-07):** Memcached counter operations are disabled for 0.4.0 because the pinned client cannot guarantee Add-only, TTL-bounded counter creation. Memory and Redis retain the counter contract. See the MCD-003 amendment in [OWNER-DECISIONS.md](../../audits/package-architecture/OWNER-DECISIONS.md) and the evidence in [PDR-027](PDR-027-architecture-hardening.md).
+
 ## Owner-approved amendment — MCD-008 (2026-12-02)
 
 Use one Memcached client per normalized topology key, including sorted servers and authentication/protocol settings. Equal topologies share; different ones remain isolated. Use reference-counted ownership, exactly-once disposal and hot-reload-safe retirement. This is assigned to R36.2.

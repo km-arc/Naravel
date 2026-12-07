@@ -18,7 +18,7 @@ A shared store for the Naravel.Routing throttle middleware, counting in a Narave
 
 - **One quota for every instance.** The `throttle` middleware of Naravel.Routing counts in a Naravel.Cache store instead of in the process.
 - **Nothing else changes.** Policies and `throttle:login` stay as they are.
-- **Shared only if the store is.** A Redis or Memcached store is shared between instances; a Memory store is still per process.
+- **Shared only if the store is.** A Redis store is shared between instances; a Memory store is still per process. Memcached does not support cache counters in 0.4.0.
 - **The problem it solves.** Without it each process counts alone, so N instances allow N times the limit.
 
 ## Quick start

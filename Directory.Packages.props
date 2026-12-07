@@ -40,7 +40,7 @@
     <PackageVersion Include="Npgsql" Version="11.0.0" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="8.0.0" />
     <PackageVersion Include="StackExchange.Redis" Version="3.4.35" />
-    <!-- Aerx Memcached provider (PDR-027): MIT client with native async counters and async socket I/O. -->
+    <!-- Aerx Memcached provider (PDR-027): MIT client with asynchronous value operations and socket I/O. -->
     <PackageVersion Include="Aerx.Memcached" Version="3.4.4" />
     <PackageVersion Include="Aerx.Memcached.Client" Version="3.4.4" />
     <!-- Aerx 3.4.4 minimums are vulnerable; pin patched compatible versions (GHSA-qhrr-8q5h-9q3h, GHSA-g94r-2vxg-569j). -->

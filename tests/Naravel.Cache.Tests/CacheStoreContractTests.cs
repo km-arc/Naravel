@@ -13,7 +13,7 @@ namespace Naravel.Cache.Tests;
 
 public abstract class CacheStoreContractTests
 {
-    protected static async Task AssertBasicOperationsAsync(ICacheStore store)
+    protected static async Task AssertBasicOperationsAsync(ICacheStore store, bool supportsCounters = true)
     {
         var prefix = "contract:" + Guid.NewGuid().ToString("N") + ":";
         var valueKey = prefix + "value";
@@ -23,33 +23,36 @@ public abstract class CacheStoreContractTests
         (await store.RemoveAsync(valueKey)).Should().BeTrue();
         (await store.ExistsAsync(valueKey)).Should().BeFalse();
 
-        var counterKey = prefix + "counter";
-        await store.SetAsync(counterKey, 41L, TimeSpan.FromMinutes(1));
-        (await store.IncrementAsync(counterKey, 1)).Should().Be(42);
-        (await store.TryGetAsync<long>(counterKey)).Value.Should().Be(42);
-        (await store.DecrementAsync(counterKey, 1)).Should().Be(41);
-        (await store.TryGetAsync<long>(counterKey)).Value.Should().Be(41);
-        await store.RemoveAsync(counterKey);
-
-        var expiringCounterKey = prefix + "expiring-counter";
-        var ttl = TimeSpan.FromSeconds(3);
-        (await store.IncrementAsync(expiringCounterKey, 1, ttl)).Should().Be(1);
-        var increments = await Task.WhenAll(Enumerable.Range(0, 16)
-            .Select(_ => store.IncrementAsync(expiringCounterKey, 1, ttl)));
-        increments.Distinct().Should().HaveCount(16);
-        increments.Max().Should().Be(17);
-
-        await Task.Delay(TimeSpan.FromMilliseconds(1600));
-        (await store.IncrementAsync(expiringCounterKey, 1, ttl)).Should().Be(18);
-        for (var wait = 0; wait < 100; wait++)
+        if (supportsCounters)
         {
-            if (!await store.ExistsAsync(expiringCounterKey))
+            var counterKey = prefix + "counter";
+            await store.SetAsync(counterKey, 41L, TimeSpan.FromMinutes(1));
+            (await store.IncrementAsync(counterKey, 1)).Should().Be(42);
+            (await store.TryGetAsync<long>(counterKey)).Value.Should().Be(42);
+            (await store.DecrementAsync(counterKey, 1)).Should().Be(41);
+            (await store.TryGetAsync<long>(counterKey)).Value.Should().Be(41);
+            await store.RemoveAsync(counterKey);
+
+            var expiringCounterKey = prefix + "expiring-counter";
+            var ttl = TimeSpan.FromSeconds(3);
+            (await store.IncrementAsync(expiringCounterKey, 1, ttl)).Should().Be(1);
+            var increments = await Task.WhenAll(Enumerable.Range(0, 16)
+                .Select(_ => store.IncrementAsync(expiringCounterKey, 1, ttl)));
+            increments.Distinct().Should().HaveCount(16);
+            increments.Max().Should().Be(17);
+
+            await Task.Delay(TimeSpan.FromMilliseconds(1600));
+            (await store.IncrementAsync(expiringCounterKey, 1, ttl)).Should().Be(18);
+            for (var wait = 0; wait < 100; wait++)
             {
-                break;
+                if (!await store.ExistsAsync(expiringCounterKey))
+                {
+                    break;
+                }
+                await Task.Delay(TimeSpan.FromMilliseconds(100));
             }
-            await Task.Delay(TimeSpan.FromMilliseconds(100));
+            (await store.ExistsAsync(expiringCounterKey)).Should().BeFalse("later increments must not extend the original window");
         }
-        (await store.ExistsAsync(expiringCounterKey)).Should().BeFalse("later increments must not extend the original window");
 
         // AD-001 (option A): a ttl of zero or less means "already expired". Nothing is stored and the old value goes too; only null never expires.
         var zeroKey = prefix + "zero-ttl";
@@ -106,12 +109,12 @@ public sealed class MemcachedCacheStoreContractTests : CacheStoreContractTests
             services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration));
         await host.WaitForMemcachedNodesAsync();
         var store = host.Services.GetRequiredService<CacheManager>().Store("memcached");
-        await AssertBasicOperationsAsync(store);
+        await AssertBasicOperationsAsync(store, supportsCounters: false);
     }
 }
 /// <summary>
-/// The Memcached provider stores raw bytes and serializes non-integral values as JSON. The shared contract above only stores strings and counters,
-/// so these tests round-trip richer values against a real server. They are skipped unless NARAVEL_TEST_MEMCACHED is set
+/// The Memcached provider stores raw bytes and serializes non-integral values as JSON. The shared contract above checks counters only
+/// for providers that support them, so these tests round-trip richer values against a real server. They are skipped unless NARAVEL_TEST_MEMCACHED is set
 /// and run in the CI "services" job, which sets it and starts a Memcached container.
 /// </summary>
 public sealed class MemcachedSerializerRoundTripTests

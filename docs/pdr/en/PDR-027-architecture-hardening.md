@@ -256,6 +256,32 @@ guide.
 - The flaky Memcached TTL assertion observed in R36.1 passed on rerun and passed repeated local <!-- check:allow-count -->
   provider-loop evidence. Docker was unavailable locally, so real-server confirmation remains CI evidence.
 
+### Memcached counter removal decision (2026-12-07)
+
+The original Memcached TTL hypothesis is not established: a 2.5-second artificial-delay variant did not reproduce the
+failure, and the owner rejected timing as the cause. The unchanged tests passed the normal and concurrent-load baseline
+in CI run [#47792274178](https://github.com/km-arc/Naravel/actions/runs/47792274178).
+
+Source verification of [pinned Aerx 3.4.4](https://github.com/aliexpressru/memcached/tree/d3447bce7d32427a1090a89008b559b9bb2abe67)
+found that `IMemcachedClient.IncrAsync` and `DecrAsync` require an initial
+value, expose no no-create option, and build binary increment/decrement commands (`IncrCommand.Build` and
+`DecrCommand.Build`). Aerx exposes no text-protocol or meta counter path. Its `ExpirationCalculator` maps a null
+expiry to Memcached's zero/no-expiry value; the binary command carries a supplied expiry for auto-creation, while
+Memcached leaves an existing key's expiry unchanged. `BinarySerializer.Deserialize` returns the default for flags-0
+counter responses before invoking the object serializer, so `GetAsync<byte[]>` cannot recover an old native counter's
+numeric value. Conversely, `StoreAsync` with `StoreMode.Add` can create an ASCII-decimal byte payload that the raw
+byte-array read path can parse. However, an increment racing with expiry can still auto-create after an Add attempt;
+this cannot satisfy the release requirement that Add be the only counter-creation path. Passing TTL to every increment
+would bound that race but would still violate Add-only creation.
+
+The owner therefore chose to disable Memcached counter operations for 0.4.0 rather than weaken that requirement or
+add an unapproved client/protocol implementation. `IncrementAsync` (both overloads) and `DecrementAsync` throw
+`NotSupportedException` before calling Aerx. `TryGetAsync` and `ExistsAsync` treat an old untyped counter with no
+payload as missing and never invoke a native increment; numeric values written with `SetAsync` remain ordinary cache
+values. Existing native counters may remain in Memcached until expiry or eviction; Naravel cannot enumerate and
+delete them safely by store prefix. Applications must move counter-dependent work, including Cache-backed rate
+limiting, to Memory or Redis and retire any known old counter keys separately.
+
 ## R36.3 — Locks
 
 The owner authorizes a direct redesign of `ICacheLock`; unlike earlier proposals, this is not an optional-interface
