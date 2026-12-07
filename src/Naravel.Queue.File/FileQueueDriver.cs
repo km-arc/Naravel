@@ -1,6 +1,9 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Naravel.Queue.Drivers;
 using Naravel.Queue.Serialization;
 
@@ -8,13 +11,14 @@ namespace Naravel.Queue.File;
 
 /// <summary>
 /// Durable queue backed by plain JSON files on disk - no external service required, survives
-/// process restarts, and can be inspected/debugged just by looking at the folder. Good fit for
-/// single-machine deployments, small apps, or as a zero-dependency fallback.
+/// process restarts, and can be inspected/debugged just by looking at the folder. Writes are atomic,
+/// and malformed completed records are isolated in a size-limited quarantine for operator action.
 ///
 /// Layout under the configured Path:
 ///   {queue}/pending/{sortKey}_{id}.json   - waiting to be picked up
 ///   {queue}/reserved/{sortKey}_{id}.json  - currently being processed by a worker
 ///   {queue}/failed/{id}.json              - exhausted all attempts
+///   {queue}/quarantine/                   - corrupt records held for operator action
 ///
 /// The queue name is the folder name, so it must be portable: ASCII letters and digits, '_' and '-', with '.' allowed only
 /// between two other characters (for example <c>emails</c>, <c>high-priority</c>, <c>mail.high</c>). Any other name is
@@ -38,6 +42,14 @@ public class FileQueueDriver : IQueueDriver
     private readonly string _basePath;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _visibilityTimeout;
+    private readonly long _quarantineMaxBytes;
+    private readonly TimeSpan _quarantineRetention;
+    private readonly ILogger<FileQueueDriver> _logger;
+    private const long DefaultQuarantineMaxBytes = 100L * 1024 * 1024;
+    private static readonly TimeSpan DefaultQuarantineRetention = TimeSpan.FromDays(30);
+    private const int QuarantineLockRetries = 150;
+    private static readonly TimeSpan QuarantineLockRetryDelay = TimeSpan.FromMilliseconds(20);
+
     /// <summary>Gets how long a reserved job stays invisible before another worker may reclaim it.</summary>
     public TimeSpan? VisibilityTimeout => _visibilityTimeout;
 
@@ -46,17 +58,47 @@ public class FileQueueDriver : IQueueDriver
     /// <param name="timeProvider">The clock used for availability, retries and reservation timestamps.</param>
     /// <param name="visibilityTimeout">The reservation timeout; five minutes when omitted. It must be greater than zero: with zero or a
     /// negative value every reservation would count as expired at once, and a second worker could take a job while the first still runs it.</param>
+    /// <remarks>
+    /// Direct construction uses a 100 MiB per-queue quarantine cap and 30-day retention.
+    /// <see cref="ServiceCollectionExtensions.AddFileDriver"/> reads overrides from the store configuration.
+    /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="visibilityTimeout"/> is zero or negative. Nothing is created on disk.</exception>
     public FileQueueDriver(string basePath, TimeSpan? visibilityTimeout = null, TimeProvider? timeProvider = null)
+        : this(
+            basePath,
+            visibilityTimeout,
+            timeProvider,
+            DefaultQuarantineMaxBytes,
+            DefaultQuarantineRetention,
+            null)
+    {
+    }
+
+    internal FileQueueDriver(
+        string basePath,
+        TimeSpan? visibilityTimeout,
+        TimeProvider? timeProvider,
+        long quarantineMaxBytes,
+        TimeSpan quarantineRetention,
+        ILogger<FileQueueDriver>? logger)
     {
         var timeout = visibilityTimeout ?? TimeSpan.FromMinutes(5);
         if (timeout <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(
                 nameof(visibilityTimeout), visibilityTimeout, "The visibility timeout must be greater than zero.");
+        if (quarantineMaxBytes <= 0)
+            throw new ArgumentOutOfRangeException(
+                nameof(quarantineMaxBytes), quarantineMaxBytes, "The quarantine size limit must be greater than zero.");
+        if (quarantineRetention <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(
+                nameof(quarantineRetention), quarantineRetention, "The quarantine retention must be greater than zero.");
 
         _basePath = basePath;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _visibilityTimeout = timeout;
+        _quarantineMaxBytes = quarantineMaxBytes;
+        _quarantineRetention = quarantineRetention;
+        _logger = logger ?? NullLogger<FileQueueDriver>.Instance;
         Directory.CreateDirectory(_basePath);
     }
 
@@ -76,6 +118,21 @@ public class FileQueueDriver : IQueueDriver
         {
             await System.IO.File.WriteAllTextAsync(tmp, content, cancellationToken);
             await RetryTransientAsync(() => System.IO.File.Move(tmp, path, overwrite: true), cancellationToken);
+        }
+        catch
+        {
+            try { System.IO.File.Delete(tmp); } catch { /* best effort: do not leave a stray .tmp behind */ }
+            throw;
+        }
+    }
+
+    private async Task ReplaceAtomicAsync(string path, string content, CancellationToken cancellationToken)
+    {
+        var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await System.IO.File.WriteAllTextAsync(tmp, content, cancellationToken);
+            await RetryTransientAsync(() => System.IO.File.Replace(tmp, path, null), cancellationToken);
         }
         catch
         {
@@ -161,6 +218,310 @@ public class FileQueueDriver : IQueueDriver
         await WriteAtomicAsync(path, QueueEnvelopeJson.Serialize(message), cancellationToken);
     }
 
+    /// <summary>Lists quarantined file names for an operator without exposing their contents.</summary>
+    /// <param name="queue">The queue whose quarantine folder to list.</param>
+    /// <param name="cancellationToken">A token that cancels the listing or its quarantine maintenance lock wait.</param>
+    /// <returns>Quarantine file names in ordinal order; expired files are removed before the list is returned.</returns>
+    /// <remarks>
+    /// This file-driver-specific operation exists for recovering corrupt on-disk records. It returns names only;
+    /// quarantined contents are never read as queue jobs. Retention cleanup is lazy and runs during quarantine
+    /// operations and this listing, not on a background timer.
+    /// </remarks>
+    public Task<IReadOnlyList<string>> ListQuarantinedAsync(string queue, CancellationToken cancellationToken = default)
+        => TraceQuarantineOperationAsync(
+            "list",
+            () => WithGateAsync(queue, async () =>
+                await WithQuarantineLockAsync(queue, async () =>
+                {
+                    var directory = QuarantineDir(queue);
+                    if (!Directory.Exists(directory)) return (IReadOnlyList<string>)Array.Empty<string>();
+
+                    await PruneExpiredQuarantineAsync(directory, cancellationToken);
+                    return Directory.EnumerateFiles(directory, "*.quarantine")
+                        .Select(Path.GetFileName)
+                        .Where(name => name is not null)
+                        .Cast<string>()
+                        .OrderBy(name => name, StringComparer.Ordinal)
+                        .ToArray();
+                }, cancellationToken), cancellationToken),
+            _ => "success");
+
+    /// <summary>Moves a valid quarantined envelope back to its original pending file atomically.</summary>
+    /// <param name="queue">The queue to return the record to.</param>
+    /// <param name="quarantinedFileName">A file name returned by <see cref="ListQuarantinedAsync"/>.</param>
+    /// <param name="cancellationToken">A token that cancels the operation or its quarantine maintenance lock wait.</param>
+    /// <returns><see langword="true"/> when the file was requeued; <see langword="false"/> if it is missing or expired.</returns>
+    /// <exception cref="ArgumentException"><paramref name="quarantinedFileName"/> is not a quarantine file name.</exception>
+    /// <exception cref="InvalidDataException">The file does not contain a valid envelope for this queue.</exception>
+    public Task<bool> RequeueQuarantinedAsync(
+        string queue,
+        string quarantinedFileName,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(quarantinedFileName);
+        if (!string.Equals(Path.GetFileName(quarantinedFileName), quarantinedFileName, StringComparison.Ordinal) ||
+            !TryParseQuarantineFileName(quarantinedFileName, out var originalFileName, out _))
+            throw new ArgumentException("The value must be a quarantine file name returned by this driver.", nameof(quarantinedFileName));
+
+        return TraceQuarantineOperationAsync(
+            "requeue",
+            () => WithGateAsync(queue, async () =>
+                await WithQuarantineLockAsync(queue, async () =>
+                {
+                    var directory = QuarantineDir(queue);
+                    if (!Directory.Exists(directory)) return false;
+                    await PruneExpiredQuarantineAsync(directory, cancellationToken);
+                    var quarantinedPath = Path.Combine(directory, quarantinedFileName);
+                    if (!System.IO.File.Exists(quarantinedPath)) return false;
+
+                    QueuedMessage? message;
+                    try
+                    {
+                        var json = await System.IO.File.ReadAllTextAsync(quarantinedPath, cancellationToken);
+                        message = QueueEnvelopeJson.Deserialize(json);
+                    }
+                    catch (JsonException ex)
+                    {
+                        throw new InvalidDataException("The quarantined file does not contain a valid queue envelope.", ex);
+                    }
+
+                    if (GetInvalidEnvelopeReason(message, queue, originalFileName) is not null)
+                        throw new InvalidDataException("The quarantined file does not contain a valid queue envelope for this queue.");
+
+                    message!.ReservedAt = null;
+                    message.ReservationId = null;
+                    var pendingPath = Path.Combine(Dir(queue, "pending"), PendingFileName(message));
+                    await WriteAtomicAsync(quarantinedPath, QueueEnvelopeJson.Serialize(message), cancellationToken);
+                    System.IO.File.Move(quarantinedPath, pendingPath);
+                    return true;
+                }, cancellationToken), cancellationToken),
+            requeued => requeued ? "success" : "not_found");
+    }
+
+    /// <summary>Deletes quarantined files for an operator and returns the number removed.</summary>
+    /// <param name="queue">The queue whose quarantine folder to purge.</param>
+    /// <param name="cancellationToken">A token that cancels the operation or its quarantine maintenance lock wait.</param>
+    /// <returns>The number of quarantined files deleted.</returns>
+    public Task<int> PurgeQuarantineAsync(string queue, CancellationToken cancellationToken = default)
+        => TraceQuarantineOperationAsync(
+            "purge",
+            () => WithGateAsync(queue, async () =>
+                await WithQuarantineLockAsync(queue, async () =>
+                {
+                    var directory = QuarantineDir(queue);
+                    if (!Directory.Exists(directory)) return 0;
+
+                    var purged = 0;
+                    foreach (var file in Directory.EnumerateFiles(directory, "*.quarantine"))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        await DeleteWithRetryAsync(file, cancellationToken);
+                        purged++;
+                    }
+
+                    return purged;
+                }, cancellationToken), cancellationToken),
+            _ => "success");
+
+    private static string QuarantineFileName(string originalFileName, long utcTicks, long collision)
+        => $"{originalFileName}.{utcTicks:D20}.{collision:D4}.quarantine";
+
+    private static bool TryParseQuarantineFileName(
+        string fileName,
+        out string originalFileName,
+        out DateTimeOffset quarantinedAt)
+    {
+        originalFileName = string.Empty;
+        quarantinedAt = default;
+        const string extension = ".quarantine";
+        if (fileName.Length <= extension.Length + 2 || !fileName.EndsWith(extension, StringComparison.Ordinal)) return false;
+
+        var collisionSeparator = fileName.LastIndexOf('.', fileName.Length - extension.Length - 1);
+        if (collisionSeparator <= 0) return false;
+        var ticksSeparator = fileName.LastIndexOf('.', collisionSeparator - 1);
+        if (ticksSeparator <= 0) return false;
+
+        var ticksText = fileName.AsSpan(ticksSeparator + 1, collisionSeparator - ticksSeparator - 1);
+        var collisionText = fileName.AsSpan(collisionSeparator + 1, fileName.Length - extension.Length - collisionSeparator - 1);
+        if (!long.TryParse(ticksText, NumberStyles.None, CultureInfo.InvariantCulture, out var utcTicks) ||
+            !long.TryParse(collisionText, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+            return false;
+
+        try { quarantinedAt = new DateTimeOffset(utcTicks, TimeSpan.Zero); }
+        catch (ArgumentOutOfRangeException) { return false; }
+
+        originalFileName = fileName[..ticksSeparator];
+        return string.Equals(Path.GetFileName(originalFileName), originalFileName, StringComparison.Ordinal)
+            && originalFileName.EndsWith(".json", StringComparison.Ordinal);
+    }
+
+    private static string? GetInvalidEnvelopeReason(QueuedMessage? message, string queue, string fileName)
+    {
+        if (message is null) return "null-envelope";
+        if (string.IsNullOrWhiteSpace(message.Id) || string.IsNullOrWhiteSpace(message.JobType) || message.Payload is null)
+            return "invalid-envelope";
+        if (!string.Equals(message.Queue, queue, StringComparison.Ordinal))
+            return "queue-mismatch";
+        if (!string.Equals(Path.GetFileName(fileName), PendingFileName(message), StringComparison.Ordinal))
+            return "filename-mismatch";
+        return null;
+    }
+
+    private string QuarantineDir(string queue)
+        => Path.Combine(_basePath, QueueFolder(queue), "quarantine");
+
+    private async Task<T> TraceQuarantineOperationAsync<T>(
+        string operation,
+        Func<Task<T>> action,
+        Func<T, string> result)
+    {
+        using var activity = FileQueueTelemetry.ActivitySource.StartActivity("queue.file.quarantine");
+        activity?.SetTag("operation", operation);
+        var outcome = "error";
+        try
+        {
+            var value = await action();
+            outcome = result(value);
+            return value;
+        }
+        catch
+        {
+            activity?.SetStatus(ActivityStatusCode.Error);
+            throw;
+        }
+        finally
+        {
+            activity?.SetTag("result", outcome);
+            FileQueueTelemetry.Operations.Add(
+                1,
+                new KeyValuePair<string, object?>("operation", operation),
+                new KeyValuePair<string, object?>("result", outcome));
+        }
+    }
+
+    private async Task<T> WithQuarantineLockAsync<T>(
+        string queue,
+        Func<Task<T>> action,
+        CancellationToken cancellationToken)
+    {
+        var queueDirectory = Path.Combine(_basePath, QueueFolder(queue));
+        Directory.CreateDirectory(queueDirectory);
+        var lockPath = Path.Combine(queueDirectory, ".quarantine.lock");
+        await using var lockFile = await AcquireQuarantineLockAsync(lockPath, cancellationToken);
+        return await action();
+    }
+
+    private async Task<FileStream> AcquireQuarantineLockAsync(string lockPath, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                return new FileStream(
+                    lockPath,
+                    FileMode.OpenOrCreate,
+                    FileAccess.ReadWrite,
+                    FileShare.None,
+                    bufferSize: 1,
+                    FileOptions.Asynchronous);
+            }
+            catch (IOException) when (attempt < QuarantineLockRetries)
+            {
+                await Task.Delay(QuarantineLockRetryDelay, _timeProvider, cancellationToken);
+            }
+            catch (IOException ex)
+            {
+                throw new IOException("Could not acquire the file queue quarantine maintenance lock.", ex);
+            }
+        }
+    }
+
+    private async Task<bool> QuarantineFileAsync(
+        string queue,
+        string sourcePath,
+        string reason,
+        CancellationToken cancellationToken)
+        => await TraceQuarantineOperationAsync(
+            "quarantine",
+            () => WithQuarantineLockAsync(queue, async () =>
+            {
+                var directory = QuarantineDir(queue);
+                Directory.CreateDirectory(directory);
+                await PruneExpiredQuarantineAsync(directory, cancellationToken);
+                if (!System.IO.File.Exists(sourcePath)) return false;
+
+                var originalFileName = Path.GetFileName(sourcePath);
+                var nowTicks = _timeProvider.GetUtcNow().UtcTicks;
+                string destination;
+                for (long collision = 0; ; collision++)
+                {
+                    var destinationName = QuarantineFileName(originalFileName, nowTicks, collision);
+                    destination = Path.Combine(directory, destinationName);
+                    if (System.IO.File.Exists(destination)) continue;
+
+                    try
+                    {
+                        System.IO.File.Move(sourcePath, destination);
+                        break;
+                    }
+                    catch (IOException) when (System.IO.File.Exists(destination)) { }
+                    catch (IOException) when (!System.IO.File.Exists(sourcePath)) { return false; }
+                }
+
+                _logger.LogWarning(
+                    "Naravel.Queue.File: A corrupt queue record was moved to quarantine. Reason {Reason}.",
+                    reason);
+                await EnforceQuarantineSizeLimitAsync(directory, destination, cancellationToken);
+                return true;
+            }, cancellationToken),
+            moved => moved ? "moved" : "not_found");
+
+    private async Task PruneExpiredQuarantineAsync(string directory, CancellationToken cancellationToken)
+    {
+        var now = _timeProvider.GetUtcNow();
+        foreach (var file in Directory.EnumerateFiles(directory, "*.quarantine"))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!TryParseQuarantineFileName(Path.GetFileName(file), out _, out var quarantinedAt) ||
+                now - quarantinedAt >= _quarantineRetention)
+                await DeleteWithRetryAsync(file, cancellationToken);
+        }
+    }
+
+    private async Task EnforceQuarantineSizeLimitAsync(
+        string directory,
+        string protectedFile,
+        CancellationToken cancellationToken)
+    {
+        var entries = Directory.EnumerateFiles(directory, "*.quarantine")
+            .Select(file =>
+            {
+                var name = Path.GetFileName(file);
+                var date = TryParseQuarantineFileName(name, out _, out var quarantinedAt)
+                    ? quarantinedAt
+                    : DateTimeOffset.MinValue;
+                return (File: file, Length: new FileInfo(file).Length, QuarantinedAt: date);
+            })
+            .OrderBy(entry => entry.QuarantinedAt)
+            .ThenBy(entry => entry.File, StringComparer.Ordinal)
+            .ToArray();
+
+        long totalBytes = 0;
+        foreach (var entry in entries)
+            totalBytes = entry.Length > long.MaxValue - totalBytes ? long.MaxValue : totalBytes + entry.Length;
+
+        foreach (var entry in entries)
+        {
+            if (totalBytes <= _quarantineMaxBytes) break;
+            // Preserve the record that triggered this pass even when it alone exceeds the configured cap.
+            if (string.Equals(entry.File, protectedFile, StringComparison.OrdinalIgnoreCase)) continue;
+            cancellationToken.ThrowIfCancellationRequested();
+            await DeleteWithRetryAsync(entry.File, cancellationToken);
+            totalBytes -= entry.Length;
+        }
+    }
+
     // Workers inside one process serialize their reserve/reclaim/settle steps per queue folder. Windows reports file moves,
     // deletes and timestamp reads that overlap with another worker's as sharing violations, access-denied or a missing
     // file (GetLastWriteTimeUtc then returns year 1601, which looks like an expired reservation), and CI showed that this
@@ -189,7 +550,7 @@ public class FileQueueDriver : IQueueDriver
         var reservedDir = Dir(queue, "reserved");
         var now = _timeProvider.GetUtcNow();
 
-        await ReclaimStaleReservationsAsync(pendingDir, reservedDir, now, cancellationToken);
+        await ReclaimStaleReservationsAsync(queue, pendingDir, reservedDir, now, cancellationToken);
 
         IEnumerable<string> files;
         try { files = Directory.EnumerateFiles(pendingDir, "*.json").OrderBy(f => f, StringComparer.Ordinal); }
@@ -197,17 +558,25 @@ public class FileQueueDriver : IQueueDriver
 
         foreach (var file in files)
         {
-            QueuedMessage message;
+            QueuedMessage? message;
+            string? invalidReason = null;
             try
             {
                 var json = await System.IO.File.ReadAllTextAsync(file, cancellationToken);
-                message = QueueEnvelopeJson.Deserialize(json)!;
+                try { message = QueueEnvelopeJson.Deserialize(json); }
+                catch (JsonException) { message = null; invalidReason = "invalid-json"; }
             }
             catch (IOException) { continue; }        // file vanished / being written - try the next one
             catch (UnauthorizedAccessException) { continue; } // Windows: file held by another worker mid-move/delete
-            catch (JsonException) { continue; }      // unreadable/corrupt file: skip it instead of crashing the worker
 
-            if (message.AvailableAt > now) continue; // not due yet - files are sorted, but priorities can interleave availability times
+            invalidReason ??= GetInvalidEnvelopeReason(message, queue, file);
+            if (invalidReason is not null)
+            {
+                await QuarantineFileAsync(queue, file, invalidReason, cancellationToken);
+                continue;
+            }
+
+            if (message!.AvailableAt > now) continue; // not due yet - files are sorted, but priorities can interleave availability times
 
             var dest = Path.Combine(reservedDir, Path.GetFileName(file));
             try
@@ -243,6 +612,7 @@ public class FileQueueDriver : IQueueDriver
     // A reserved file whose last write is older than the visibility timeout belongs to a worker that most likely
     // crashed: move it back to pending so it is retried instead of being stuck forever.
     private async Task ReclaimStaleReservationsAsync(
+        string queue,
         string pendingDir,
         string reservedDir,
         DateTimeOffset now,
@@ -250,31 +620,44 @@ public class FileQueueDriver : IQueueDriver
     {
         foreach (var file in Directory.EnumerateFiles(reservedDir, "*.json"))
         {
+            if (!IsExpired(file, now)) continue;
+
+            FileStream stream;
             try
             {
-                if (!IsExpired(file, now)) continue;
-                QueuedMessage message;
-                await using (var stream = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.Asynchronous))
-                {
-                    if (!IsExpired(file, now)) continue;
-                    using (var reader = new StreamReader(stream, leaveOpen: true))
-                    {
-                        var json = await reader.ReadToEndAsync(cancellationToken);
-                        message = QueueEnvelopeJson.Deserialize(json)!;
-                    }
+                stream = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.Delete, 4096, FileOptions.Asynchronous);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
 
-                    message.Attempts++;
+            QueuedMessage? message = null;
+            string? invalidReason = null;
+            await using (stream)
+            {
+                if (!IsExpired(file, now)) continue;
+                using (var reader = new StreamReader(stream, leaveOpen: true))
+                {
+                    var json = await reader.ReadToEndAsync(cancellationToken);
+                    try { message = QueueEnvelopeJson.Deserialize(json); }
+                    catch (JsonException) { invalidReason = "invalid-json"; }
+                }
+
+                invalidReason ??= GetInvalidEnvelopeReason(message, queue, file);
+                if (invalidReason is null)
+                {
+                    message!.Attempts++;
                     message.ReservedAt = null;
                     message.ReservationId = null;
-                    var updated = QueueEnvelopeJson.SerializeToUtf8Bytes(message);
-                    stream.SetLength(0);
-                    stream.Position = 0;
-                    await stream.WriteAsync(updated, cancellationToken);
-                    await stream.FlushAsync(cancellationToken);
-                    stream.Flush(flushToDisk: true);
+                    await ReplaceAtomicAsync(file, QueueEnvelopeJson.Serialize(message), cancellationToken);
                 }
-                System.IO.File.Move(file, Path.Combine(pendingDir, Path.GetFileName(file)));
             }
+
+            if (invalidReason is not null)
+            {
+                await QuarantineFileAsync(queue, file, invalidReason, cancellationToken);
+                continue;
+            }
+
+            try { System.IO.File.Move(file, Path.Combine(pendingDir, Path.GetFileName(file))); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* another worker reclaimed or finished it - fine */ }
         }
     }

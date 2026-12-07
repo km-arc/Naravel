@@ -119,6 +119,22 @@ timestamp, and reports reserved files separately. A token that is already cancel
 any folder is made, and a token cancelled during the listing stops it after the file being read, although the operating
 system cannot interrupt a listing that has begun.
 
+**Corrupt files with the `file` driver.** Push and reclaim writes use a same-volume temporary file followed by an
+atomic move, so a `.tmp` sibling is never treated as a job. A malformed or null completed file is moved from
+`pending` or (when expired) `reserved` to that queue's `quarantine` folder; it is not rescanned as a job. Configure
+`QuarantineMaxBytes` (default `104857600` bytes per queue) and `QuarantineRetentionDays` (default `30`) under
+`NaravelQueue:Stores:<store>`. Both must be positive. When the cap is exceeded, oldest entries are removed first; an
+individual record larger than the cap is retained alone rather than discarded. Retention is enforced lazily when a
+record is quarantined or an operator lists quarantine, not by a background timer.
+
+`FileQueueDriver.ListQuarantinedAsync(queue, cancellationToken)` returns file names only and removes expired files.
+After repairing a quarantined envelope, `RequeueQuarantinedAsync(queue, fileName, cancellationToken)` atomically moves
+it back to its original pending name; it returns `false` if the name is missing or expired and throws
+`InvalidDataException` if the envelope is still invalid or belongs to another queue.
+`PurgeQuarantineAsync(queue, cancellationToken)` removes quarantined files and returns the number removed. These
+operator methods are specific to `FileQueueDriver`; they do not expose payloads. Warnings use a fixed corruption
+reason and the `Naravel.Queue.File` metric/span tags are bounded to operation and result.
+
 **Visibility timeout with the `database` and `redis` drivers.** The same rule applies: `VisibilityTimeoutSeconds` (default 300) must be greater than zero, because with zero or a negative value every reservation would count as expired at once. `new DatabaseQueueDriver<TContext>(factory, timeout)` and `new RedisQueueDriver(connection, timeout)` throw `ArgumentOutOfRangeException` (`ParamName` `visibilityTimeout`) for such a timeout, and a store whose `VisibilityTimeoutSeconds` is zero, negative or NaN throws `InvalidOperationException`, naming the store and the setting, when the store is first resolved and not when `AddDatabaseDriver` or `AddRedisDriver` runs. The Redis registration checks the setting before it opens a connection. Zero never means "turn reclaiming off"; a value that is not a number at all still throws `FormatException`.
 
 **Cancellation with the Redis drivers (`RedisQueueDriver`, `RedisBatchRepository`, `RedisFailedJobStore`).** StackExchange.Redis takes no `CancellationToken`, so the token is a check before a command is sent and nothing more: a token that is already cancelled throws `OperationCanceledException` and no request is made. Once a command has been sent, its answer is awaited and the token no longer matters, even if it is cancelled in the meantime, so the caller always learns whether the push, acknowledgement, release or failure took effect (owner decision AD-020, option A). A wait that was cancelled and hid the outcome could make a caller repeat something that had already happened. A command that has been sent cannot be rolled back by a token. Every change to the state of a queue (push, pop, acknowledge, release, fail) is one Lua script, so it is applied completely or not at all; registering a batch is two commands (the batch hash, then the index entry) that are sent without a token check between them, so a cancellation cannot leave one without the other. `GetSizesAsync` sends thirteen read-only counts (ten priority lists, due and future delayed scores, and reserved) and checks the token before each, so a cancelled caller stops between requests. Terminal batch callbacks are different: they receive the token, and a callback group that was cut short is run again at the next `ResumePendingCallbacksAsync` (callbacks are at-least-once).

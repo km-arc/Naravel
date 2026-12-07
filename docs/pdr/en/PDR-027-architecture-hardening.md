@@ -336,6 +336,17 @@ failure followed by a later-offset acknowledgement and the Redis missing-message
    by `File.Move` before quarantine is added. Then move corrupt/null pending or reserved files into
    `{queue}/quarantine/` with collision-safe names, safe warnings, a metric, configured size/retention, and operator
    list/requeue/purge operations. Never rescan quarantine or expose payloads/secrets.
+   The store settings are `QuarantineMaxBytes` (100 MiB per queue) and `QuarantineRetentionDays` (30 days); both
+   must be positive. Retention is applied when a record is quarantined or an operator lists the folder, not by a
+   background timer. When the total exceeds the cap, oldest entries are deleted first; if one new record alone is
+   larger than the cap, it is retained as the sole entry so the corrupt evidence is not discarded. Quarantine names
+   preserve the original pending filename and add the UTC quarantine ticks plus a collision index. Operator methods on
+   `FileQueueDriver` list names only, atomically requeue a valid (including operator-repaired) envelope to its original
+   pending filename, or purge the folder and return the number removed. The `.tmp` siblings used for atomic writes are
+   never read or quarantined. Reclaim updates use the same atomic replacement path. A per-queue exclusive lock file
+   serializes quarantine maintenance across processes; failure to acquire it within the bounded wait is surfaced.
+   The `Naravel.Queue.File` meter and activity source emit only bounded `operation` and `result` tags; warning logs
+   contain only a fixed reason code and no queue name, file name, payload or secret.
 4. **RQM-002 — Queue size:** add `GetSizesAsync` returning `QueueSizes(Ready, Delayed, Reserved)`. Define `SizeAsync`
    consistently as Ready + Delayed, excluding reserved work. Memory, File, Database and Redis report state-specific
    counts; Redis classifies delayed sorted-set entries by due time, and RabbitMQ reports ready and delay queue message

@@ -23,6 +23,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 - **Redis initialization:** Redis-backed Cache and Queue operations await a shared async-lazy multiplexer; faulted and cancelled connect tasks are discarded so the next async use retries. Configured stores warm during host startup by default. `ConnectOnStartup: false` defers connection; `FailFastOnStartup: true` propagates warm-up errors, while the default logs the exception type and allows startup to continue. Startup cancellation propagates. Runtime `Extend` and stores added on configuration reload connect lazily. Configured settings are read from `IOptionsMonitor`; `FromConnectionString` retains parsed options rather than the raw input string instance, and Foundation retains only a per-manager keyed digest for reload comparisons. Credentials still remain in process memory through configuration, parsed options and the multiplexer.
 - **Cache and lock telemetry:** cache, limiter and lock instruments use bounded operation/outcome dimensions. Lock spans and metrics do not include lock names, owner tokens, fencing tokens, values, subjects or secrets.
 - **Queue sizes:** add `IQueueDriver.GetSizesAsync` and `QueueSizes`; all built-in drivers report ready/delayed/reserved state as supported, and `SizeAsync` consistently sums ready plus delayed work. The shared driver contract and RabbitMQ expiry integration test cover the new behavior.
+- **File queue quarantine:** the File driver now atomically replaces files during reclaim and moves malformed or null completed pending/expired-reserved records to `quarantine` instead of silently leaving or crashing on them. Configure positive `QuarantineMaxBytes` (default 100 MiB per queue) and `QuarantineRetentionDays` (default 30). Oldest entries are evicted first at the size cap; a single oversized entry is retained alone. The new `FileQueueDriver` operator methods list names without payloads, requeue valid or repaired envelopes, and purge quarantined files. `.tmp` files remain excluded. Retention is lazy; no background service is added. This is additive API and the 0.4.0 behavior change is documented in the migration guide.
 
 ### Fixed
 
@@ -31,7 +32,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 ### Planned for 0.4.0 — not implemented or released
 
 - **Queue batches and Database enqueue:** add durable partial-batch reconciliation with `PartialBatchDispatchException` and `ReconcileAsync(batchId)`. Bind transactional enqueue to the configured Database store under `NaravelQueue:Stores`; remove competing connection override/default inference and add named-store registration.
-- **File quarantine:** move corrupt or null pending/reserved files into a bounded, retained quarantine with operator list/requeue/purge operations after atomic producer placement is verified.
 
 ## [0.3.0] - 2026-12-01
 
