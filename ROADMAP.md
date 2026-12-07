@@ -20,7 +20,7 @@ Stage template: [roadmap/STAGE-TEMPLATE.md](roadmap/STAGE-TEMPLATE.md).
 
 ## NEXT
 ```text
-NEXT: R36.3
+NEXT: R36.4
 ```
 `NEXT: none` is valid only when all stages are done/declined or every unfinished stage is explicitly blocked awaiting
 owner approval; the checker rejects any other unfinished stage in this state.
@@ -71,7 +71,7 @@ needs the English PDR.
 | R35 | Distributed lock and lease hardening (PDR-026) | R33 | PDR | DONE (2026-12-01; T01-T06 complete. PR #355 was merged into `main` as `66bc135e63de9d69584432b210df2e0345e97fc8`. Main CI [run #46649500878](https://github.com/km-arc/Naravel/actions/runs/46649500878) passed on that merge commit: Ubuntu/macOS/Windows build-and-test, Provider integration (including Cache), MySQL/PostgreSQL/SQL Server, Lease mutation tests, template smoke, service-image pins, consumer smoke on Ubuntu and `ci-ok` all passed; consumer smoke was skipped on macOS/Windows by workflow design, the PublicAPI tag-only check and NuGet publish were skipped because this was not a tag event. PR final-tree CI [run #46648115223](https://github.com/km-arc/Naravel/actions/runs/46648115223) and analysis [run #46648103892](https://github.com/km-arc/Naravel/actions/runs/46648103892) are also recorded in the R35 stage notes. The fresh-session review, mutation results, and local Release build/test and checks are recorded there. Fencing remains unimplemented; cancellation is cooperative. The R35 implementation made no version bump, tag or publish.) |
 | R36.1 | Architecture hardening: foundations (PDR-027) | R35 | PDR | DONE (2026-12-05; T01-T03 complete. Local restore/build passed; serialized `dotnet test Naravel.slnx -c Release -m:1 --blame-hang-timeout 2m` passed: 1,927 passed, 0 failed, 83 skipped / 2,010 total across 24 projects. The default parallel solution test invocation stalled in Broadcasting and was stopped. `roadmap/check.py`, `check-doc-names.py`, and `git diff --check` passed. PR #359 head `f79944d`: CI [run 47517596518](https://github.com/km-arc/Naravel/actions/runs/47517596518) passed every job including `ci-ok`; service-backed results (passed/failed/skipped): Cache 191/0/0, Queue Providers 85/0/0, Queue Coordination 33/0/0, Scheduling 115/0/0, Routing.Cache 6/0/0, Broadcasting 4/0/0, Filesystem 1/0/0, Redis lifecycle 5/0/0, Database MySQL 89/0/0, PostgreSQL 92/0/0, SQL Server 89/0/0. Code Quality [run 47517456253](https://github.com/km-arc/Naravel/actions/runs/47517456253) passed. PR #359 merged as `3d952e8`; no version bump, tag, or publish.) |
 | R36.2 | Architecture hardening: cache semantics (PDR-027) | R36.1 | PDR | DONE (2026-12-06; T01-T04 complete. PR #361 head `a92450e` CI [run 47627703717](https://github.com/km-arc/Naravel/actions/runs/47627703717) passed every required job including Provider integration and `ci-ok`; Ubuntu/macOS/Windows build-and-test, Lease mutation tests, Template smoke and Service image pins passed. The Provider integration Cache suite passed with 445 executed and 0 failed. Local restore/build, focused Cache tests and serialized Release checks passed. No version bump, tag, publish or R36.3 work.) |
-| R36.3 | Architecture hardening: locks (PDR-027) | R36.2 | PDR | TODO |
+| R36.3 | Architecture hardening: locks (PDR-027) | R36.2 | PDR | DONE (2026-12-07; T01-T02 complete. PR #363, CI [run 47776304960](https://github.com/km-arc/Naravel/actions/runs/47776304960), passed the Ubuntu/macOS/Windows build-and-test jobs, Provider integration tests, Lease mutation tests, Template smoke, Service image pins, and `ci-ok`. The conflict with `main` was resolved with a merge commit; no history rewrite, version bump, tag or publish was performed. Local restore/build and the full Release solution test suite passed; the provider-backed Redis scheduling renewal test and the heartbeat timer root fix were verified in CI. Lock ownership, fencing, Memcached unsupported behavior, stable unique-job owner tokens and reservation-confirmed terminal queue operations are implemented and documented. R36.4 remains the next stage.) |
 | R36.4 | Architecture hardening: queue reliability (PDR-027) | R36.1 | PDR | TODO |
 R17 lists every stage in release scope; the owner may mark an out-of-scope stage `DECLINED`/`BLOCKED` to release without it.
 R02 was completed before this roadmap existed; its R00 dependency is nominal and does not invalidate it.
@@ -85,7 +85,7 @@ R02 was completed before this roadmap existed; its R00 dependency is nominal and
 - `roadmap/check.py` enforces this: it fails on a hand-typed test count or a repeated stage status outside those places. Put
   `<!-- check:allow-count -->` on a line only when a number is not a test total (for example HTTP status codes).
 
-**Default order:** R15 → R11 → R12 → R36.3 → R36.4.
+**Default order:** R15 → R11 → R12 → R36.4.
 Rationale: correctness and proof first (R00, R01); then the two modules that carry the project's value (Queue, Cache);
 then the most Laravel-feeling features (middleware, events, mail); thin or likely-native stages last.
 Never run two stages that edit the same project in parallel. Parallel-safe: R15, R16, R06 touch no other module.

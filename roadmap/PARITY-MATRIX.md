@@ -364,6 +364,7 @@ Disposition only; each real adoption still needs its PDR. `Native` = .NET alread
 - Value: bind ownership and fencing metadata atomically and allow participating resources to reject stale work.
 - Native baseline: Redis Lua and in-process atomic synchronization; cancellation remains cooperative without resource-side validation.
 - Decision: [PDR-027](../docs/pdr/en/PDR-027-architecture-hardening.md).
+- Status: DONE — owner/fencing leases, Redis Lua, Memory counters, Memcached explicit unsupported behavior, and reservation-confirmed unique-job lock release are implemented and covered by PR CI.
 
 ## R36.4 — Architecture hardening: queue reliability
 
