@@ -335,7 +335,7 @@ jobs:
           --results-directory TestResults/Providers/Cache
           --collect:"XPlat Code Coverage"
 
-      - name: TEMPORARY: reproduce Memcached TTL timing failure
+      - name: "TEMPORARY: reproduce Memcached TTL timing failure"
         if: always() && steps.build.outcome == 'success'
         shell: bash
         run: |
