@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Naravel.Cache;
 using Naravel.Cache.Abstractions;
 using Naravel.Cache.Memcached;
+using Naravel.Cache.Locks;
 using Naravel.Cache.Redis;
 using Naravel.Foundation;
 
@@ -43,6 +44,8 @@ public sealed class CacheManagerIntegrationTests
 
         primaryToken.Should().NotBeNull();
         secondaryToken.Should().NotBeNull();
+        await primaryToken!.DisposeAsync();
+        await secondaryToken!.DisposeAsync();
     }
 
     [Fact]
@@ -88,10 +91,10 @@ public sealed class CacheManagerIntegrationTests
 
         await store.SetAsync("direct", true, null);
         (await store.TryGetAsync<bool>("direct")).Value.Should().BeTrue();
-        var token = await cacheLock.AcquireAsync("work", TimeSpan.FromSeconds(5));
-        token.Should().NotBeNull();
+        var lease = await cacheLock.AcquireAsync("work", TimeSpan.FromSeconds(5));
+        lease.Should().NotBeNull();
         (await cacheLock.ReleaseAsync("work", "wrong-token")).Should().BeFalse();
-        (await cacheLock.ReleaseAsync("work", token!)).Should().BeTrue();
+        await lease!.DisposeAsync();
     }
 
     [Fact]
@@ -178,7 +181,7 @@ public sealed class CacheManagerIntegrationTests
     }
 
     [Fact]
-    public void Redis_and_memcached_provider_registration_adds_configured_names_without_connecting()
+    public async Task Redis_and_memcached_provider_registration_adds_configured_names_without_connecting()
     {
         var config = Config(
             ("Default", "memory"),
@@ -202,11 +205,14 @@ public sealed class CacheManagerIntegrationTests
         cacheRegistry.Names.Should().Contain(new[] { "memory", "redis-primary", "memcached-primary" });
         cacheRegistry.Names.Should().Contain("memcached-secondary");
         lockRegistry.Names.Should().Contain(new[] { "memory", "redis-primary" });
-        lockRegistry.Names.Should().NotContain("memcached-primary");
-        lockRegistry.Names.Should().NotContain("memcached-secondary");
+        lockRegistry.Names.Should().Contain("memcached-primary");
+        lockRegistry.Names.Should().Contain("memcached-secondary");
         var lockManager = provider.GetRequiredService<LockManager>();
-        Action resolveMemcachedLock = () => lockManager.Driver("memcached-primary");
-        resolveMemcachedLock.Should().Throw<InvalidOperationException>();
+        var memcachedLock = lockManager.Driver("memcached-primary");
+        memcachedLock.SupportsFencing.Should().BeFalse();
+        Func<Task> acquireMemcachedLock = async () => await memcachedLock.AcquireAsync(
+            "job", TimeSpan.FromSeconds(1), requireFencing: true);
+        await acquireMemcachedLock.Should().ThrowAsync<NotSupportedException>();
     }
 
     [Fact]
@@ -281,8 +287,14 @@ public sealed class CacheManagerIntegrationTests
 
     private sealed class FakeLock : ICacheLock
     {
-        public Task<string?> AcquireAsync(string name, TimeSpan ttl, CancellationToken cancellationToken = default) => Task.FromResult<string?>("token");
-        public Task<bool> ReleaseAsync(string name, string token, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        private readonly MemoryLock _inner = new("fake-lock-" + Guid.NewGuid().ToString("N"));
+        public bool SupportsFencing => _inner.SupportsFencing;
+        public Task<CacheLockLease?> AcquireAsync(string name, TimeSpan ttl, string? ownerToken = null, bool requireFencing = false, CancellationToken cancellationToken = default)
+            => _inner.AcquireAsync(name, ttl, ownerToken, requireFencing, cancellationToken);
+        public Task<bool> ReleaseAsync(string name, string ownerToken, CancellationToken cancellationToken = default)
+            => _inner.ReleaseAsync(name, ownerToken, cancellationToken);
+        public Task<bool> RenewAsync(string name, string ownerToken, TimeSpan ttl, CancellationToken cancellationToken = default)
+            => _inner.RenewAsync(name, ownerToken, ttl, cancellationToken);
     }
 
     private sealed class DisposableFakeStore(string name) : ICacheStore, IDisposable
@@ -304,11 +316,17 @@ public sealed class CacheManagerIntegrationTests
 
     private sealed class DisposableFakeLock : ICacheLock, IDisposable
     {
+        private readonly MemoryLock _inner = new("fake-lock-disposable-" + Guid.NewGuid().ToString("N"));
         private int _disposeCalls;
         public int DisposeCalls => Volatile.Read(ref _disposeCalls);
         public bool IsDisposed => DisposeCalls > 0;
-        public Task<string?> AcquireAsync(string name, TimeSpan ttl, CancellationToken cancellationToken = default) => Task.FromResult<string?>("token");
-        public Task<bool> ReleaseAsync(string name, string token, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public bool SupportsFencing => _inner.SupportsFencing;
+        public Task<CacheLockLease?> AcquireAsync(string name, TimeSpan ttl, string? ownerToken = null, bool requireFencing = false, CancellationToken cancellationToken = default)
+            => _inner.AcquireAsync(name, ttl, ownerToken, requireFencing, cancellationToken);
+        public Task<bool> ReleaseAsync(string name, string ownerToken, CancellationToken cancellationToken = default)
+            => _inner.ReleaseAsync(name, ownerToken, cancellationToken);
+        public Task<bool> RenewAsync(string name, string ownerToken, TimeSpan ttl, CancellationToken cancellationToken = default)
+            => _inner.RenewAsync(name, ownerToken, ttl, cancellationToken);
         public void Dispose() => Interlocked.Increment(ref _disposeCalls);
     }
 }

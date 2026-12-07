@@ -82,7 +82,7 @@ Register the core package before backend providers. Add only providers used by t
 
 Use environment variables or a secret provider for credentials. Store names are case-insensitive. `Default` defaults to `memory`; `AppPrefix` defaults to `app`. A provider registers the configured store names at startup. Changes to values in an existing store are reloaded by Foundation; adding a new store after startup requires registering/restarting the host.
 
-The `Prefix` is applied to raw keys before they reach the backend. Redis flush is restricted to that prefix and leaves the keys of locks (`<Prefix>:lock:<name>`) alone. Memcached has no prefix-scoped delete operation; see limitations below.
+The `Prefix` is applied to raw keys before they reach the backend. Redis flush is restricted to that prefix and leaves the v2 lock keys (`<Prefix>:lock:v2:{<sha256-name>}:lease` and the matching `:fence` counter) alone. Memcached has no prefix-scoped delete operation; see limitations below.
 
 Named Memory stores use their store name as the default prefix when `Prefix` is omitted, so they remain isolated despite sharing the process memory cache. For connection-pool efficiency, all configured Memcached stores use one client and must declare the same server list. Changing that server list requires a host restart; other store settings continue to follow Foundation's reload behavior.
 
@@ -246,73 +246,57 @@ public sealed class OrderProcessor(LockManager locks)
 }
 ```
 
-Every successful acquisition returns a unique token; only that token can release the lock. Redis uses atomic `SET NX` acquisition and compare-and-delete release. The memory lock is process-local. Memcached is cache-only and is not registered with `LockManager`. Use Redis or another provider with atomic ownership semantics for distributed critical sections; Memory is process-local.
+`ICacheLock.AcquireAsync` returns a renewable `CacheLockLease`, or `null` when another owner holds the lock. A null
+`ownerToken` generates a random token; supplying an existing token makes acquisition idempotent while that owner still
+holds the lock, refreshes the TTL, and returns the same fencing token. A different token cannot take a held lock.
+`ReleaseAsync` and `RenewAsync` compare the owner token, so a stale owner cannot change a newer owner's lock.
+
+Redis stores one lease hash and one persistent counter per lock name. For example, with the configured prefix, the
+keys are `<Prefix>:lock:v2:{<sha256-name>}:lease` and `<Prefix>:lock:v2:{<sha256-name>}:fence`. The lease hash contains `owner` and
+`fence` fields and expires with `PEXPIRE`; the counter uses `INCR` and has no TTL. The shared `{<sha256-name>}` hash
+tag keeps both keys in one Redis Cluster slot. Redis scripts acquire, idempotently refresh, renew, and release with
+owner comparison. Memory uses an atomic in-process lock and a per-name counter that is not reset while the process
+lives. Both providers report `SupportsFencing == true`.
+
+Memcached reports `SupportsFencing == false`. Its provider is registered with `LockManager` so capability checks are
+explicit, but acquisition, renewal and release throw `NotSupportedException`: Aerx does not expose a safe CAS-based
+compare-and-delete operation for the lock owner. No fixed-lease or unfenced fallback is provided.
+
+Every lease exposes `OwnerToken`, `FencingToken` (`null` only for a provider that reports no fencing support), and a
+cooperative `CancellationToken` that is cancelled when renewal fails or ownership is lost. Dispose it with
+`await using`; disposal stops renewal and releases only if the owner token still matches. Renewal runs approximately
+every third of the TTL. The `BlockAsync` and `TryRunAsync` helpers manage that lease for the callback. These are
+leases, not a guarantee of mutual exclusion if work outlives lease loss: cancellation is cooperative.
+
+For correctness-sensitive writes, pass `requireFencing: true` to `AcquireAsync` and make the protected resource
+atomically reject any fencing token that is not greater than its last accepted token. Tokens alone do not fence a
+resource that does not validate them. Redis replication is asynchronous, so failover can move its counter backwards;
+use a database sequence or equivalent when hard monotonicity is required. Redis counters have no TTL, so unbounded
+dynamic lock names grow the key set permanently; use a bounded, stable lock-name space or a deliberate cleanup
+procedure. Never log the lock name when it contains user data, the owner token, or the fencing token.
 
 How `BlockAsync` behaves, so you can size the two durations:
 
 - It tries to take the lock, and while it is held by someone else it retries about every 150 ms until `wait` has passed. It then returns `false` and the callback does not run. `TryRunAsync(name, ttl, callback)` is the same without waiting: one attempt, `false` when the lock is taken.
 - When it returns `true`, the callback has run. The lock is released afterwards even if the callback throws; the exception then reaches your code.
-- `ttl` is the lock's lifetime, and it is not renewed. If the callback runs longer than `ttl`, the lock expires and another caller can take it. Choose a `ttl` longer than the slowest run you expect.
+- `ttl` is the lease duration, not a maximum callback runtime. `BlockAsync` and `TryRunAsync` renew the lease while the callback runs; if renewal fails, the lease token is cancelled and the callback must cooperate to stop before another owner proceeds.
 - `ReleaseAsync(name, token)` returns `false` when the token is not the current owner's, for example after the lock expired and someone else took it. It does not throw.
-
-### Extending a lease and clearing a stuck lock
-
-A lock is a lease: when `ttl` ends, the lock ends, whether or not its holder is still working. Two optional capabilities exist for the two situations that follow. They are separate interfaces in `Naravel.Cache.Abstractions`, so `ICacheLock` and custom lock drivers are unchanged. Ask the driver whether it has one; the built-in Memory and Redis locks have both; a provider without ownership-checked refresh must be treated as non-refreshable.
-
-```csharp
-using Naravel.Cache.Abstractions;
-
-var cacheLock = locks.Driver("redis");
-if (cacheLock is not IRefreshableCacheLock refreshable)
-{
-    throw new NotSupportedException(
-        "The selected lock provider does not support lease refresh.");
-}
-
-var token = await cacheLock.AcquireAsync("import:nightly", TimeSpan.FromMinutes(1));
-if (token is null) return;
-
-// Run the protected work, then refresh before the current lease expires.
-if (!await refreshable.RefreshAsync("import:nightly", token, TimeSpan.FromMinutes(1)))
-{
-    throw new InvalidOperationException(
-        "The lock lease was lost. Stop the protected operation.");
-}
-```
-
-The exception must propagate out of the protected operation. If that work is running in a separate task, cancel its own cancellation token as well; losing a lock does not stop arbitrary application work by itself.
-
-- `IRefreshableCacheLock.RefreshAsync(name, token, ttl)` (Laravel's `Lock::refresh()`) sets the lease to `ttl` from now. It does not add `ttl` to what was left. It returns `true` only while the token owns a lease that has not ended; it returns `false`, changing nothing, for a token that does not own the lock, for a lease that has already ended (even when nobody took the lock since, so a late refresh never revives it) and for a lock that does not exist. A `ttl` of zero or less throws `ArgumentOutOfRangeException`. Its cancellation token is checked at method entry. The StackExchange.Redis command API used by this provider does not accept a cancellation token, so cancellation after the entry check cannot stop the command; it may still complete.
-- `IForceReleasableCacheLock.ForceReleaseAsync(name)` (Laravel's `Lock::forceRelease()`) deletes the lock whoever owns it and returns `true` when a lock that had not expired was deleted. The previous owner's token then neither releases nor refreshes anything. It is an operator tool for a lock whose holder crashed; calling it while a holder is still working lets another process in at once, so do not use it in normal release logic.
-- The low-level `IRefreshableCacheLock` capability does not renew by itself: callers using it directly decide when to refresh. The opt-in `CacheLockLease` API below adds bounded automatic renewal with a required `MaxHold`. Even a refreshed lease does not stop a paused holder from outliving it: the lock keeps two workers apart only while each one finishes inside its lease. For a resource that must never see two writers, the protected resource has to check a fencing token; that is not part of this package yet.
-
 
 ### Automatically renewed leases
 
-For work that can run longer than one lock TTL, use the lease-aware overloads. They renew only when the provider implements `IRefreshableCacheLock` (Memory and Redis); any provider without that capability gets one fixed lease of `MaxHold`.
-
 ```csharp
 var cacheLock = locks.Driver("redis");
-var options = new CacheLockLeaseOptions(
-    ttl: TimeSpan.FromSeconds(30),
-    maxHold: TimeSpan.FromMinutes(5));
-
-var ran = await cacheLock.TryRunAsync(
+await using var lease = await cacheLock.AcquireAsync(
     "import:nightly",
-    options,
-    async ct => await RunImportAsync(ct),
-    cancellationToken);
+    ttl: TimeSpan.FromSeconds(30),
+    requireFencing: true,
+    cancellationToken: cancellationToken);
+if (lease is null) return;
+
+await RunImportAsync(lease.CancellationToken);
 ```
 
-Use `BlockAsync(name, options, wait, callback, cancellationToken)` when the caller should wait for the lock. `TryAcquireLeaseAsync` is available when the work cannot be expressed as one callback; the returned `CacheLockLease` must be disposed with `await using`, and callers must observe both `LostToken` and `IsLost`.
-
-- `Ttl` is the length of each backend lease. The default renewal interval is one third of it; an explicit `RenewInterval` must be positive and less than `Ttl`. A TTL shorter than two `TimeSpan` ticks is rejected because it cannot have a positive renewal interval below it.
-- `MaxHold` is a required upper bound. Its local deadline is measured conservatively from immediately before the acquisition request, so acquisition latency consumes part of the budget. The local lease is marked lost at that deadline even if a refresh round trip completes later; the backend's expiry can lag the local deadline by the acquisition or refresh round-trip time.
-- A temporary refresh exception is retried while the previous lease is still valid. The refresh call is raced against the last confirmed lease deadline: if it has not completed by then, the lease is marked lost and `LostToken` is cancelled even when the provider call is still pending. A late response never restores a lost lease.
-- `BlockAsync` and `TryRunAsync` throw `CacheLockLostException` when the callback returns normally after lease loss, or when it is cancelled by lease loss. They also throw it, without calling the callback, when taking the lock already used up `MaxHold`. Other callback exceptions propagate unchanged. A release failure propagates after a successful callback; when the callback already failed or the lease was lost, the callback/lease outcome is preserved and the unreleased lock expires naturally.
-- Disposing stops renewal and releases only if the original token still owns the lock. Concurrent disposal calls await the same release operation.
-
-Cancellation is cooperative. The linked callback token asks the work to stop when the caller cancels or the lease is lost; work that ignores it, or is stuck in an operation that cannot be cancelled, may continue. A lease is therefore not a fencing mechanism and cannot guarantee that two critical sections never overlap. If the protected resource must reject stale writers, it must independently validate a fencing token; this API does not provide one.
+The lease renews until disposed or lost. Its `CancellationToken` is cancelled on renewal failure or lost ownership; callers that need fencing pass the lease's `FencingToken` to their resource and enforce `token > lastSeen` atomically. `BlockAsync` waits for the lease and runs its callback; `TryRunAsync` makes one immediate attempt. Both also renew until callback completion and propagate `CacheLockLostException` if the callback finishes after lease loss. The direct lease API is useful when the work needs access to owner/fencing identity or when it owns a longer-lived object.
 
 
 ## Rate limiting
@@ -406,8 +390,9 @@ Calling a method wrongly fails fast with a standard .NET exception. The messages
 | `ForUser(null)` | `ArgumentNullException` |
 | `Tags()` with no non-empty tag | `ArgumentException`: `At least one non-empty cache tag is required.` |
 | `IncrementAsync(key, by, ttl)` with `by` or `ttl` of zero or less | `ArgumentOutOfRangeException` |
-| `BlockAsync` with a `ttl` of zero or less or a negative `wait` (the Memory lock's `AcquireAsync` rejects a `ttl` of zero or less too) | `ArgumentOutOfRangeException` |
-| `RefreshAsync` with a `ttl` of zero or less | `ArgumentOutOfRangeException` |
+| `AcquireAsync`, `BlockAsync` or `TryRunAsync` with a `ttl` of zero or less, or `BlockAsync` with a negative `wait` | `ArgumentOutOfRangeException` |
+| `AcquireAsync(requireFencing: true)` on Memcached | `NotSupportedException`: `Memcached locks do not support fencing.` |
+| Any Memcached lock acquisition, renewal or release | `NotSupportedException`: `Memcached locks are unavailable because this provider cannot safely compare and delete lock owners.` |
 | `AttemptAsync` with `maxAttempts` or `window` of zero or less | `ArgumentOutOfRangeException` |
 | A store name that is not registered | `DriverNotRegisteredException`: `Driver 'x' is not registered for ICacheStore. Available drivers: …` |
 | `Store()` on an async-only store not yet created | `InvalidOperationException`; call `DriverAsync` first (see [Select a store](#select-a-store)). |
@@ -429,15 +414,15 @@ Foundation's own errors (no default store, a disposed manager) are listed in the
 
 | Provider | Value handling | Lock behavior | Flush behavior |
 |---|---|---|---|
-| Memory | Typed in-process values | Process-local token locks; can refresh and force release | Removes keys tracked by that store instance, or only those under a prefix |
-| Redis | JSON via `System.Text.Json` | Distributed; token release and refresh are atomic; can force release | Scans and deletes only keys under the configured prefix, or under the scope's prefix; never the keys of locks; throws when a primary is not connected |
-| Memcached | Integral values use invariant UTF-8 bytes; other values use `System.Text.Json` UTF-8 bytes; `ttl: null` means no expiry | Cache store only; no lock driver is registered | A scope or `Store()` flush through `CacheManager` throws `NotSupportedException`. `MemcachedCacheStore.FlushAsync` called on the raw driver throws `NotSupportedException` too, because the only flush Memcached has clears every key on every node, including other applications |
+| Memory | Typed in-process values | Process-local renewing leases with monotonically increasing per-name fencing tokens | Removes keys tracked by that store instance, or only those under a prefix |
+| Redis | JSON via `System.Text.Json` | Distributed renewing leases with persistent per-name fencing counters and owner-checked scripts | Scans and deletes only keys under the configured prefix, or under the scope's prefix; never the keys of locks; throws when a primary is not connected |
+| Memcached | Integral values use invariant UTF-8 bytes; other values use `System.Text.Json` UTF-8 bytes; `ttl: null` means no expiry | Registered as an explicit capability, but acquisition/renewal/release throw because safe CAS owner comparison is unavailable; fencing is unsupported | A scope or `Store()` flush through `CacheManager` throws `NotSupportedException`. `MemcachedCacheStore.FlushAsync` called on the raw driver throws `NotSupportedException` too, because the only flush Memcached has clears every key on every node, including other applications |
 
 Use tag invalidation instead of `FlushAsync` when using Memcached or when only a subset of keys should be invalidated. The TTL increment overload uses atomic add for first creation, and counters use the client's native asynchronous commands. Memcached expires keys at one-second granularity, so positive sub-second TTLs are clamped up to one second rather than truncating to permanent storage. The provider uses Aerx 3.4.4 and registers Naravel's `ICacheStore`; it does not register `IDistributedCache`. Its wire representation differs from the 0.3.0 Enyim transcoder format, so use a new key prefix or allow existing entries to expire when upgrading.
 
-**Planned for 0.4.0; not implemented in 0.3.0:** Cache counter semantics will be made consistent across providers. See the [migration guide](../migration/0.3-to-0.4.md).
-
-Memory state is not shared across app instances. Redis is the distributed option for multi-server cache and locks.
+Lock operations emit the `naravel.cache.lock.operations` counter and `Naravel.Cache` activity spans with only operation
+and outcome tags. They never include a lock name, owner token or fencing token. Memory state is not shared across app
+instances. Redis is the distributed option for multi-server cache and locks.
 
 `tests/Naravel.Cache.Tests` includes a shared store contract for Memory, Redis and Memcached, covering atomic increments with first-write-only TTL. Rate-limiter tests cover fixed-window boundaries, clearing, named-store isolation, cancellation, Fake behavior and Meter/Activity output. Set
 `NARAVEL_TEST_REDIS=host:port` or `NARAVEL_TEST_MEMCACHED=host:port` to run the corresponding live

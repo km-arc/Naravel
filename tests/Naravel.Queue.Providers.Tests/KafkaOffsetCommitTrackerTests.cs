@@ -10,9 +10,13 @@ public sealed class KafkaOffsetCommitTrackerTests
         var tracker = new KafkaOffsetCommitTracker();
         tracker.RecordDelivered(12);
         tracker.RecordDelivered(13);
+        var committed = new List<long>();
 
-        tracker.MarkAcknowledged(13).Should().BeNull();
-        tracker.MarkAcknowledged(12).Should().Be(14);
+        tracker.Acknowledge(13, committed.Add);
+        committed.Should().BeEmpty();
+
+        tracker.Acknowledge(12, committed.Add);
+        committed.Should().ContainSingle().Which.Should().Be(14);
     }
 
     [Fact]
@@ -21,7 +25,27 @@ public sealed class KafkaOffsetCommitTrackerTests
         var tracker = new KafkaOffsetCommitTracker();
         tracker.RecordDelivered(3);
         tracker.RecordDelivered(8);
-        tracker.MarkAcknowledged(8).Should().BeNull();
-        tracker.MarkAcknowledged(3).Should().Be(9);
+        var committed = new List<long>();
+        tracker.Acknowledge(8, committed.Add);
+        tracker.Acknowledge(3, committed.Add);
+        committed.Should().ContainSingle().Which.Should().Be(9);
+    }
+
+    [Fact]
+    public void Commit_failure_does_not_acknowledge_or_skip_the_offset()
+    {
+        var tracker = new KafkaOffsetCommitTracker();
+        tracker.RecordDelivered(12);
+        tracker.RecordDelivered(13);
+
+        var act = () => tracker.Acknowledge(12, _ => throw new InvalidOperationException("commit failed"));
+        act.Should().Throw<InvalidOperationException>().WithMessage("commit failed");
+
+        var committed = new List<long>();
+        tracker.Acknowledge(13, committed.Add);
+        committed.Should().BeEmpty();
+
+        tracker.Acknowledge(12, committed.Add);
+        committed.Should().ContainSingle().Which.Should().Be(14);
     }
 }

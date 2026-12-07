@@ -1,106 +1,232 @@
+using System.Security.Cryptography;
+using System.Text;
+using Naravel.Cache;
 using Naravel.Cache.Abstractions;
+using Naravel.Cache.Diagnostics;
 using StackExchange.Redis;
 
 namespace Naravel.Cache.Redis;
 
-/// <summary>Redis lock using SET NX, with atomic token-checked release and refresh.</summary>
-/// <remarks><b>Laravel equivalent:</b> the Redis implementation of <c>Cache::lock()</c>.</remarks>
-public sealed class RedisLock : ICacheLock, IRefreshableCacheLock, IForceReleasableCacheLock, IDisposable
+/// <summary>Redis lock using an atomic hash lease and persistent fencing counter.</summary>
+/// <remarks>
+/// <para><b>Laravel equivalent:</b> the Redis implementation of <c>Cache::lock()</c>.</para>
+/// <para><b>Why it exists:</b> it coordinates owners across Redis clients and issues per-name increasing fencing tokens.</para>
+/// <para><b>What was intentionally not ported:</b> force release; ownership can only be changed with the matching owner token.</para>
+/// </remarks>
+public sealed class RedisLock : ICacheLock, IDisposable
 {
-    // The part of a lock key after the store prefix. RedisCacheStore skips keys that start with it, so a flush of the cache never releases a held lock.
+    // RedisCacheStore skips keys in this namespace when flushing ordinary cache entries.
     internal const string KeyNamespace = "lock:";
 
-    private const string ReleaseScript = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
+    private const string AcquireScript = """
+        local owner = redis.call('hget', KEYS[1], 'owner')
+        if owner then
+            if owner == ARGV[1] then
+                redis.call('pexpire', KEYS[1], ARGV[2])
+                return redis.call('hget', KEYS[1], 'fence')
+            end
+            return 0
+        end
+        local fence = redis.call('incr', KEYS[2])
+        redis.call('hset', KEYS[1], 'owner', ARGV[1], 'fence', fence)
+        redis.call('pexpire', KEYS[1], ARGV[2])
+        return fence
+        """;
 
-    // The expiry is set only while the key still holds the caller's token, so a lease that ended is not revived and a lock that another holder took is not touched.
-    private const string RefreshScript = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end";
+    private const string ReleaseScript = """
+        if redis.call('hget', KEYS[1], 'owner') == ARGV[1] then
+            return redis.call('del', KEYS[1])
+        end
+        return 0
+        """;
+
+    private const string RenewScript = """
+        if redis.call('hget', KEYS[1], 'owner') == ARGV[1] then
+            return redis.call('pexpire', KEYS[1], ARGV[2])
+        end
+        return 0
+        """;
+
     private readonly Func<CancellationToken, Task<IConnectionMultiplexer>> _getMultiplexer;
     private readonly IConnectionMultiplexer? _ownedMultiplexer;
     private readonly int _databaseNumber;
     private readonly string _keyPrefix;
+    private readonly TimeProvider _timeProvider;
 
     /// <summary>Creates a Redis lock provider.</summary>
     /// <param name="multiplexer">The Redis connection.</param>
     /// <param name="prefix">The key prefix.</param>
     /// <param name="database">The Redis database number, or -1 for the connection default.</param>
-    /// <param name="ownsConnection">
-    /// <see langword="true"/> (the default, as before) when <see cref="Dispose"/> should dispose <paramref name="multiplexer"/>; <see langword="false"/> when it is borrowed from <c>Naravel.Redis</c>.
-    /// </param>
-    public RedisLock(IConnectionMultiplexer multiplexer, string prefix, int database = -1, bool ownsConnection = true)
+    /// <param name="ownsConnection"><see langword="true"/> when this instance disposes <paramref name="multiplexer"/>.</param>
+    /// <param name="timeProvider">The clock used for background lease renewal.</param>
+    public RedisLock(
+        IConnectionMultiplexer multiplexer,
+        string prefix,
+        int database = -1,
+        bool ownsConnection = true,
+        TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(multiplexer);
         ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
         _ownedMultiplexer = ownsConnection ? multiplexer : null;
         _getMultiplexer = _ => Task.FromResult(multiplexer);
         _databaseNumber = database;
-        _keyPrefix = prefix.TrimEnd(':') + ":" + KeyNamespace;
+        _keyPrefix = prefix.TrimEnd(':') + ":" + KeyNamespace + "v2:";
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     internal RedisLock(
         Func<CancellationToken, Task<IConnectionMultiplexer>> getMultiplexer,
         string prefix,
-        int database = -1)
+        int database = -1,
+        TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(getMultiplexer);
         ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
         _getMultiplexer = getMultiplexer;
         _databaseNumber = database;
-        _keyPrefix = prefix.TrimEnd(':') + ":" + KeyNamespace;
+        _keyPrefix = prefix.TrimEnd(':') + ":" + KeyNamespace + "v2:";
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
-    private async Task<IDatabase> GetDatabaseAsync(CancellationToken cancellationToken) =>
-        (await _getMultiplexer(cancellationToken).ConfigureAwait(false)).GetDatabase(_databaseNumber);
+    /// <summary>Always <see langword="true"/> because Redis coordinates clients that share the same database.</summary>
+    public bool IsShared => true;
+
+    /// <summary>Always <see langword="true"/> because Redis stores a persistent per-name counter.</summary>
+    public bool SupportsFencing => true;
 
     /// <inheritdoc />
-    public async Task<string?> AcquireAsync(string name, TimeSpan ttl, CancellationToken cancellationToken = default)
+    public async Task<CacheLockLease?> AcquireAsync(
+        string name,
+        TimeSpan ttl,
+        string? ownerToken = null,
+        bool requireFencing = false,
+        CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ttl, TimeSpan.Zero);
-        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
-        var token = Guid.NewGuid().ToString("N");
-        var acquired = await database.StringSetAsync(_keyPrefix + name, token, ttl, When.NotExists).ConfigureAwait(false);
-        return acquired ? token : null;
+        using var activity = CacheTelemetry.StartLockActivity("acquire");
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ValidateNameAndTtl(name, ttl);
+            if (requireFencing && !SupportsFencing) throw new NotSupportedException("This lock provider does not support fencing.");
+
+            ownerToken ??= Guid.NewGuid().ToString("N");
+            ArgumentException.ThrowIfNullOrWhiteSpace(ownerToken);
+            var acquisitionTimestamp = _timeProvider.GetTimestamp();
+            var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+            var keys = GetKeys(name);
+            var milliseconds = Math.Max(1L, (long)Math.Ceiling(ttl.TotalMilliseconds));
+            var result = (long)await database.ScriptEvaluateAsync(
+                AcquireScript,
+                new RedisKey[] { keys.Lease, keys.Counter },
+                new RedisValue[] { ownerToken, milliseconds }).ConfigureAwait(false);
+
+            if (result <= 0)
+            {
+                activity?.SetTag("naravel.cache.outcome", "contended");
+                CacheTelemetry.RecordLockOperation("acquire", "contended");
+                return null;
+            }
+
+            activity?.SetTag("naravel.cache.outcome", "acquired");
+            CacheTelemetry.RecordLockOperation("acquire", "acquired");
+            return CacheLockLease.Create(this, name, ownerToken, result, ttl, _timeProvider, acquisitionTimestamp);
+        }
+        catch
+        {
+            RecordFailure(activity, "acquire");
+            throw;
+        }
     }
 
     /// <inheritdoc />
-    public async Task<bool> ReleaseAsync(string name, string token, CancellationToken cancellationToken = default)
+    public async Task<bool> ReleaseAsync(string name, string ownerToken, CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentException.ThrowIfNullOrWhiteSpace(token);
-        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
-        var result = (long)await database.ScriptEvaluateAsync(ReleaseScript,
-            new RedisKey[] { _keyPrefix + name }, new RedisValue[] { token }).ConfigureAwait(false);
-        return result == 1;
+        using var activity = CacheTelemetry.StartLockActivity("release");
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            ArgumentException.ThrowIfNullOrWhiteSpace(ownerToken);
+            var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+            var keys = GetKeys(name);
+            var result = (long)await database.ScriptEvaluateAsync(
+                ReleaseScript,
+                new RedisKey[] { keys.Lease },
+                new RedisValue[] { ownerToken }).ConfigureAwait(false);
+            var released = result == 1;
+            RecordResult(activity, "release", released ? "released" : "not-owner");
+            return released;
+        }
+        catch
+        {
+            RecordFailure(activity, "release");
+            throw;
+        }
     }
 
     /// <inheritdoc />
-    public async Task<bool> RefreshAsync(string name, string token, TimeSpan ttl, CancellationToken cancellationToken = default)
+    public async Task<bool> RenewAsync(string name, string ownerToken, TimeSpan ttl, CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentException.ThrowIfNullOrWhiteSpace(token);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ttl, TimeSpan.Zero);
-        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
-        var milliseconds = Math.Max(1L, (long)Math.Ceiling(ttl.TotalMilliseconds));
-        var result = (long)await database.ScriptEvaluateAsync(RefreshScript,
-            new RedisKey[] { _keyPrefix + name }, new RedisValue[] { token, milliseconds }).ConfigureAwait(false);
-        return result == 1;
-    }
-
-    /// <inheritdoc />
-    public async Task<bool> ForceReleaseAsync(string name, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
-        return await database.KeyDeleteAsync(_keyPrefix + name).ConfigureAwait(false);
+        using var activity = CacheTelemetry.StartLockActivity("renew");
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ValidateNameAndTtl(name, ttl);
+            ArgumentException.ThrowIfNullOrWhiteSpace(ownerToken);
+            var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+            var keys = GetKeys(name);
+            var milliseconds = Math.Max(1L, (long)Math.Ceiling(ttl.TotalMilliseconds));
+            var result = (long)await database.ScriptEvaluateAsync(
+                RenewScript,
+                new RedisKey[] { keys.Lease },
+                new RedisValue[] { ownerToken, milliseconds }).ConfigureAwait(false);
+            var renewed = result == 1;
+            RecordResult(activity, "renew", renewed ? "renewed" : "not-owner");
+            return renewed;
+        }
+        catch
+        {
+            RecordFailure(activity, "renew");
+            throw;
+        }
     }
 
     /// <inheritdoc />
     public void Dispose()
     {
         _ownedMultiplexer?.Dispose();
+    }
+
+    private async Task<IDatabase> GetDatabaseAsync(CancellationToken cancellationToken) =>
+        (await _getMultiplexer(cancellationToken).ConfigureAwait(false)).GetDatabase(_databaseNumber);
+
+    internal (RedisKey Lease, RedisKey Counter) GetKeys(string name)
+        => GetKeys(_keyPrefix, name);
+
+    internal static (RedisKey Lease, RedisKey Counter) GetKeys(string keyPrefix, string name)
+    {
+        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name))).ToLowerInvariant();
+        var hashTag = "{" + digest + "}";
+        return (keyPrefix + hashTag + ":lease", keyPrefix + hashTag + ":fence");
+    }
+
+    private static void ValidateNameAndTtl(string name, TimeSpan ttl)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ttl, TimeSpan.Zero);
+    }
+
+    private static void RecordResult(System.Diagnostics.Activity? activity, string operation, string outcome)
+    {
+        activity?.SetTag("naravel.cache.outcome", outcome);
+        CacheTelemetry.RecordLockOperation(operation, outcome);
+    }
+
+    private static void RecordFailure(System.Diagnostics.Activity? activity, string operation)
+    {
+        activity?.SetStatus(System.Diagnostics.ActivityStatusCode.Error);
+        activity?.SetTag("naravel.cache.outcome", "failure");
+        CacheTelemetry.RecordLockOperation(operation, "failure");
     }
 }

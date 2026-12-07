@@ -41,13 +41,18 @@ public class QueuedMessage
     public DateTimeOffset? ReservedAt { get; set; }
 
     /// <summary>
-    /// Opaque token a driver assigns on every <c>PopAsync</c>. Drivers that can reclaim an expired reservation (Redis,
-    /// Database, File) only honour <c>AckAsync</c>/<c>ReleaseAsync</c>/<c>FailAsync</c> when this token still matches the
-    /// stored reservation, so a slow worker whose reservation was reclaimed cannot delete or re-queue the copy that
-    /// another worker now owns. <see langword="null"/> (envelopes created before this field existed, or drivers that do
-    /// not reclaim) keeps the previous unfenced behaviour.
+    /// Opaque token a driver assigns on every <c>PopAsync</c>. Drivers use it to identify the exact active delivery;
+    /// reservation-aware acknowledgement and failure operations return <see langword="false"/> when the token is no
+    /// longer current. Drivers that persist reservations compare it with stored state; in-process and broker-backed
+    /// drivers use their active-delivery state. Legacy envelopes without a token retain driver-specific legacy behavior.
     /// </summary>
     public string? ReservationId { get; set; }
+
+    /// <summary>
+    /// Opaque owner token for the unique-job cache lock. It is generated once at dispatch, persisted in this envelope
+    /// across retries, and never logged.
+    /// </summary>
+    public string? UniqueOwnerToken { get; set; }
 
     /// <summary>Last error message/stack trace, populated after a failed attempt.</summary>
     public string? Error { get; set; }

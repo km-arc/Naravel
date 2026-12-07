@@ -280,12 +280,18 @@ public class FileQueueDriver : IQueueDriver
 
     /// <inheritdoc />
     public Task AckAsync(QueuedMessage message, CancellationToken cancellationToken = default)
-        => WithGateAsync(message.Queue, async () => { await AckCoreAsync(message, cancellationToken); return 0; }, cancellationToken);
+        => TryAckAsync(message, cancellationToken);
 
-    private async Task AckCoreAsync(QueuedMessage message, CancellationToken cancellationToken)
+    /// <inheritdoc />
+    public Task<bool> TryAckAsync(QueuedMessage message, CancellationToken cancellationToken = default)
+        => WithGateAsync(message.Queue, () => AckCoreAsync(message, cancellationToken), cancellationToken);
+
+    private async Task<bool> AckCoreAsync(QueuedMessage message, CancellationToken cancellationToken)
     {
         var file = await FindOwnedReservedFileAsync(message, cancellationToken);
-        if (file != null) await DeleteWithRetryAsync(file, cancellationToken);
+        if (file is null) return false;
+        await DeleteWithRetryAsync(file, cancellationToken);
+        return true;
     }
 
     /// <inheritdoc />

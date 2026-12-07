@@ -1,4 +1,5 @@
 using System.Globalization;
+using Naravel.Cache;
 using Naravel.Cache.Abstractions;
 using Naravel.Cache.Locks;
 
@@ -21,9 +22,16 @@ internal sealed class SharedLock : ICacheLock
 
     public bool IsShared => true;
 
-    public Task<string?> AcquireAsync(string name, TimeSpan ttl, CancellationToken cancellationToken = default) => _inner.AcquireAsync(name, ttl, cancellationToken);
+    public Task<CacheLockLease?> AcquireAsync(string name, TimeSpan ttl, string? ownerToken = null, bool requireFencing = false, CancellationToken cancellationToken = default)
+        => _inner.AcquireAsync(name, ttl, ownerToken, requireFencing, cancellationToken);
 
-    public Task<bool> ReleaseAsync(string name, string token, CancellationToken cancellationToken = default) => _inner.ReleaseAsync(name, token, cancellationToken);
+    public Task<bool> ReleaseAsync(string name, string ownerToken, CancellationToken cancellationToken = default)
+        => _inner.ReleaseAsync(name, ownerToken, cancellationToken);
+
+    public Task<bool> RenewAsync(string name, string ownerToken, TimeSpan ttl, CancellationToken cancellationToken = default)
+        => _inner.RenewAsync(name, ownerToken, ttl, cancellationToken);
+
+    public bool SupportsFencing => _inner.SupportsFencing;
 }
 
 /// <summary>A clock that only moves when the test says so; timers fire from <see cref="Advance"/>.</summary>

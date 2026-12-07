@@ -1,2 +1,4 @@
 #nullable enable
 Naravel.Queue.Memory.MemoryQueueDriver.MemoryQueueDriver(string! connectionName, System.TimeProvider? timeProvider = null) -> void
+Naravel.Queue.Memory.MemoryQueueDriver.TryAckAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+Naravel.Queue.Memory.MemoryQueueDriver.TryFailAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!

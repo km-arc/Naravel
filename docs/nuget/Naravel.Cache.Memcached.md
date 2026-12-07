@@ -5,7 +5,7 @@
 [![.NET 10](https://img.shields.io/badge/.NET-10-512BD4.svg)](https://dotnet.microsoft.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/km-arc/Naravel/blob/main/LICENSE)
 
-Memcached cache-store provider for Naravel.Cache. This package does not provide a distributed lock.
+Memcached cache-store provider for Naravel.Cache. Lock acquisition, renewal and release are explicitly unsupported because the provider cannot safely compare and delete lock owners; fencing is unavailable.
 
 | Fact | Detail |
 |---|---|
@@ -32,7 +32,7 @@ builder.Services.AddNaravelCache(builder.Configuration).AddNaravelMemcachedCache
 { "Cache": { "Default": "memcached", "Stores": { "memcached": { "Driver": "memcached", "Servers": { "primary": { "Address": "localhost", "Port": "11211" } } } } } }
 ```
 
-Inject `ICacheStore` as usual; it now reads and writes Memcached. Memcached cannot delete by prefix, so `FlushAsync` on a scope or on `Store()` throws `NotSupportedException` instead of clearing the cluster; invalidate a subset with tags. `MemcachedCacheStore.FlushAsync` called on the raw driver throws as well; nothing in this package clears the cluster. Memcached is not registered as a lock provider; use `Naravel.Cache.Redis` for distributed locks.
+Inject `ICacheStore` as usual; it now reads and writes Memcached. Memcached cannot delete by prefix, so `FlushAsync` on a scope or on `Store()` throws `NotSupportedException` instead of clearing the cluster; invalidate a subset with tags. `MemcachedCacheStore.FlushAsync` called on the raw driver throws as well; nothing in this package clears the cluster. The lock capability is registered to fail explicitly; use `Naravel.Cache.Redis` for distributed locks.
 
 This provider registers Naravel's `ICacheStore` only; it does not register `IDistributedCache`. Applications that directly depended on the old transitive Enyim package must add their own dependency or migrate to Aerx.
 
@@ -41,7 +41,7 @@ This provider registers Naravel's `ICacheStore` only; it does not register `IDis
 | Package | Adds |
 |---|---|
 | [`Naravel.Cache`](https://www.nuget.org/packages/Naravel.Cache) | Named stores, tags, scopes and the cache abstractions |
-| [`Naravel.Cache.Redis`](https://www.nuget.org/packages/Naravel.Cache.Redis) | The Redis provider: atomic lock release, and a flush that stays inside the store's prefix |
+| [`Naravel.Cache.Redis`](https://www.nuget.org/packages/Naravel.Cache.Redis) | The Redis provider: fenced lock leases, and a flush that stays inside the store's prefix |
 
 ## Learn more
 

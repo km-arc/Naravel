@@ -177,6 +177,8 @@ public class KafkaQueueDriver : IQueueDriver, IDisposable
                 .First();
             state.BufferedMessages.Remove(selected);
             selected.Message.ReservedAt = _timeProvider.GetUtcNow();
+            selected.Message.ReservationId = Guid.NewGuid().ToString("N");
+            _pendingOffsets[selected.Message.ReservationId] = selected.Offset;
             return selected.Message;
         }
         finally
@@ -196,59 +198,136 @@ public class KafkaQueueDriver : IQueueDriver, IDisposable
             state.OffsetTrackers.Add(result.TopicPartition, tracker);
         }
         tracker.RecordDelivered(result.Offset.Value);
-        _pendingOffsets[message.Id] = result.TopicPartitionOffset;
         state.BufferedMessages.Add(new BufferedKafkaMessage(message, result.TopicPartitionOffset, state.NextSequence++));
         return true;
     }
 
     /// <inheritdoc />
     public Task AckAsync(QueuedMessage message, CancellationToken cancellationToken = default)
+        => _ = TryAckAsync(message, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<bool> TryAckAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
-        return CommitOriginalOffsetAsync(message, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        return message.ReservationId is { Length: > 0 } reservationId
+            && await CommitReservationAsync(message.Queue, reservationId, cancellationToken);
     }
 
     /// <inheritdoc />
     public async Task ReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         // PDR-012a: the delay is deliberately ignored; a future AvailableAt would block the partition head-of-line.
+        var reservationId = message.ReservationId;
+        if (reservationId is null || !_pendingOffsets.TryRemove(reservationId, out var offset)) return;
+        message.ReservationId = null;
         message.ReservedAt = null;
         message.AvailableAt = _timeProvider.GetUtcNow();
-        await _producer.ProduceAsync(TopicFor(message.Queue),
-            new Message<string, string> { Key = message.Id, Value = QueueEnvelopeJson.Serialize(message) },
-            cancellationToken);
-        await CommitOriginalOffsetAsync(message, cancellationToken);
+        try
+        {
+            await _producer.ProduceAsync(TopicFor(message.Queue),
+                new Message<string, string> { Key = message.Id, Value = QueueEnvelopeJson.Serialize(message) },
+                cancellationToken);
+        }
+        catch
+        {
+            _pendingOffsets.TryAdd(reservationId, offset);
+            throw;
+        }
+        finally { message.ReservationId = reservationId; }
+        try
+        {
+            await CommitOffsetAsync(message.Queue, offset, cancellationToken);
+        }
+        catch
+        {
+            _pendingOffsets.TryAdd(reservationId, offset);
+            throw;
+        }
     }
 
     /// <inheritdoc />
     public async Task FailAsync(QueuedMessage message, CancellationToken cancellationToken = default)
+        => _ = await TryFailAsync(message, cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<bool> TryFailAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
-        await _producer.ProduceAsync(FailedTopicFor(message.Queue),
-            new Message<string, string> { Key = message.Id, Value = QueueEnvelopeJson.Serialize(message) },
-            cancellationToken);
-        await CommitOriginalOffsetAsync(message, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        var reservationId = message.ReservationId;
+        if (reservationId is null || !_pendingOffsets.TryRemove(reservationId, out var offset)) return false;
+        message.ReservationId = null;
+        try
+        {
+            await _producer.ProduceAsync(FailedTopicFor(message.Queue),
+                new Message<string, string> { Key = message.Id, Value = QueueEnvelopeJson.Serialize(message) },
+                cancellationToken);
+        }
+        catch
+        {
+            _pendingOffsets.TryAdd(reservationId, offset);
+            throw;
+        }
+        finally { message.ReservationId = reservationId; }
+        try
+        {
+            await CommitOffsetAsync(message.Queue, offset, cancellationToken);
+        }
+        catch
+        {
+            _pendingOffsets.TryAdd(reservationId, offset);
+            throw;
+        }
+        return true;
     }
 
-    private async Task CommitOriginalOffsetAsync(QueuedMessage message, CancellationToken cancellationToken)
+    private async Task<bool> CommitReservationAsync(string queue, string reservationId, CancellationToken cancellationToken)
     {
-        var state = GetConsumer(message.Queue);
+        var state = GetConsumer(queue);
         await state.Gate.WaitAsync(cancellationToken);
         try
         {
-            if (!_pendingOffsets.TryRemove(message.Id, out var offset)) return;
-            var tracker = state.OffsetTrackers[offset.TopicPartition];
-            var nextOffset = tracker.MarkAcknowledged(offset.Offset.Value);
-            if (nextOffset is null) return;
-
-            state.Consumer.Commit(new[]
+            if (!_pendingOffsets.TryRemove(reservationId, out var offset)) return false;
+            try
             {
-                new TopicPartitionOffset(offset.Topic, offset.Partition, new Offset(nextOffset.Value))
-            });
-            tracker.MarkCommitted(nextOffset.Value);
+                CommitOffsetLocked(state, offset);
+            }
+            catch
+            {
+                _pendingOffsets.TryAdd(reservationId, offset);
+                throw;
+            }
+            return true;
         }
         finally
         {
             state.Gate.Release();
         }
+    }
+
+    private async Task CommitOffsetAsync(string queue, TopicPartitionOffset offset, CancellationToken cancellationToken)
+    {
+        var state = GetConsumer(queue);
+        await state.Gate.WaitAsync(cancellationToken);
+        try
+        {
+            CommitOffsetLocked(state, offset);
+        }
+        finally
+        {
+            state.Gate.Release();
+        }
+    }
+
+    private static void CommitOffsetLocked(KafkaConsumerState state, TopicPartitionOffset offset)
+    {
+        var tracker = state.OffsetTrackers[offset.TopicPartition];
+        tracker.Acknowledge(offset.Offset.Value, nextOffset =>
+            state.Consumer.Commit(new[]
+            {
+                new TopicPartitionOffset(offset.Topic, offset.Partition, new Offset(nextOffset))
+            }));
     }
 
     /// <inheritdoc />
@@ -283,27 +362,24 @@ internal sealed class KafkaOffsetCommitTracker
 
     public void RecordDelivered(long offset) => _delivered.TryAdd(offset, false);
 
-    public long? MarkAcknowledged(long offset)
+    public void Acknowledge(long offset, Action<long> commit)
     {
-        if (!_delivered.ContainsKey(offset)) return null;
-        _delivered[offset] = true;
+        ArgumentNullException.ThrowIfNull(commit);
+        if (!_delivered.ContainsKey(offset)) return;
 
         long? nextOffset = null;
         foreach (var (deliveredOffset, acknowledged) in _delivered)
         {
-            if (!acknowledged) break;
+            if (!acknowledged && deliveredOffset != offset) break;
             nextOffset = deliveredOffset + 1;
         }
 
-        return nextOffset;
-    }
+        if (nextOffset is not null) commit(nextOffset.Value);
 
-    public void MarkCommitted(long nextOffset)
-    {
-        foreach (var offset in _delivered.Keys.TakeWhile(offset => offset < nextOffset).ToArray())
-        {
-            _delivered.Remove(offset);
-        }
+        _delivered[offset] = true;
+        if (nextOffset is null) return;
+        foreach (var deliveredOffset in _delivered.Keys.TakeWhile(deliveredOffset => deliveredOffset < nextOffset).ToArray())
+            _delivered.Remove(deliveredOffset);
     }
 }
 

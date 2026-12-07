@@ -10,11 +10,11 @@ namespace Naravel.Scheduling;
 /// <remarks>
 /// <para><b>Laravel equivalent:</b> <c>schedule:run</c> (one pass for one minute). The hosted service calls it once per minute; tests and the fake call it with a chosen minute.</para>
 /// <para>A failing task never stops the others. Guards use the lock driver: the lock key is built from the task name, never from user data.</para>
-/// <para>The overlap lock is held through a lease that is renewed while the task runs, so a crashed instance frees it within about a minute; the task gets a token that is cancelled when the lock is lost.</para>
+/// <para>The overlap lock is held through a lease renewed while the task runs; the task gets a token cancelled when the lock is lost.</para>
 /// </remarks>
 public sealed class Scheduler
 {
-    // The overlap lock is taken for at most this long and renewed while the task runs; the configured overlap time is the longest hold.
+    // Keep recovery from a failed renewal bounded while the lease remains held until disposal.
     internal static readonly TimeSpan LeaseLength = TimeSpan.FromSeconds(60);
 
     private readonly Schedule _schedule;
@@ -112,6 +112,7 @@ public sealed class Scheduler
         using var activity = SchedulingTelemetry.ActivitySource.StartActivity("naravel.scheduling.task");
         activity?.SetTag("task", task.Name);
         CacheLockLease? lease = null;
+        CacheLockLease? slotLease = null;
         CancellationTokenSource? handlerCancellation = null;
         CancellationTokenRegistration lostLog = default;
         var outcome = SchedulingTelemetry.Succeeded;
@@ -119,22 +120,30 @@ public sealed class Scheduler
         {
             if (task.SingleServer)
             {
-                var slot = await _locks.AcquireAsync($"schedule:slot:{task.Name}:{minute:yyyyMMddHHmm}", _options.SlotLockTtl, cancellationToken).ConfigureAwait(false);
-                if (slot is null)
+                slotLease = await _locks.AcquireAsync(
+                    $"schedule:slot:{task.Name}:{minute:yyyyMMddHHmm}",
+                    _options.SlotLockTtl,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                if (slotLease is null)
                 {
                     outcome = SchedulingTelemetry.SkippedOtherServer;
                     return;
                 }
+
+                ScheduleSlotRelease(slotLease, task.Name);
+                slotLease = null;
             }
 
             var handlerToken = cancellationToken;
             if (task.PreventOverlap)
             {
-                // The overlap time is the longest the lock may be held. The lock itself is taken for a shorter lease and renewed while the task runs,
-                // so an instance that dies frees it within LeaseLength instead of after the whole overlap time.
-                var longestHold = task.OverlapTtl ?? _options.OverlapTtl;
-                var leaseOptions = new CacheLockLeaseOptions(longestHold < LeaseLength ? longestHold : LeaseLength, longestHold) { TimeProvider = _time };
-                lease = await _locks.TryAcquireLeaseAsync($"schedule:overlap:{task.Name}", leaseOptions, cancellationToken).ConfigureAwait(false);
+                // This sets the lease duration, not a maximum task runtime. The lease is renewed while the task runs,
+                // so an instance that dies frees it within LeaseLength instead of after the configured duration.
+                var configuredTtl = task.OverlapTtl ?? _options.OverlapTtl;
+                lease = await _locks.AcquireAsync(
+                    $"schedule:overlap:{task.Name}",
+                    configuredTtl < LeaseLength ? configuredTtl : LeaseLength,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
                 if (lease is null)
                 {
                     outcome = SchedulingTelemetry.SkippedOverlap;
@@ -142,9 +151,9 @@ public sealed class Scheduler
                 }
 
                 // The task is told to stop when the lock is lost; it is not stopped by force.
-                handlerCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lease.LostToken);
+                handlerCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lease.CancellationToken);
                 handlerToken = handlerCancellation.Token;
-                lostLog = lease.LostToken.Register(() => _logger.LogError(
+                lostLog = lease.CancellationToken.Register(() => _logger.LogError(
                     "The overlap lock of scheduled task {Task} was lost while it was running; another instance may have started it.",
                     task.Name));
             }
@@ -172,6 +181,18 @@ public sealed class Scheduler
         {
             lostLog.Dispose();
             handlerCancellation?.Dispose();
+            if (slotLease is not null)
+            {
+                try
+                {
+                    await slotLease.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    _logger.LogWarning(exception, "Releasing the one-server slot for scheduled task {Task} failed; it expires on its own.", task.Name);
+                }
+            }
+
             if (lease is not null)
             {
                 try
@@ -190,6 +211,32 @@ public sealed class Scheduler
             SchedulingTelemetry.Duration.Record(_time.GetElapsedTime(started).TotalMilliseconds, tags);
             activity?.SetTag("outcome", outcome);
             _observer?.Invoke(task.Name, outcome);
+        }
+    }
+
+    private void ScheduleSlotRelease(CacheLockLease lease, string taskName)
+    {
+        ITimer? timer = null;
+        timer = _time.CreateTimer(
+            _ =>
+            {
+                timer?.Dispose();
+                _ = ReleaseSlotAsync(lease, taskName);
+            },
+            null,
+            _options.SlotLockTtl,
+            Timeout.InfiniteTimeSpan);
+    }
+
+    private async Task ReleaseSlotAsync(CacheLockLease lease, string taskName)
+    {
+        try
+        {
+            await lease.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "Releasing the one-server slot for scheduled task {Task} failed; it expires on its own.", taskName);
         }
     }
 

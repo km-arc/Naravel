@@ -19,6 +19,7 @@ internal static class JobRecordMapper
         AvailableAt = m.AvailableAt,
         ReservedAt = m.ReservedAt,
         ReservationId = m.ReservationId,
+        UniqueOwnerToken = m.UniqueOwnerToken,
         Error = m.Error,
         ChainedJobPayload = m.ChainedJobPayload,
         BatchId = m.BatchId,

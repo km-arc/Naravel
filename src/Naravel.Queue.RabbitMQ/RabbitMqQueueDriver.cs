@@ -201,7 +201,8 @@ public class RabbitMqQueueDriver : IQueueDriver, IAsyncDisposable
 
             var message = QueueEnvelopeJson.Deserialize(Encoding.UTF8.GetString(result.Body.Span))!;
             message.ReservedAt = _timeProvider.GetUtcNow();
-            _deliveries[message.Id] = new Delivery(channel, result.DeliveryTag);
+            message.ReservationId = Guid.NewGuid().ToString("N");
+            _deliveries[message.ReservationId] = new Delivery(channel, result.DeliveryTag);
             return message;
         }
         catch
@@ -213,10 +214,16 @@ public class RabbitMqQueueDriver : IQueueDriver, IAsyncDisposable
 
     /// <inheritdoc />
     public async Task AckAsync(QueuedMessage message, CancellationToken cancellationToken = default)
+        => _ = await TryAckAsync(message, cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<bool> TryAckAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!_deliveries.TryRemove(message.Id, out var delivery)) return;
+        if (message.ReservationId is not { Length: > 0 } reservationId ||
+            !_deliveries.TryRemove(reservationId, out var delivery)) return false;
         await AcknowledgeAsync(delivery, cancellationToken);
+        return true;
     }
 
     /// <summary>Acknowledges a delivery on the channel that fetched it, then closes that channel.</summary>
@@ -233,9 +240,12 @@ public class RabbitMqQueueDriver : IQueueDriver, IAsyncDisposable
     /// original. If anything fails before the acknowledgement, the original stays unacknowledged and is put back, so the
     /// broker redelivers it and a later call can still settle it (RQM-001).
     /// </summary>
-    private async Task ReplaceDeliveryAsync(QueuedMessage message, Func<Task> publishReplacement, CancellationToken cancellationToken)
+    private async Task<bool> ReplaceDeliveryAsync(
+        string? reservationId,
+        Func<Task> publishReplacement,
+        CancellationToken cancellationToken)
     {
-        _deliveries.TryRemove(message.Id, out var delivery);
+        if (reservationId is null || !_deliveries.TryRemove(reservationId, out var delivery)) return false;
         try
         {
             if (BeforeReplacementPublished is { } before) await before(cancellationToken);
@@ -244,11 +254,12 @@ public class RabbitMqQueueDriver : IQueueDriver, IAsyncDisposable
         }
         catch
         {
-            if (delivery is not null) _deliveries.TryAdd(message.Id, delivery);
+            _deliveries.TryAdd(reservationId, delivery);
             throw;
         }
 
-        if (delivery is not null) await AcknowledgeAsync(delivery, cancellationToken);
+        await AcknowledgeAsync(delivery, cancellationToken);
+        return true;
     }
 
     /// <inheritdoc />
@@ -258,23 +269,42 @@ public class RabbitMqQueueDriver : IQueueDriver, IAsyncDisposable
         // carrying the updated attempt count/delay, and only after the broker has confirmed it acknowledge the
         // original delivery. If the process stops, or the publish fails, before the acknowledgement, the broker
         // requeues the original: the job can then run twice, but it is never lost.
+        var reservationId = message.ReservationId;
+        message.ReservationId = null;
         message.ReservedAt = null;
         message.AvailableAt = _timeProvider.GetUtcNow() + delay;
-        await ReplaceDeliveryAsync(message, () => PublishAsync(message, confirmed: true, cancellationToken), cancellationToken);
+        try
+        {
+            await ReplaceDeliveryAsync(reservationId,
+                () => PublishAsync(message, confirmed: true, cancellationToken), cancellationToken);
+        }
+        finally { message.ReservationId = reservationId; }
     }
 
     /// <inheritdoc />
-    public Task FailAsync(QueuedMessage message, CancellationToken cancellationToken = default)
+    public async Task FailAsync(QueuedMessage message, CancellationToken cancellationToken = default)
+        => _ = await TryFailAsync(message, cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<bool> TryFailAsync(QueuedMessage message, CancellationToken cancellationToken = default)
+    {
+        var reservationId = message.ReservationId;
+        message.ReservationId = null;
         // Same order as ReleaseAsync: the failed copy is confirmed by the broker (and persistent, so it is on disk)
         // before the original delivery is acknowledged.
-        => ReplaceDeliveryAsync(message, async () =>
+        try
         {
-            await using var channel = await OpenChannelAsync(cancellationToken, confirmed: true);
-            await EnsureTopologyAsync(channel, message.Queue, cancellationToken);
-            var body = Encoding.UTF8.GetBytes(QueueEnvelopeJson.Serialize(message));
-            var properties = new BasicProperties { DeliveryMode = DeliveryModes.Persistent };
-            await channel.BasicPublishAsync("", $"netqueue.failed.{message.Queue}", false, properties, body, cancellationToken);
-        }, cancellationToken);
+            return await ReplaceDeliveryAsync(reservationId, async () =>
+            {
+                await using var channel = await OpenChannelAsync(cancellationToken, confirmed: true);
+                await EnsureTopologyAsync(channel, message.Queue, cancellationToken);
+                var body = Encoding.UTF8.GetBytes(QueueEnvelopeJson.Serialize(message));
+                var properties = new BasicProperties { DeliveryMode = DeliveryModes.Persistent };
+                await channel.BasicPublishAsync("", $"netqueue.failed.{message.Queue}", false, properties, body, cancellationToken);
+            }, cancellationToken);
+        }
+        finally { message.ReservationId = reservationId; }
+    }
 
     /// <inheritdoc />
     public async Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)

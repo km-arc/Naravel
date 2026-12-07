@@ -17,12 +17,12 @@ Redis cache and distributed-lock providers for Naravel.Cache.
 ## What you get
 
 - **One cache for every instance.** Name `"Driver": "redis"` in a store, and all instances read and write the same keys.
-- **Distributed locks.** Acquisition is an atomic `SET NX`, and release compares the token before it deletes. `RefreshAsync` extends a lease only while the token still owns it, and `ForceReleaseAsync` clears a stuck lock.
+- **Fenced distributed lock leases.** Under the configured prefix, the lease is a Redis hash with `owner` and `fence` fields at `lock:v2:{<sha256-name>}:lease`; a separate `lock:v2:{<sha256-name>}:fence` counter has no TTL. The shared hash tag keeps both keys in one Redis Cluster slot. Lua scripts acquire (including same-owner idempotent reacquisition), renew and release only for the matching owner.
 - **Flush stays inside the store.** `FlushAsync` removes only the keys under the store's `Prefix`, a scope flush removes only that scope, and the keys of locks are never removed. A flush throws, removing nothing, when a primary is not connected.
 - **Counters in one step.** `IncrementAsync` with a TTL sets the first expiry in the same Lua operation.
 - **One connection per server.** The store and its lock borrow the connection that `Naravel.Redis` owns, and equal connection strings share one.
 
-**Lease-loss limitation:** cancellation is cooperative, not fencing. `CacheLockLease` asks work to stop through `LostToken`, but work that ignores the token or is stuck in a non-cancellable operation may continue after expiry and overlap another holder. No fencing token is provided or enforced at the protected resource; correctness-sensitive resources must reject stale writes themselves. The owner approved AV-002 Option A for 0.3.0: this limitation does not block the tag and is highlighted in the [release notes](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md). Resource-side fencing (AD-002 step 5) remains deferred post-0.3.0.
+**Fencing limitation:** lease-loss cancellation is cooperative. A protected resource must atomically reject tokens not greater than its last accepted token. Redis replication is asynchronous, so failover can move the counter backwards; use a database sequence for hard monotonicity. Dynamic lock names grow the no-TTL counter key set, so keep names bounded or define a cleanup procedure.
 
 ## Quick start
 
@@ -40,7 +40,7 @@ Inject `ICacheStore` as usual; it now reads and writes Redis. When other Naravel
 
 | Package | Adds |
 |---|---|
-| [`Naravel.Cache`](https://www.nuget.org/packages/Naravel.Cache) | Named stores, tags, scopes and locks that this provider backs |
+| [`Naravel.Cache`](https://www.nuget.org/packages/Naravel.Cache) | Named stores, tags, scopes and fenced lock leases that this provider backs |
 | [`Naravel.Redis`](https://www.nuget.org/packages/Naravel.Redis) | Named, shared Redis connections that the store borrows |
 
 ## Learn more

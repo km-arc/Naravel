@@ -54,24 +54,26 @@ public sealed class RedisProviderTests
     }
 
     [Fact]
-    public async Task Redis_lock_uses_atomic_token_checked_release_script()
+    public async Task Redis_lock_acquires_a_fence_and_uses_atomic_owner_checked_release()
     {
         var mux = DispatchProxy.Create<IConnectionMultiplexer, CacheProviderDispatchProxy>();
         var database = DispatchProxy.Create<IDatabase, RedisDatabaseProxy>();
         var multiplexer = (CacheProviderDispatchProxy)(object)mux;
         multiplexer.NextResult = database;
         var proxy = (RedisDatabaseProxy)(object)database;
-        proxy.ScriptResult = 1L;
+        proxy.ScriptResult = 7L;
         using var cacheLock = new RedisLock(mux, "tests");
 
         var acquired = await cacheLock.AcquireAsync("order", TimeSpan.FromSeconds(5));
         acquired.Should().NotBeNull();
-        (await cacheLock.ReleaseAsync("order", acquired!)).Should().BeTrue();
-        proxy.LastScript.Should().Contain("redis.call('get', KEYS[1]) == ARGV[1]");
+        acquired!.FencingToken.Should().Be(7);
+        proxy.ScriptResult = 1L;
+        await acquired.DisposeAsync();
+        proxy.LastScript.Should().Contain("redis.call('hget', KEYS[1], 'owner') == ARGV[1]");
     }
 
     [Fact]
-    public async Task Redis_lock_refresh_uses_a_token_checked_expiry_script_and_reports_a_lock_that_was_lost()
+    public async Task Redis_lock_renew_uses_an_owner_checked_expiry_script_and_reports_a_lock_that_was_lost()
     {
         var mux = DispatchProxy.Create<IConnectionMultiplexer, CacheProviderDispatchProxy>();
         var database = DispatchProxy.Create<IDatabase, RedisDatabaseProxy>();
@@ -80,24 +82,26 @@ public sealed class RedisProviderTests
         using var cacheLock = new RedisLock(mux, "tests");
 
         proxy.ScriptResult = 1L;
-        (await cacheLock.RefreshAsync("order", "token", TimeSpan.FromSeconds(5))).Should().BeTrue();
-        proxy.LastScript.Should().Contain("redis.call('get', KEYS[1]) == ARGV[1]").And.Contain("pexpire");
+        (await cacheLock.RenewAsync("order", "token", TimeSpan.FromSeconds(5))).Should().BeTrue();
+        proxy.LastScript.Should().Contain("redis.call('hget', KEYS[1], 'owner') == ARGV[1]").And.Contain("pexpire");
 
         proxy.ScriptResult = 0L;
-        (await cacheLock.RefreshAsync("order", "token", TimeSpan.FromSeconds(5))).Should().BeFalse();
+        (await cacheLock.RenewAsync("order", "token", TimeSpan.FromSeconds(5))).Should().BeFalse();
     }
 
     [Fact]
-    public void The_redis_lock_has_both_lock_capabilities()
+    public void The_redis_lock_supports_shared_fenced_leases()
     {
-        typeof(RedisLock).Should().Implement<Naravel.Cache.Abstractions.IRefreshableCacheLock>();
-        typeof(RedisLock).Should().Implement<Naravel.Cache.Abstractions.IForceReleasableCacheLock>();
+        var mux = DispatchProxy.Create<IConnectionMultiplexer, CacheProviderDispatchProxy>();
+        using var cacheLock = new RedisLock(mux, "tests");
+        cacheLock.IsShared.Should().BeTrue();
+        cacheLock.SupportsFencing.Should().BeTrue();
     }
 
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
-    public async Task Redis_lock_refresh_rejects_a_lease_of_zero_or_less_before_any_call(int seconds)
+    public async Task Redis_lock_renew_rejects_a_lease_of_zero_or_less_before_any_call(int seconds)
     {
         var mux = DispatchProxy.Create<IConnectionMultiplexer, CacheProviderDispatchProxy>();
         var database = DispatchProxy.Create<IDatabase, RedisDatabaseProxy>();
@@ -105,7 +109,7 @@ public sealed class RedisProviderTests
         var proxy = (RedisDatabaseProxy)(object)database;
         using var cacheLock = new RedisLock(mux, "tests");
 
-        Func<Task> act = () => cacheLock.RefreshAsync("order", "token", TimeSpan.FromSeconds(seconds));
+        Func<Task> act = () => cacheLock.RenewAsync("order", "token", TimeSpan.FromSeconds(seconds));
 
         await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
         proxy.LastScript.Should().BeNull("an invalid lease is refused before the server is asked");
@@ -180,10 +184,12 @@ public sealed class RedisProviderTests
         var mux = DispatchProxy.Create<IConnectionMultiplexer, CacheProviderDispatchProxy>();
         var lockDatabase = DispatchProxy.Create<IDatabase, RedisDatabaseProxy>();
         ((CacheProviderDispatchProxy)(object)mux).NextResult = lockDatabase;
+        ((RedisDatabaseProxy)(object)lockDatabase).ScriptResult = 1L;
         using var cacheLock = new RedisLock(mux, "app[one]");
         (await cacheLock.AcquireAsync("order", TimeSpan.FromSeconds(5))).Should().NotBeNull();
-        var lockKey = ((RedisDatabaseProxy)(object)lockDatabase).LastKey!;
-        lockKey.Should().Be("app[one]:" + RedisLock.KeyNamespace + "order");
+        var lockKey = cacheLock.GetKeys("order").Lease.ToString();
+        lockKey.Should().StartWith("app[one]:" + RedisLock.KeyNamespace + "v2:{");
+        lockKey.Should().EndWith("}:lease");
 
         var (store, server, database) = FlushFixture();
         using var _ = store;

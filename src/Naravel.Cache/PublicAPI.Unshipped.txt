@@ -1,9 +1,21 @@
 #nullable enable
+Naravel.Cache.Abstractions.ICacheLock.AcquireAsync(string! name, System.TimeSpan ttl, string? ownerToken = null, bool requireFencing = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Naravel.Cache.CacheLockLease?>!
+Naravel.Cache.Abstractions.ICacheLock.ReleaseAsync(string! name, string! ownerToken, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+Naravel.Cache.Abstractions.ICacheLock.RenewAsync(string! name, string! ownerToken, System.TimeSpan ttl, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+Naravel.Cache.Abstractions.ICacheLock.SupportsFencing.get -> bool
 static Naravel.Cache.CacheLockExtensions.BlockAsync(this Naravel.Cache.Abstractions.ICacheLock! cacheLock, string! name, System.TimeSpan ttl, System.TimeSpan wait, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task!>! callback, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken), System.TimeProvider? timeProvider = null) -> System.Threading.Tasks.Task<bool>!
 static Naravel.Cache.CacheLockExtensions.BlockAsync(this Naravel.Cache.Abstractions.ICacheLock! cacheLock, string! name, System.TimeSpan ttl, System.TimeSpan wait, System.Func<System.Threading.Tasks.Task!>! callback, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken), System.TimeProvider? timeProvider = null) -> System.Threading.Tasks.Task<bool>!
 Naravel.Cache.Locks.MemoryLock.MemoryLock(string? prefix = null, System.TimeProvider? timeProvider = null) -> void
+Naravel.Cache.Locks.MemoryLock.AcquireAsync(string! name, System.TimeSpan ttl, string? ownerToken = null, bool requireFencing = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Naravel.Cache.CacheLockLease?>!
+Naravel.Cache.Locks.MemoryLock.ReleaseAsync(string! name, string! ownerToken, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+Naravel.Cache.Locks.MemoryLock.RenewAsync(string! name, string! ownerToken, System.TimeSpan ttl, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+Naravel.Cache.Locks.MemoryLock.SupportsFencing.get -> bool
 Naravel.Cache.RateLimiting.CacheRateLimiter.CacheRateLimiter(Naravel.Cache.CacheManager! cacheManager, Naravel.Cache.LockManager! lockManager, string? storeName = null, System.TimeProvider? timeProvider = null) -> void
 Naravel.Cache.Stores.MemoryCacheStore.MemoryCacheStore(string! name, Microsoft.Extensions.Caching.Memory.IMemoryCache! cache, string? prefix = null, System.TimeProvider? timeProvider = null) -> void
+Naravel.Cache.CacheLockLease.OwnerToken.get -> string!
+Naravel.Cache.CacheLockLease.FencingToken.get -> long?
+Naravel.Cache.CacheLockLease.CancellationToken.get -> System.Threading.CancellationToken
+Naravel.Cache.CacheLockLostException.CacheLockLostException(string! message, System.Exception? innerException = null) -> void
 Naravel.Cache.CacheOptions.MaxTaggedTtl.get -> System.TimeSpan
 Naravel.Cache.CacheOptions.MaxTaggedTtl.set -> void
 Naravel.Cache.Tagging.TaggedCacheStore.TaggedCacheStore(Naravel.Cache.Abstractions.ICacheStore! inner, System.Collections.Generic.IEnumerable<string!>! tags, System.Func<Naravel.Cache.CacheOptions!>! options) -> void

@@ -18,7 +18,6 @@ internal sealed class PresenceHeartbeatService(
         {
             ttl = TimeSpan.FromSeconds(3);
         }
-
         return ttl / 3;
     }
 

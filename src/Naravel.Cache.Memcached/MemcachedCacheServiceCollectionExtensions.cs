@@ -8,14 +8,14 @@ using Naravel.Foundation;
 
 namespace Naravel.Cache.Memcached;
 
-/// <summary>Registration of the Memcached cache-store provider.</summary>
+/// <summary>Registration of the Memcached cache-store provider and its explicitly unsupported lock capability.</summary>
 public static class MemcachedCacheServiceCollectionExtensions
 {
     /// <summary>
     /// Registers configured Memcached stores over one shared server pool.
     /// All Memcached stores must declare the same server list; restart the host to change that list.
     /// </summary>
-    /// <remarks>This provider registers Naravel's <see cref="ICacheStore"/> only; it does not register <c>IDistributedCache</c>.</remarks>
+    /// <remarks>This provider registers Naravel's <see cref="ICacheStore"/> and a lock driver that throws <see cref="NotSupportedException"/> because safe owner-checked release is unavailable; it does not register <c>IDistributedCache</c>.</remarks>
     public static IServiceCollection AddNaravelMemcachedCache(this IServiceCollection services, IConfiguration configuration, string sectionName = "Cache")
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -82,6 +82,7 @@ public static class MemcachedCacheServiceCollectionExtensions
         foreach (var store in memcachedStores)
         {
             var storeSection = store;
+            services.AddNaravelDriver<ICacheLock>(store.Key, _ => new MemcachedLock());
             services.AddNaravelDriver<ICacheStore>(store.Key, provider =>
             {
                 var group = serverGroups.Single(candidate => candidate.Store == storeSection.Key);

@@ -16,6 +16,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Naravel.Cache.Tests" />
+    <InternalsVisibleTo Include="Naravel.Scheduling.Tests" />
   </ItemGroup>
 
   <ItemGroup>

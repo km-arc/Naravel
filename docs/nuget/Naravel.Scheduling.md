@@ -20,7 +20,7 @@ Naravel task scheduling: a fluent, named schedule run by a hosted service, with 
 - **Guards over cache locks.** `WithoutOverlapping()` and `OnOneServer()` run on Naravel.Cache locks.
 - **Time zones.** Times are UTC unless a task calls `InTimeZone(zone)`.
 
-**Lease-loss limitation:** cancellation is cooperative, not fencing. A handler that ignores its cancellation token or is stuck in a non-cancellable operation may continue after expiry and overlap another instance. No fencing token is provided or enforced at the protected resource; correctness-sensitive resources must reject stale writes themselves. The owner approved AV-002 Option A for 0.3.0: this limitation does not block the tag and is highlighted in the [release notes](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md). Resource-side fencing (AD-002 step 5) remains deferred post-0.3.0.
+**Lease-loss limitation:** cancellation is cooperative. A handler that ignores its cancellation token or is stuck in a non-cancellable operation may continue after expiry and overlap another instance. The lock lease exposes a fencing token where supported, but scheduling does not enforce it at the task's protected resource; correctness-sensitive resources must atomically reject stale tokens themselves.
 
 ## Quick start
 
@@ -42,7 +42,7 @@ builder.Services.AddNaravelScheduling(schedule =>
 
 If the host was stopped, the missed minutes are skipped, not replayed; there is no catch-up in this version.
 
-`WithoutOverlapping()` skips a run while the previous one still holds its lock; `SchedulingOptions.OverlapTtl` (one hour) is the longest the lock may be held, and the lock is renewed in short leases while the task runs, so a crash frees it within about a minute (a provider without ownership-checked refresh frees it after the whole time). If the lock is lost the task's `CancellationToken` is cancelled and an error is logged. `OnOneServer()` needs a lock driver that all instances share (Redis or another configured shared lock provider): with the Memory cache driver every instance would run the task, so the host refuses to start.
+`WithoutOverlapping()` skips a run while the previous one still holds its lock; `SchedulingOptions.OverlapTtl` (one hour) is the expiry window after renewal stops, not a maximum task runtime. The lock is renewed in short leases while the task runs, so a crash frees it within about a minute. If the lock is lost the task's `CancellationToken` is cancelled and an error is logged. `OnOneServer()` needs a lock driver that all instances share (Redis or another configured shared lock provider): with the Memory cache driver every instance would run the task, so the host refuses to start.
 
 ## Learn more
 

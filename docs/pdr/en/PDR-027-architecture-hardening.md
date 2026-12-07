@@ -261,18 +261,40 @@ guide.
 The owner authorizes a direct redesign of `ICacheLock`; unlike earlier proposals, this is not an optional-interface
 compatibility path. This is a deliberate 0.4.0 breaking change under OD-09.
 
-1. **AD-021 / QCO-001 — Atomic unique-job ownership:** owner token is `messageId + deliveryAttempt` or a nonce with
-   explicitly documented per-message uniqueness semantics. Lock value, owner token and fencing counter update
-   atomically. Redis uses Lua and hash-tagged keys; Memory uses an internal lock. The unique-job gate removes its
-   separate mutable owner key. If token option B cannot be implemented safely, use backend-atomic Lua/in-memory
-   ownership updates (option A); do not ship a split, racy update.
-2. **AD-002 step 5 — Resource-side fencing:** the lock contract exposes owner token, fencing token and cooperative
+1. **AD-021 / QCO-001 — Atomic unique-job ownership:** generate one opaque owner token when a unique message is
+   dispatched and persist it in `QueuedMessage.UniqueOwnerToken`. Reuse that token across every retry; do not derive it
+   from the delivery attempt and do not add a public lock-transfer API. The per-delivery `ReservationId` is separate
+   and changes on each reservation. Lock value, owner token and fencing counter update atomically. Redis uses Lua and
+   hash-tagged keys; Memory uses an internal lock. The unique-job gate removes its separate mutable owner key.
+2. **Terminal queue operations gate unique-lock release:** first confirm the reservation-aware `TryAckAsync` or
+   `TryFailAsync` for successful, skipped, batch-cancelled and permanently failed jobs; only then release the unique
+   lock with the persisted owner token. A retry or a job released back to the queue keeps the lock and the same owner
+   token. A stale delivery that fails terminal confirmation must not release the lock, invoke failure handlers or leave
+   a failed-job record; it is logged at Debug without payload and counted under the bounded
+   `naravel.queue.outcome{outcome=stale_reservation}` metric. `UniqueUntilProcessing` remains the explicit exception:
+   its key is released when processing starts. A crash after a confirmed terminal queue operation but before lock
+   release can leave the key until its TTL expires; the TTL is the recovery bound.
+3. **AD-002 step 5 — Resource-side fencing:** the lock contract exposes owner token, fencing token and cooperative
    loss cancellation. A protected resource must atomically reject tokens not greater than its last accepted token.
    Redis asynchronous replication/failover can move the fencing counter backwards; state this limitation explicitly
    and recommend a database sequence where hard monotonicity is required. Dynamic lock names can cause permanent
    counter-key growth; document it. Memcached fencing is unsupported and must fail explicitly.
-3. Cooperative cancellation is not fencing for a resource that does not enforce the token. Preserve this caveat in
+4. Cooperative cancellation is not fencing for a resource that does not enforce the token. Preserve this caveat in
    core docs, affected package pages and release notes.
+
+Owner update (2026-12-06): the owner clarified the queue ownership direction during R36.3: retries retain one stable message owner token, while
+reservation identity changes per delivery. This supersedes the earlier `messageId + deliveryAttempt` proposal and the
+idea of transferring ownership. The reason is that retry is the same unique job, whereas a stale worker is fenced by
+its reservation-aware terminal queue operation. This choice is recorded with the owner-approved R36.3 implementation;
+no separate token metadata key or public transfer method is added.
+
+**Concurrency review corrections:** the review found that Redis acknowledgement treated a missing message hash as a
+successful terminal operation when a reservation token was supplied; the script now returns stale/not-confirmed in
+that case. It also found that Kafka advanced its in-memory acknowledgement tracker before the broker commit returned.
+The tracker now proposes the contiguous commit candidate, performs the broker commit, and mutates its acknowledged
+state only after success; a failed commit leaves the reservation retryable. Release/failure paths likewise restore
+their pending reservation when committing the terminal offset fails. Focused regression tests cover a Kafka commit
+failure followed by a later-offset acknowledgement and the Redis missing-message guard.
 
 ## R36.4 — Queue
 

@@ -17,8 +17,8 @@ public sealed class SchedulerRedisOverlapTests
     private static readonly DateTimeOffset Minute = new(2026, 10, 26, 12, 0, 0, TimeSpan.Zero);
     private static readonly TimeSpan Timeout10 = TimeSpan.FromSeconds(10);
 
-    // RedisLock keeps a lock under "<prefix>:lock:<name>"; the scheduler names its overlap lock "schedule:overlap:<task>".
-    private static string LockKey(string prefix) => prefix + ":lock:schedule:overlap:t";
+    private static string LockKey(string prefix)
+        => RedisLock.GetKeys(prefix + ":lock:v2:", "schedule:overlap:t").Lease.ToString();
 
     [ServiceFact("NARAVEL_TEST_REDIS")]
     public async Task Two_instances_over_one_Redis_skip_the_overlap_and_the_running_instance_keeps_the_lock_through_a_renewal()
@@ -28,13 +28,12 @@ public sealed class SchedulerRedisOverlapTests
         var started = NewSignal();
         var release = NewSignal();
         var secondRuns = 0;
-        var clock = new LeaseClock();
 
         using var first = new Instance(redis, prefix, schedule => schedule.Call("t", async (_, _) =>
         {
             started.TrySetResult();
             await release.Task;
-        }).WithoutOverlapping(TimeSpan.FromHours(2)), clock);
+        }).WithoutOverlapping(TimeSpan.FromHours(2)), TimeProvider.System);
         using var second = new Instance(redis, prefix, schedule => schedule.Call("t", (_, _) =>
         {
             Interlocked.Increment(ref secondRuns);
@@ -51,16 +50,21 @@ public sealed class SchedulerRedisOverlapTests
             secondRuns.Should().Be(0, "the first instance still holds the lock");
 
             // The lease is 60 seconds, not the two hours of the overlap time: an instance that crashed would free the key within a minute.
-            await Task.Delay(1500);
             var before = await first.Database.KeyTimeToLiveAsync(LockKey(prefix));
             before.Should().NotBeNull("the lock is held");
             before!.Value.Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(60)).And.BeGreaterThan(TimeSpan.Zero);
 
-            // Pass one renewal period on the lease clock of the first instance, which is still running its task.
-            clock.Advance(TimeSpan.FromSeconds(20));
+            var baselineDropped = await WaitUntilAsync(
+                async () => await first.Database.KeyTimeToLiveAsync(LockKey(prefix)) <= before.Value - TimeSpan.FromSeconds(1),
+                TimeSpan.FromSeconds(10));
+            baselineDropped.Should().BeTrue("the lease TTL is allowed to move down before a renewal");
+
+            before = await first.Database.KeyTimeToLiveAsync(LockKey(prefix));
+            before.Should().NotBeNull();
+
             var renewed = await WaitUntilAsync(
                 async () => await first.Database.KeyTimeToLiveAsync(LockKey(prefix)) > before.Value + TimeSpan.FromMilliseconds(500),
-                Timeout10);
+                TimeSpan.FromSeconds(30));
             renewed.Should().BeTrue("the renewal reached Redis and moved the end of the lease out again, so the lock is held by more than its first acquisition");
 
             await second.Scheduler.RunDueAsync(Minute.AddMinutes(2)).WaitAsync(Timeout10);
@@ -90,7 +94,6 @@ public sealed class SchedulerRedisOverlapTests
         var started = NewSignal();
         var sawCancellation = false;
         var failureHooks = 0;
-        var clock = new LeaseClock();
 
         using var first = new Instance(redis, prefix, schedule => schedule.Call("t", async (_, cancellationToken) =>
         {
@@ -108,18 +111,17 @@ public sealed class SchedulerRedisOverlapTests
         {
             Interlocked.Increment(ref failureHooks);
             return Task.CompletedTask;
-        }), clock);
+        }), TimeProvider.System);
 
         // An operator on another client clears the lock, as for a holder that is believed to have crashed.
         using var operatorClient = new Instance(redis, prefix, _ => { }, TimeProvider.System);
 
         var run = first.Scheduler.RunDueAsync(Minute);
         await started.Task.WaitAsync(Timeout10);
-        (await operatorClient.Locks.ForceReleaseAsync("schedule:overlap:t")).Should().BeTrue();
+        (await operatorClient.Database.KeyDeleteAsync(LockKey(prefix))).Should().BeTrue();
 
         // The next renewal finds that the token no longer owns the lock, so the lease is lost and the task is told to stop.
-        clock.Advance(TimeSpan.FromSeconds(20));
-        await run.WaitAsync(Timeout10);
+        await run.WaitAsync(TimeSpan.FromSeconds(30));
 
         sawCancellation.Should().BeTrue();
         first.Outcomes.Should().Equal("lost");
@@ -181,71 +183,6 @@ public sealed class SchedulerRedisOverlapTests
         {
             Locks.Dispose();
             _multiplexer.Dispose();
-        }
-    }
-
-    // A clock that only moves when the test says so. The lease reads its monotonic timestamp, and its timers fire from Advance.
-    private sealed class LeaseClock : TimeProvider
-    {
-        private readonly object _gate = new();
-        private readonly List<LeaseTimer> _timers = [];
-        private long _ticks;
-
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-
-        public override long GetTimestamp()
-        {
-            lock (_gate) return _ticks;
-        }
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            var timer = new LeaseTimer(this, callback, state);
-            lock (_gate) _timers.Add(timer);
-            timer.Change(dueTime, period);
-            return timer;
-        }
-
-        public void Advance(TimeSpan amount)
-        {
-            List<LeaseTimer> due;
-            lock (_gate)
-            {
-                _ticks += amount.Ticks;
-                due = _timers.Where(timer => timer.IsDue(_ticks)).ToList();
-            }
-
-            foreach (var timer in due) timer.Fire();
-        }
-
-        private sealed class LeaseTimer(LeaseClock owner, TimerCallback callback, object? state) : ITimer
-        {
-            private long? _due;
-
-            public bool Change(TimeSpan dueTime, TimeSpan period)
-            {
-                lock (owner._gate) _due = dueTime == Timeout.InfiniteTimeSpan ? null : owner._ticks + Math.Max(0, dueTime.Ticks);
-                return true;
-            }
-
-            public bool IsDue(long now) => _due is { } due && due <= now;
-
-            public void Fire()
-            {
-                lock (owner._gate) _due = null;
-                callback(state);
-            }
-
-            public void Dispose()
-            {
-                lock (owner._gate) _due = null;
-            }
-
-            public ValueTask DisposeAsync()
-            {
-                Dispose();
-                return ValueTask.CompletedTask;
-            }
         }
     }
 }

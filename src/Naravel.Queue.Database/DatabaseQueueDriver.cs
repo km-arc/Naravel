@@ -97,9 +97,13 @@ public class DatabaseQueueDriver<[DynamicallyAccessedMembers(DynamicallyAccessed
 
     /// <inheritdoc />
     public async Task AckAsync(QueuedMessage message, CancellationToken cancellationToken = default)
+        => await TryAckAsync(message, cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<bool> TryAckAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
-        await Owned(db, message).ExecuteDeleteAsync(cancellationToken);
+        return await Owned(db, message).ExecuteDeleteAsync(cancellationToken) > 0;
     }
 
     /// <inheritdoc />
@@ -166,6 +170,7 @@ public class DatabaseQueueDriver<[DynamicallyAccessedMembers(DynamicallyAccessed
         AvailableAt = r.AvailableAt,
         ReservedAt = r.ReservedAt,
         ReservationId = r.ReservationId,
+        UniqueOwnerToken = r.UniqueOwnerToken,
         Error = r.Error,
         ChainedJobPayload = r.ChainedJobPayload,
         BatchId = r.BatchId,

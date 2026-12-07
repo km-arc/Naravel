@@ -1,11 +1,10 @@
+using System.Diagnostics;
 using Naravel.Cache.Redis;
 using Naravel.Testing;
 using StackExchange.Redis;
 
 namespace Naravel.Cache.Tests;
 
-// Refresh and force release of the Redis lock against a real server (CI "Provider integration tests" job; skipped unless NARAVEL_TEST_REDIS is set).
-// The scenarios mirror the Memory lock tests in CacheLockTests, with larger time margins because every call is a network round trip.
 public sealed class RedisLockCapabilityServerTests
 {
     private static async Task WithLockAsync(Func<RedisLock, Task> scenario)
@@ -16,97 +15,95 @@ public sealed class RedisLockCapabilityServerTests
     }
 
     [ServiceFact("NARAVEL_TEST_REDIS")]
-    public Task Refresh_keeps_a_lock_past_its_first_lease_for_the_owner() => WithLockAsync(async locks =>
+    public Task Same_owner_reacquire_keeps_the_fence_and_different_owner_is_rejected() => WithLockAsync(async locks =>
     {
-        var token = await locks.AcquireAsync("job", TimeSpan.FromMilliseconds(1000));
+        var first = (await locks.AcquireAsync("job", TimeSpan.FromSeconds(30), "owner-1"))!;
+        var repeated = (await locks.AcquireAsync("job", TimeSpan.FromSeconds(30), "owner-1"))!;
+        var different = await locks.AcquireAsync("job", TimeSpan.FromSeconds(30), "owner-2");
 
-        (await locks.RefreshAsync("job", token!, TimeSpan.FromSeconds(30))).Should().BeTrue();
-        await Task.Delay(1400);
-
-        (await locks.AcquireAsync("job", TimeSpan.FromSeconds(30))).Should().BeNull("the refresh moved the end of the lease past the first one");
-        (await locks.ReleaseAsync("job", token!)).Should().BeTrue();
+        repeated.FencingToken.Should().Be(first.FencingToken);
+        repeated.OwnerToken.Should().Be(first.OwnerToken);
+        different.Should().BeNull();
+        await first.DisposeAsync();
+        await repeated.DisposeAsync();
     });
 
     [ServiceFact("NARAVEL_TEST_REDIS")]
-    public Task Refresh_by_a_caller_that_is_not_the_owner_changes_nothing() => WithLockAsync(async locks =>
+    public Task Fencing_token_increases_after_release() => WithLockAsync(async locks =>
     {
-        await locks.AcquireAsync("job", TimeSpan.FromMilliseconds(300));
+        var first = (await locks.AcquireAsync("job", TimeSpan.FromSeconds(30)))!;
+        var firstFence = first.FencingToken;
+        await first.DisposeAsync();
 
-        (await locks.RefreshAsync("job", "not-owner", TimeSpan.FromSeconds(30))).Should().BeFalse();
-        await Task.Delay(700);
-
-        (await locks.AcquireAsync("job", TimeSpan.FromSeconds(30))).Should().NotBeNull("the lease of the real owner ended on schedule");
+        var second = (await locks.AcquireAsync("job", TimeSpan.FromSeconds(30)))!;
+        second.FencingToken!.Value.Should().BeGreaterThan(firstFence!.Value);
+        await second.DisposeAsync();
     });
 
     [ServiceFact("NARAVEL_TEST_REDIS")]
-    public Task Refresh_sets_the_lease_to_the_new_value_and_does_not_add_to_it() => WithLockAsync(async locks =>
+    public Task Automatic_renewal_keeps_the_lock_past_the_original_ttl() => WithLockAsync(async locks =>
     {
-        var token = await locks.AcquireAsync("job", TimeSpan.FromSeconds(30));
+        var lease = (await locks.AcquireAsync("job", TimeSpan.FromSeconds(1)))!;
+        var elapsed = Stopwatch.StartNew();
+        while (elapsed.Elapsed < TimeSpan.FromMilliseconds(1300))
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(25));
+        }
 
-        (await locks.RefreshAsync("job", token!, TimeSpan.FromMilliseconds(300))).Should().BeTrue();
-        await Task.Delay(700);
-
-        (await locks.AcquireAsync("job", TimeSpan.FromSeconds(30))).Should().NotBeNull("a lease of 30 seconds plus 300 milliseconds would still be held");
+        var other = await locks.AcquireAsync("job", TimeSpan.FromSeconds(10), "other-owner");
+        other.Should().BeNull("the lease is renewed beyond its original one-second TTL");
+        await lease.DisposeAsync();
     });
 
     [ServiceFact("NARAVEL_TEST_REDIS")]
-    public Task A_lease_that_ended_is_not_revived_even_when_nobody_took_the_lock() => WithLockAsync(async locks =>
+    public Task Old_owner_cannot_renew_or_release_the_replacement_lease() => WithLockAsync(async locks =>
     {
-        var token = await locks.AcquireAsync("job", TimeSpan.FromMilliseconds(100));
-        await Task.Delay(500);
+        var stale = (await locks.AcquireAsync("job", TimeSpan.FromMilliseconds(150), "stale"))!;
+        await stale.StopRenewingWithoutReleaseAsync();
+        await WaitUntilAsync(() => locks.AcquireAsync("job", TimeSpan.FromSeconds(30), "current"));
+        var current = (await locks.AcquireAsync("job", TimeSpan.FromSeconds(30), "current"))!;
 
-        (await locks.RefreshAsync("job", token!, TimeSpan.FromSeconds(30))).Should().BeFalse();
-        (await locks.AcquireAsync("job", TimeSpan.FromSeconds(30))).Should().NotBeNull();
+        (await locks.RenewAsync("job", stale.OwnerToken, TimeSpan.FromSeconds(30))).Should().BeFalse();
+        (await locks.ReleaseAsync("job", stale.OwnerToken)).Should().BeFalse();
+        (await locks.AcquireAsync("job", TimeSpan.FromSeconds(30), "third")).Should().BeNull();
+        await current.DisposeAsync();
     });
 
-    [ServiceFact("NARAVEL_TEST_REDIS")]
-    public Task A_holder_whose_lease_ended_cannot_refresh_or_release_the_lock_that_another_holder_took() => WithLockAsync(async locks =>
+    [Fact]
+    public void Redis_lock_and_counter_share_one_hash_tag()
     {
-        var first = await locks.AcquireAsync("job", TimeSpan.FromMilliseconds(100));
-        await Task.Delay(500);
-        var second = await locks.AcquireAsync("job", TimeSpan.FromSeconds(30));
-        second.Should().NotBeNull();
+        var (lease, counter) = RedisLock.GetKeys("key-layout:lock:v2:", "customer:42");
+        var leaseTag = HashTag(lease.ToString());
+        var counterTag = HashTag(counter.ToString());
 
-        (await locks.RefreshAsync("job", first!, TimeSpan.FromSeconds(30))).Should().BeFalse();
-        (await locks.ReleaseAsync("job", first!)).Should().BeFalse();
-        (await locks.RefreshAsync("job", second!, TimeSpan.FromSeconds(30))).Should().BeTrue();
-        (await locks.ReleaseAsync("job", second!)).Should().BeTrue();
-    });
+        leaseTag.Should().NotBeNullOrWhiteSpace();
+        counterTag.Should().Be(leaseTag);
+        lease.ToString().Should().EndWith(":lease");
+        counter.ToString().Should().EndWith(":fence");
+    }
 
-    [ServiceFact("NARAVEL_TEST_REDIS")]
-    public Task A_refresh_of_less_than_a_millisecond_is_rounded_up_and_does_not_make_the_lock_permanent() => WithLockAsync(async locks =>
+    private static string? HashTag(string key)
     {
-        var token = await locks.AcquireAsync("job", TimeSpan.FromSeconds(30));
+        var start = key.IndexOf('{');
+        var end = key.IndexOf('}', start + 1);
+        return start >= 0 && end > start + 1 ? key[(start + 1)..end] : null;
+    }
 
-        // PEXPIRE with zero would delete the key, and a fraction would be truncated to zero by a plain cast. The lease must end, not vanish early or last forever.
-        (await locks.RefreshAsync("job", token!, TimeSpan.FromTicks(1))).Should().BeTrue();
-        await Task.Delay(300);
-
-        (await locks.AcquireAsync("job", TimeSpan.FromSeconds(30))).Should().NotBeNull();
-    });
-
-    [ServiceFact("NARAVEL_TEST_REDIS")]
-    public Task Force_release_frees_the_name_and_the_previous_token_loses_it() => WithLockAsync(async locks =>
+    private static async Task WaitUntilAsync(Func<Task<Naravel.Cache.CacheLockLease?>> acquire)
     {
-        var first = await locks.AcquireAsync("job", TimeSpan.FromSeconds(30));
+        var timeout = Stopwatch.StartNew();
+        while (timeout.Elapsed < TimeSpan.FromSeconds(5))
+        {
+            var lease = await acquire();
+            if (lease is not null)
+            {
+                await lease.DisposeAsync();
+                return;
+            }
 
-        (await locks.ForceReleaseAsync("job")).Should().BeTrue();
-        var second = await locks.AcquireAsync("job", TimeSpan.FromSeconds(30));
+            await Task.Delay(TimeSpan.FromMilliseconds(25));
+        }
 
-        second.Should().NotBeNull();
-        (await locks.ReleaseAsync("job", first!)).Should().BeFalse();
-        (await locks.RefreshAsync("job", first!, TimeSpan.FromSeconds(30))).Should().BeFalse();
-        (await locks.AcquireAsync("job", TimeSpan.FromSeconds(30))).Should().BeNull("the second holder still owns the lock");
-        (await locks.ReleaseAsync("job", second!)).Should().BeTrue();
-    });
-
-    [ServiceFact("NARAVEL_TEST_REDIS")]
-    public Task Force_release_reports_false_when_there_is_no_lock_or_its_lease_ended() => WithLockAsync(async locks =>
-    {
-        (await locks.ForceReleaseAsync("never-held")).Should().BeFalse();
-
-        await locks.AcquireAsync("expired", TimeSpan.FromMilliseconds(100));
-        await Task.Delay(500);
-        (await locks.ForceReleaseAsync("expired")).Should().BeFalse();
-    });
+        throw new TimeoutException("The Redis lock did not expire within the test timeout.");
+    }
 }

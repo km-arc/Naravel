@@ -165,9 +165,9 @@ public class HostingTests
         await hosted.StopAsync(CancellationToken.None).WithTimeout();
 
         sawCancellation.Should().Be(1, "host shutdown is passed to the running handler");
-        var token = await cacheLock.AcquireAsync("schedule:overlap:slow", TimeSpan.FromSeconds(5));
-        token.Should().NotBeNull("StopAsync waits for the task to finish and its overlap lease to release");
-        (await cacheLock.ReleaseAsync("schedule:overlap:slow", token!)).Should().BeTrue();
+        var lease = await cacheLock.AcquireAsync("schedule:overlap:slow", TimeSpan.FromSeconds(5));
+        lease.Should().NotBeNull("StopAsync waits for the task to finish and its overlap lease to release");
+        await lease!.DisposeAsync();
     }
 
     [Fact]
