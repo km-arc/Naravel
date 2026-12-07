@@ -13,6 +13,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 - **Cache lock contract:** replace `ICacheLock` acquisition with `AcquireAsync(name, ttl, ownerToken = null, requireFencing = false, ct)` returning an auto-renewing `CacheLockLease`; the old optional refresh/force-release interfaces and `CacheLockLeaseOptions` are removed. The lease exposes `OwnerToken`, `long? FencingToken` and a cooperative `CancellationToken`. Redis lock keys use a v2 hash format; old and new nodes do not share locks during a rolling upgrade. Drain old nodes or accept brief overlap.
 - **Unique-job ownership and queue completion:** remove the second owner-metadata key; persist one opaque `UniqueOwnerToken` in each unique message and retain it across retries. Database queue users must add nullable `UniqueOwnerToken` and `ReservationId` columns. Built-in drivers now report whether `TryAckAsync` / `TryFailAsync` completed for the current delivery; stale terminal operations cannot release unique-job locks. Custom drivers must implement delivery-aware completion and preserve the owner token across retries.
 - **Queue sizes:** custom `IQueueDriver` implementations must add `GetSizesAsync`, which returns ready, delayed, and nullable reserved counts. `SizeAsync` now means ready plus delayed work and excludes reserved messages. Kafka retains its unavailable `-1` result; RabbitMQ reports approximate, non-atomic ready and delay queue counts.
+- **Transactional Database enqueue:** replace `AddTransactionalEnqueue()` with `AddNaravelDatabaseEnqueuer(storeName?)` and bind `DatabaseJobEnqueuer` to the configured Database store. The old one-argument constructor is replaced by `DatabaseJobEnqueuer(IJobMessageFactory, storeName)`. Without a name, the configured default must be the sole Database store; multiple stores require an explicit name. The chosen store is persisted for chain and retry routing, and conflicting job or dispatch connection overrides throw.
 
 ### Changed
 
@@ -31,7 +32,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 
 ### Planned for 0.4.0 — not implemented or released
 
-- **Queue batches and Database enqueue:** add durable partial-batch reconciliation with `PartialBatchDispatchException` and `ReconcileAsync(batchId)`. Bind transactional enqueue to the configured Database store under `NaravelQueue:Stores`; remove competing connection override/default inference and add named-store registration.
+- **Queue batches:** add durable partial-batch reconciliation with `PartialBatchDispatchException` and `ReconcileAsync(batchId)`.
 
 ## [0.3.0] - 2026-12-01
 

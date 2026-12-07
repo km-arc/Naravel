@@ -331,7 +331,11 @@ failure followed by a later-offset acknowledgement and the Redis missing-message
 2. **AD-015 — Database connection binding:** the connection name comes only from the Database store configuration
    under `NaravelQueue:Stores`; remove separate connection override/default-store behavior. Add
    `AddNaravelDatabaseEnqueuer(storeName)`. The no-argument registration uses the default only when it is a Database
-   store, otherwise fails fast. Multiple Database stores require an explicit name.
+   store, otherwise fails fast. Multiple Database stores require an explicit name. Registration resolves and validates
+   the selected store at host startup; a missing or non-Database explicit name fails there. The bound store name is
+   written to every transactional envelope, while a conflicting `Job.Connection` or dispatch `OnConnection` is
+   rejected. The former one-argument `DatabaseJobEnqueuer` constructor and `AddTransactionalEnqueue()` registration
+   are removed without compatibility shims.
 3. **FILE-005 — Atomic File queue writes and quarantine:** producer writes use a same-volume temporary file followed
    by `File.Move` before quarantine is added. Then move corrupt/null pending or reserved files into
    `{queue}/quarantine/` with collision-safe names, safe warnings, a metric, configured size/retention, and operator

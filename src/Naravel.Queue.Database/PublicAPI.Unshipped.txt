@@ -1,5 +1,7 @@
 #nullable enable
 Naravel.Queue.Database.DatabaseFailedJobStore<TContext>.DatabaseFailedJobStore(Microsoft.EntityFrameworkCore.IDbContextFactory<TContext!>! contextFactory, System.TimeProvider? timeProvider = null) -> void
+Naravel.Queue.Database.DatabaseJobEnqueuer.DatabaseJobEnqueuer(Naravel.Queue.Dispatch.IJobMessageFactory! factory, string! storeName) -> void
+static Naravel.Queue.Database.ServiceCollectionExtensions.AddNaravelDatabaseEnqueuer(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string? storeName = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 Naravel.Queue.Database.DatabaseQueueDriver<TContext>.TryAckAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
 Naravel.Queue.Database.DatabaseQueueDriver<TContext>.DatabaseQueueDriver(Microsoft.EntityFrameworkCore.IDbContextFactory<TContext!>! contextFactory, System.TimeSpan? visibilityTimeout = null, System.TimeProvider? timeProvider = null) -> void
 Naravel.Queue.Database.DatabaseQueueDriver<TContext>.GetSizesAsync(string! queue, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Naravel.Queue.Drivers.QueueSizes!>!

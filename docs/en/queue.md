@@ -520,14 +520,15 @@ continue running.
 `IJobDispatcher.DispatchAsync` pushes immediately, so a job is **not** part of your database transaction: if the process dies after the commit and before the dispatch, the job is lost; if you dispatch first and the transaction rolls back, the job runs for data that does not exist. With the Database queue you can close both gaps (PDR-023): add the job to your own `DbContext` and let one `SaveChanges` commit both.
 
 ```csharp
-services.AddTransactionalEnqueue();                       // Naravel.Queue.Database
+services.AddNaravelDatabaseEnqueuer();                    // Naravel.Queue.Database
+// Or services.AddNaravelDatabaseEnqueuer("orders-db") when multiple Database stores are configured.
 
 db.Orders.Add(order);
 enqueuer.Enqueue(db, new SendReceiptJob(order.Id));       // tracked only; nothing is sent yet
 await db.SaveChangesAsync();                              // the order and the job commit together, or neither
 ```
 
-The context must map the jobs table (`ConfigureQueueJobs`). The same holds inside an explicit transaction or the EF adapter's shared connection. The existing database worker is the relay. Limits: `IUniqueJob` is rejected (its gate is in the cache), chains and batches are not supported, `Connection` is ignored (a worker must consume the `database` connection), and delivery is still at-least-once, so keep jobs idempotent as below. For Redis, Kafka and RabbitMQ there is no outbox yet: dispatch after the commit and accept the documented gap.
+The context must map the jobs table (`ConfigureQueueJobs`). The same holds inside an explicit transaction or the EF adapter's shared connection. The existing database worker is the relay. `AddNaravelDatabaseEnqueuer()` binds to the configured default only when that store is the sole configured Database store; otherwise pass its name explicitly. The selected store is persisted in the job envelope so chain continuations and failed-job retries stay on the same backend. A `Job.Connection` or `DispatchOptions.OnConnection` that names a different store throws `InvalidOperationException`. Store selection is validated when the host starts. Limits: `IUniqueJob` is rejected (its gate is in the cache), chains and batches are not supported, and delivery is still at-least-once, so keep jobs idempotent as below. For Redis, Kafka and RabbitMQ there is no outbox yet: dispatch after the commit and accept the documented gap.
 
 ### Idempotent jobs
 

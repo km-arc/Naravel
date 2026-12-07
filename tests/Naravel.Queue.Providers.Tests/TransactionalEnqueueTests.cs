@@ -1,10 +1,13 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Naravel.Queue.Database;
 using Naravel.Queue.Dispatch;
 using Naravel.Queue.Drivers;
+using Naravel.Queue.Extensions;
 using Naravel.Queue.Jobs;
 
 namespace Naravel.Queue.Providers.Tests;
@@ -14,7 +17,7 @@ public sealed class TransactionalEnqueueTests : IDisposable
 {
     private readonly string _path = Path.Combine(Path.GetTempPath(), "naravel-outbox-" + Guid.NewGuid().ToString("N") + ".db");
     private readonly DbContextOptions<SqliteQueueContext> _options;
-    private readonly DatabaseJobEnqueuer _enqueuer = new(new StubFactory());
+    private readonly DatabaseJobEnqueuer _enqueuer = new(new StubFactory(), "database");
 
     public TransactionalEnqueueTests() =>
         _options = new DbContextOptionsBuilder<SqliteQueueContext>().UseSqlite($"Data Source={_path}").Options;
@@ -44,17 +47,25 @@ public sealed class TransactionalEnqueueTests : IDisposable
         public Task HandleAsync(JobContext context, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
+    private sealed class ConnectedJob(string connection) : Job
+    {
+        public override string? Connection => connection;
+        public override Task HandleAsync(JobContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
     private sealed class StubFactory : IJobMessageFactory
     {
         public QueuedMessage CreateMessage(IJob job, Action<DispatchOptions>? configure = null)
         {
             var options = new DispatchOptions();
+            if (job is Job baseJob && baseJob.Connection is not null)
+                options.OnConnection(baseJob.Connection);
             configure?.Invoke(options);
             return new QueuedMessage
             {
                 JobType = job.GetType().Name,
                 Payload = "{}",
-                Connection = "database",
+                Connection = options.Connection ?? "redis",
                 Queue = options.Queue ?? "default",
                 MaxAttempts = options.MaxAttempts ?? 3,
                 AvailableAt = options.At ?? DateTimeOffset.UtcNow + (options.Delay ?? TimeSpan.Zero),
@@ -147,13 +158,122 @@ public sealed class TransactionalEnqueueTests : IDisposable
     }
 
     [Fact]
+    public async Task Enqueue_persists_the_bound_store_and_rejects_connection_overrides()
+    {
+        await using var db = await OpenAsync();
+
+        _enqueuer.Enqueue(db, new PlainJob());
+        db.Set<JobRecord>().Local.Single().Connection.Should().Be("database");
+        db.ChangeTracker.Clear();
+
+        var optionOverride = () => _enqueuer.Enqueue(db, new PlainJob(), options => options.OnConnection("redis"));
+        optionOverride.Should().Throw<InvalidOperationException>().WithMessage("*bound to Database store*");
+        db.ChangeTracker.Entries().Should().BeEmpty();
+
+        var jobOverride = () => _enqueuer.Enqueue(db, new ConnectedJob("redis"));
+        jobOverride.Should().Throw<InvalidOperationException>().WithMessage("*bound to Database store*");
+        db.ChangeTracker.Entries().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Default_database_store_is_selected_and_persisted_from_configuration()
+    {
+        using var provider = CreateEnqueuerProvider(
+            defaultStore: "db",
+            stores: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["db"] = "database",
+                ["redis"] = "redis"
+            });
+        await StartRegisteredServicesAsync(provider);
+        await using var db = await OpenAsync();
+
+        provider.GetRequiredService<DatabaseJobEnqueuer>().Enqueue(db, new PlainJob());
+
+        db.Set<JobRecord>().Local.Single().Connection.Should().Be("db");
+    }
+
+    [Fact]
+    public async Task Explicit_store_is_selected_when_multiple_database_stores_exist()
+    {
+        using var provider = CreateEnqueuerProvider(
+            defaultStore: "memory",
+            stores: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["memory"] = "memory",
+                ["primary"] = "database",
+                ["archive"] = "database"
+            },
+            selectedStore: "archive");
+        await StartRegisteredServicesAsync(provider);
+        await using var db = await OpenAsync();
+
+        provider.GetRequiredService<DatabaseJobEnqueuer>().Enqueue(db, new PlainJob());
+
+        db.Set<JobRecord>().Local.Single().Connection.Should().Be("archive");
+    }
+
+    [Fact]
+    public async Task Several_database_stores_require_an_explicit_name_at_startup()
+    {
+        using var provider = CreateEnqueuerProvider(
+            defaultStore: "primary",
+            stores: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["primary"] = "database",
+                ["archive"] = "database"
+            });
+
+        Func<Task> start = () => StartRegisteredServicesAsync(provider);
+
+        await start.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*Several Database queue stores*pass the intended store name*");
+    }
+
+    [Fact]
+    public async Task A_non_database_default_fails_at_startup_without_an_explicit_name()
+    {
+        using var provider = CreateEnqueuerProvider(
+            defaultStore: "memory",
+            stores: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["memory"] = "memory",
+                ["db"] = "database"
+            });
+
+        Func<Task> start = () => StartRegisteredServicesAsync(provider);
+
+        await start.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*default queue store is not a configured Database store*");
+    }
+
+    [Theory]
+    [InlineData("missing", "not configured")]
+    [InlineData("memory", "not a Database store")]
+    public async Task Missing_or_non_database_explicit_store_fails_at_startup(string selectedStore, string message)
+    {
+        using var provider = CreateEnqueuerProvider(
+            defaultStore: "memory",
+            stores: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["memory"] = "memory",
+                ["db"] = "database"
+            },
+            selectedStore: selectedStore);
+
+        Func<Task> start = () => StartRegisteredServicesAsync(provider);
+
+        await start.Should().ThrowAsync<InvalidOperationException>().WithMessage($"*{message}*");
+    }
+
+    [Fact]
     public void Null_arguments_are_rejected()
     {
         using var db = new SqliteQueueContext(_options);
 
         ((Action)(() => _enqueuer.Enqueue(null!, new PlainJob()))).Should().Throw<ArgumentNullException>();
         ((Action)(() => _enqueuer.Enqueue(db, null!))).Should().Throw<ArgumentNullException>();
-        ((Action)(() => new DatabaseJobEnqueuer(null!))).Should().Throw<ArgumentNullException>();
+        ((Action)(() => new DatabaseJobEnqueuer(null!, "database"))).Should().Throw<ArgumentNullException>();
     }
 
     private sealed class UnmappedContext(DbContextOptions<UnmappedContext> options) : DbContext(options);
@@ -166,5 +286,30 @@ public sealed class TransactionalEnqueueTests : IDisposable
         var act = () => _enqueuer.Enqueue(db, new PlainJob());
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*ConfigureQueueJobs*");
+    }
+
+    private static ServiceProvider CreateEnqueuerProvider(
+        string defaultStore,
+        IReadOnlyDictionary<string, string> stores,
+        string? selectedStore = null)
+    {
+        var settings = new Dictionary<string, string?>
+        {
+            ["NaravelQueue:Default"] = defaultStore
+        };
+        foreach (var (name, driver) in stores)
+            settings[$"NaravelQueue:Stores:{name}:Driver"] = driver;
+
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        var services = new ServiceCollection();
+        services.AddQueue(configuration);
+        services.AddNaravelDatabaseEnqueuer(selectedStore);
+        return services.BuildServiceProvider();
+    }
+
+    private static async Task StartRegisteredServicesAsync(IServiceProvider provider)
+    {
+        foreach (var hostedService in provider.GetServices<IHostedService>())
+            await hostedService.StartAsync(CancellationToken.None);
     }
 }
