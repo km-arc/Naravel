@@ -27,12 +27,12 @@ public sealed class PresenceHeartbeatTests
 
         using var startTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await heartbeat.StartAsync(startTimeout.Token);
-        var firstTimer = await clock.WaitForTimerAsync(0);
+        var firstTimer = await clock.WaitForTimerAsync(1); // index 0 belongs to the lock lease used by JoinAsync
         firstTimer.DueTime.Should().Be(TimeSpan.FromSeconds(30));
 
         options.Update(new BroadcastingOptions { PresenceEntryTtl = TimeSpan.FromSeconds(9) });
 
-        var secondTimer = await clock.WaitForTimerAsync(1);
+        var secondTimer = await clock.WaitForTimerAsync(2);
         firstTimer.Disposed.Should().BeTrue("the old 30s timer is disposed immediately instead of waiting for a full cycle");
         secondTimer.DueTime.Should().Be(TimeSpan.FromSeconds(3));
 
