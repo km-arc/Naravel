@@ -2,7 +2,6 @@ using System.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Naravel.Cache;
-using Naravel.Cache.Memcached;
 using Naravel.Cache.RateLimiting;
 using Naravel.Cache.Redis;
 using Naravel.Testing;
@@ -10,13 +9,11 @@ using Naravel.Testing;
 namespace Naravel.Cache.Tests;
 
 /// <summary>
-/// The rate limiter against real Redis and Memcached servers (CI "services" job; skipped unless NARAVEL_TEST_REDIS / NARAVEL_TEST_MEMCACHED is set).
+/// The cache-backed rate limiter against a real Redis server (CI "services" job; skipped unless NARAVEL_TEST_REDIS is set).
 /// Two independent service providers sharing one backend stand for two replicas of an application: they must share one limit.
 /// </summary>
 public abstract class RateLimiterServerTests
 {
-    private const string Driver_Redis = "redis";
-
     protected abstract string Driver { get; }
     protected abstract string EnvironmentVariable { get; }
 
@@ -29,29 +26,15 @@ public abstract class RateLimiterServerTests
             ["Cache:AppPrefix"] = prefix,
             ["Cache:Stores:shared:Driver"] = Driver,
             ["Cache:Stores:shared:Prefix"] = "rl",
-            [Driver == Driver_Redis ? "Cache:Stores:shared:ConnectionString" : "Cache:Stores:shared:Servers"] = endpoint,
+            ["Cache:Stores:shared:ConnectionString"] = endpoint,
         };
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         var host = await CacheProviderTestHost.StartAsync(services =>
         {
             var cache = services.AddNaravelCache(configuration);
-            if (Driver == Driver_Redis) cache.AddNaravelRedisCache(configuration);
-            else cache.AddNaravelMemcachedCache(configuration);
+            cache.AddNaravelRedisCache(configuration);
             cache.AddNaravelRateLimiter("shared");
         });
-        if (Driver != Driver_Redis)
-        {
-            try
-            {
-                await host.WaitForMemcachedNodesAsync();
-            }
-            catch
-            {
-                await host.DisposeAsync();
-                throw;
-            }
-        }
-
         return host;
     }
 
@@ -165,41 +148,4 @@ public sealed class RedisRateLimiterServerTests : RateLimiterServerTests
 
     [ServiceFact("NARAVEL_TEST_REDIS")]
     public Task Isolation() => Subjects_and_limiters_are_isolated_on_the_server();
-}
-
-public sealed class MemcachedRateLimiterServerTests : RateLimiterServerTests
-{
-    protected override string Driver => "memcached";
-    protected override string EnvironmentVariable => "NARAVEL_TEST_MEMCACHED";
-
-    [ServiceFact("NARAVEL_TEST_MEMCACHED")]
-    public Task Replicas_share_one_limit() => Two_replicas_share_one_limit_under_concurrency();
-
-    [ServiceFact("NARAVEL_TEST_MEMCACHED")]
-    public Task Window_expires() => The_window_expires_on_the_server_and_a_new_one_starts();
-
-    [ServiceFact("NARAVEL_TEST_MEMCACHED")]
-    public Task Clear_is_shared() => Clear_on_one_replica_resets_the_bucket_for_the_other();
-
-    [ServiceFact("NARAVEL_TEST_MEMCACHED")]
-    public Task Attempts_do_not_extend_the_window() => Attempts_inside_the_window_do_not_extend_it_on_the_server();
-
-    [ServiceFact("NARAVEL_TEST_MEMCACHED")]
-    public Task Isolation() => Subjects_and_limiters_are_isolated_on_the_server();
-
-    [ServiceFact("NARAVEL_TEST_MEMCACHED")]
-    public async Task A_ttl_increment_expires_on_the_server_instead_of_becoming_permanent()
-    {
-        var prefix = NewPrefix();
-        await using var replica = await Replica(prefix);
-        var store = replica.Services.GetRequiredService<CacheManager>().Store("shared");
-
-        (await store.IncrementAsync("c", 1, TimeSpan.FromSeconds(2))).Should().Be(1);
-        (await store.IncrementAsync("c", 1, TimeSpan.FromSeconds(2))).Should().Be(2);
-
-        await Task.Delay(TimeSpan.FromSeconds(3.2));
-
-        (await store.IncrementAsync("c", 1, TimeSpan.FromSeconds(2))).Should().Be(1, "the window ended and the counter restarted");
-    }
-
 }

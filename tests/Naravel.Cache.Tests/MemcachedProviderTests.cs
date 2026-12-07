@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Globalization;
 using System.Text;
 using Aer.Memcached.Client.Commands.Enums;
 using Aer.Memcached.Client.Interfaces;
@@ -73,66 +72,39 @@ public sealed class MemcachedProviderTests
     }
 
     [Fact]
-    public async Task Memcached_ttl_increment_creates_the_bucket_with_expiration()
+    public async Task Memcached_counter_operations_are_not_supported()
     {
         var client = CreateClient(out var proxy);
         var store = new MemcachedCacheStore("memcached", client, "app");
 
-        (await store.IncrementAsync("rate", 1, TimeSpan.FromSeconds(30))).Should().Be(1);
+        Func<Task> increment = () => store.IncrementAsync("counter", 1);
+        Func<Task> ttlIncrement = () => store.IncrementAsync("counter", 1, TimeSpan.FromMinutes(1));
+        Func<Task> decrement = () => store.DecrementAsync("counter", 1);
 
-        proxy.StoreCalls.Should().Be(1);
-        proxy.LastKey.Should().Be("app:rate");
-        proxy.LastExpiration.Should().Be(TimeSpan.FromSeconds(30));
-    }
+        await increment.Should()
+            .ThrowAsync<NotSupportedException>()
+            .WithMessage("Memcached cache counter operations are not supported. Use a Memory or Redis store.");
+        await ttlIncrement.Should()
+            .ThrowAsync<NotSupportedException>()
+            .WithMessage("Memcached cache counter operations are not supported. Use a Memory or Redis store.");
+        await decrement.Should()
+            .ThrowAsync<NotSupportedException>()
+            .WithMessage("Memcached cache counter operations are not supported. Use a Memory or Redis store.");
 
-    [Fact]
-    public async Task Memcached_ttl_increment_updates_existing_counter_atomically()
-    {
-        var client = CreateClient(out var proxy);
-        var store = new MemcachedCacheStore("memcached", client, "app");
-
-        (await store.IncrementAsync("rate", 2, TimeSpan.FromSeconds(30))).Should().Be(2);
-        (await store.IncrementAsync("rate", 3, TimeSpan.FromSeconds(30))).Should().Be(5);
-
-        proxy.StoreCalls.Should().Be(2);
-        proxy.LastExpiration.Should().Be(TimeSpan.FromSeconds(30));
-    }
-
-    [Fact]
-    public async Task Memcached_counters_use_native_async_operations_and_decrement_floors_at_zero()
-    {
-        var client = CreateClient(out var proxy);
-        var store = new MemcachedCacheStore("memcached", client, "app");
-
-        (await store.IncrementAsync("counter", 2)).Should().Be(2);
-        proxy.StoreCalls.Should().Be(0, "the native increment initializes a missing counter atomically");
-        (await store.DecrementAsync("counter", 1)).Should().Be(1);
-        (await store.DecrementAsync("counter", 3)).Should().Be(0);
-        proxy.StoreCalls.Should().Be(0, "the native decrement initializes a missing counter atomically");
-    }
-
-    [Fact]
-    public async Task Memcached_increment_retries_one_unsuccessful_native_result()
-    {
-        var client = CreateClient(out var proxy);
-        proxy.IncrementNodeFailuresRemaining = 1;
-        var store = new MemcachedCacheStore("memcached", client, "app");
-
-        (await store.IncrementAsync("counter", 2)).Should().Be(2);
-        proxy.IncrementCalls.Should().Be(2);
-    }
-
-    [Fact]
-    public async Task Memcached_increment_throws_when_result_exceeds_signed_counter_range()
-    {
-        var client = CreateClient(out var proxy);
-        proxy.Seed("app:overflow", Encoding.UTF8.GetBytes(long.MaxValue.ToString(CultureInfo.InvariantCulture)));
-        var store = new MemcachedCacheStore("memcached", client, "app");
-
-        var act = () => store.IncrementAsync("overflow", 1);
-
-        await act.Should().ThrowAsync<OverflowException>();
         proxy.StoreCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Legacy_untyped_counter_is_missing_without_a_native_increment()
+    {
+        var client = CreateClient(out var proxy);
+        proxy.SeedLegacyCounter("app:legacy");
+        var store = new MemcachedCacheStore("memcached", client, "app");
+
+        (await store.TryGetAsync<long>("legacy")).Should().Be((false, 0L));
+        (await store.ExistsAsync("legacy")).Should().BeFalse();
+
+        proxy.IncrementCalls.Should().Be(0);
     }
 
     [Fact]
@@ -211,7 +183,7 @@ public sealed class MemcachedProviderTests
     [InlineData(1L)]
     [InlineData(500L)]
     [InlineData(999L)]
-    public async Task Positive_subsecond_ttl_is_rounded_up_to_one_second(long milliseconds)
+    public async Task Positive_subsecond_value_ttl_is_rounded_up_to_one_second(long milliseconds)
     {
         var client = CreateClient(out var proxy);
         var store = new MemcachedCacheStore("memcached", client, "app");
@@ -220,15 +192,10 @@ public sealed class MemcachedProviderTests
         await store.SetAsync("short", "value", subSecond);
         proxy.LastExpiration.Should().Be(TimeSpan.FromSeconds(1));
 
-        (await store.IncrementAsync("counter-new", 1, subSecond)).Should().Be(1);
-        proxy.LastExpiration.Should().Be(TimeSpan.FromSeconds(1));
-
-        (await store.IncrementAsync("counter-new", 1, subSecond)).Should().Be(2);
-        proxy.LastIncrementExpiration.Should().BeNull();
     }
 
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]
-    public async Task Real_server_set_get_counters_and_overflow()
+    public async Task Real_server_set_get_and_numeric_value_round_trip()
     {
         var endpoint = Environment.GetEnvironmentVariable("NARAVEL_TEST_MEMCACHED")!;
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -248,34 +215,44 @@ public sealed class MemcachedProviderTests
         await store.SetAsync(key, value, TimeSpan.FromMinutes(1));
         (await store.TryGetAsync<string>(key)).Should().Be((true, value));
 
-        var counterKey = "counter:" + Guid.NewGuid().ToString("N");
-        (await store.IncrementAsync(counterKey, 2)).Should().Be(2);
-        (await store.DecrementAsync(counterKey, 1)).Should().Be(1);
-        (await store.DecrementAsync(counterKey, 3)).Should().Be(0);
+        var numberKey = "number:" + Guid.NewGuid().ToString("N");
+        await store.SetAsync(numberKey, 42, TimeSpan.FromMinutes(1));
+        (await store.TryGetAsync<int>(numberKey)).Should().Be((true, 42));
 
-        await store.SetAsync("overflow:" + key, long.MaxValue, TimeSpan.FromMinutes(1));
-        var act = () => store.IncrementAsync("overflow:" + key, 1);
-        await act.Should().ThrowAsync<OverflowException>();
+        var client = host.Services.GetRequiredService<IMemcachedClient>();
+        var legacyPrefix = "naravel-legacy:" + Guid.NewGuid().ToString("N");
+        var legacyCounterKey = legacyPrefix + ":counter";
+        var legacyCounter = await client.IncrAsync(
+            legacyCounterKey,
+            1,
+            1,
+            TimeSpan.FromMinutes(1),
+            CancellationToken.None);
+        legacyCounter.Success.Should().BeTrue();
+
+        var legacyStore = new MemcachedCacheStore("legacy", client, legacyPrefix);
+        (await legacyStore.TryGetAsync<long>("counter")).Should().Be((false, 0L));
+        (await legacyStore.ExistsAsync("counter")).Should().BeFalse();
+        await legacyStore.RemoveAsync("counter");
     }
 
     public class MemcachedClientProxy : DispatchProxy
     {
         private readonly Dictionary<string, byte[]> _values = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _legacyCounters = new(StringComparer.Ordinal);
 
         public string? LastKey { get; private set; }
         public TimeSpan? LastExpiration { get; private set; }
-        public TimeSpan? LastIncrementExpiration { get; private set; }
         public int StoreCalls { get; private set; }
         public string? LastDeletedKey { get; private set; }
         public CancellationToken LastGetCancellationToken { get; private set; }
         public bool StoreShouldFail { get; set; }
-        public int IncrementFailuresRemaining { get; set; }
-        public int IncrementNodeFailuresRemaining { get; set; }
         public int IncrementCalls { get; private set; }
 
         public byte[]? LastValue { get; private set; }
 
         public void Seed(string key, byte[] value) => _values[key] = value;
+        public void SeedLegacyCounter(string key) => _legacyCounters.Add(key);
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
@@ -297,11 +274,16 @@ public sealed class MemcachedProviderTests
                     }
 
                     _values[key] = LastValue;
+                    _legacyCounters.Remove(key);
                     return Task.FromResult(MemcachedClientResult.Successful);
 
                 case "GetAsync":
                     LastKey = key;
                     LastGetCancellationToken = (CancellationToken)args![1]!;
+                    if (_legacyCounters.Contains(key))
+                    {
+                        return Task.FromResult(MemcachedClientValueResult<byte[]>.Successful(null!, false));
+                    }
                     _values.TryGetValue(key, out var stored);
                     return Task.FromResult(MemcachedClientValueResult<byte[]>.Successful(
                         stored ?? Array.Empty<byte>(),
@@ -310,46 +292,19 @@ public sealed class MemcachedProviderTests
                 case "DeleteAsync":
                     LastDeletedKey = key;
                     _values.Remove(key);
+                    _legacyCounters.Remove(key);
                     return Task.FromResult(MemcachedClientResult.Successful);
 
                 case "IncrAsync":
                     IncrementCalls++;
-                    LastKey = key;
-                    LastIncrementExpiration = args![3] is TimeSpan incrementExpiration ? incrementExpiration : null;
-                    if (IncrementFailuresRemaining > 0)
-                    {
-                        IncrementFailuresRemaining--;
-                        return Task.FromResult(MemcachedClientValueResult<ulong>.Unsuccessful("transient test failure"));
-                    }
-                    if (IncrementNodeFailuresRemaining > 0)
-                    {
-                        IncrementNodeFailuresRemaining--;
-                        return Task.FromResult(MemcachedClientValueResult<ulong>.Unsuccessful("Memcached node for key test is not found"));
-                    }
-                    var incremented = Mutate(key, (ulong)args[1]!, (ulong)args[2]!, increment: true);
-                    return Task.FromResult(MemcachedClientValueResult<ulong>.Successful(incremented, false));
+                    throw new NotSupportedException($"Unexpected Aerx Memcached call: {targetMethod?.Name}");
 
                 case "DecrAsync":
-                    LastKey = key;
-                    var decremented = Mutate(key, (ulong)args![1]!, (ulong)args[2]!, increment: false);
-                    return Task.FromResult(MemcachedClientValueResult<ulong>.Successful(decremented, false));
+                    throw new NotSupportedException($"Unexpected Aerx Memcached call: {targetMethod?.Name}");
 
                 default:
                     throw new NotSupportedException($"Unexpected Aerx Memcached call: {targetMethod?.Name}");
             }
-        }
-
-        private ulong Mutate(string key, ulong delta, ulong defaultValue, bool increment)
-        {
-            var exists = _values.TryGetValue(key, out var stored);
-            var current = exists
-                ? ulong.Parse(Encoding.UTF8.GetString(stored!), CultureInfo.InvariantCulture)
-                : defaultValue;
-            var next = !exists
-                ? defaultValue
-                : increment ? checked(current + delta) : current > delta ? current - delta : 0;
-            _values[key] = Encoding.UTF8.GetBytes(next.ToString(CultureInfo.InvariantCulture));
-            return next;
         }
     }
 

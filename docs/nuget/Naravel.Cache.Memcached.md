@@ -17,8 +17,7 @@ Memcached cache-store provider for Naravel.Cache. Lock acquisition, renewal and 
 ## What you get
 
 - **Memcached behind the same cache.** Name `"Driver": "memcached"` in a store, and the cache calls you already use read and write Memcached.
-- **Counters with a TTL.** `IncrementAsync` and `DecrementAsync`, plus an overload that sets the expiry when it creates the counter.
-- **Native asynchronous counter I/O.** Counter operations use the client's asynchronous commands directly; they do not wrap synchronous network calls in `Task.Run`.
+- **Values only.** `SetAsync`, `TryGetAsync`, `ExistsAsync` and `RemoveAsync` handle cached values, including numeric values written with `SetAsync`. Counter methods (`IncrementAsync` and `DecrementAsync`) throw `NotSupportedException` in 0.4.0; use Memory or Redis for counters and Cache-backed rate limiting.
 - **One client for every store.** All Memcached stores share one server pool, so they must list the same servers; registration throws otherwise, and changing the list needs a restart.
 - **Provider-owned wire format.** Integral values use invariant UTF-8 bytes; other values use `System.Text.Json` UTF-8 bytes. Existing entries written by 0.3.0 may not be readable; use a new key prefix or let them expire.
 
@@ -32,7 +31,7 @@ builder.Services.AddNaravelCache(builder.Configuration).AddNaravelMemcachedCache
 { "Cache": { "Default": "memcached", "Stores": { "memcached": { "Driver": "memcached", "Servers": { "primary": { "Address": "localhost", "Port": "11211" } } } } } }
 ```
 
-Inject `ICacheStore` as usual; it now reads and writes Memcached. Memcached cannot delete by prefix, so `FlushAsync` on a scope or on `Store()` throws `NotSupportedException` instead of clearing the cluster; invalidate a subset with tags. `MemcachedCacheStore.FlushAsync` called on the raw driver throws as well; nothing in this package clears the cluster. The lock capability is registered to fail explicitly; use `Naravel.Cache.Redis` for distributed locks.
+Inject `ICacheStore` as usual; it reads and writes values in Memcached. Counter operations are unsupported in this release and throw `NotSupportedException`; old native counter entries are treated as missing by reads and are not automatically deleted. Memcached cannot delete by prefix, so `FlushAsync` on a scope or on `Store()` throws `NotSupportedException` instead of clearing the cluster; invalidate a subset with tags. `MemcachedCacheStore.FlushAsync` called on the raw driver throws as well; nothing in this package clears the cluster. The lock capability is registered to fail explicitly; use `Naravel.Cache.Redis` for distributed locks.
 
 This provider registers Naravel's `ICacheStore` only; it does not register `IDistributedCache`. Applications that directly depended on the old transitive Enyim package must add their own dependency or migrate to Aerx.
 

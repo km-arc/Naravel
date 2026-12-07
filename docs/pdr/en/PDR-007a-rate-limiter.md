@@ -63,3 +63,10 @@ Owner decision AD-002 (see [OWNER-DECISIONS.md](../../audits/package-architectur
 ## Owner-approved amendment — AV-007 (2026-12-02)
 
 The raw `limiter` method argument is caller-controlled and must not be copied into metric or Activity dimensions. Telemetry may identify a policy only through registered policies; every other name maps to the constant `unregistered`. PDR-027 approves the bounded Cache/Lock telemetry contract for R36.2. No limiter API change is required by this decision.
+
+## Owner-approved Memcached restriction (2026-12-07)
+
+For 0.4.0, Cache-backed rate limiting is supported with Redis and process-local Memory only. The Memcached provider no
+longer supports `ICacheStore` counter operations, so it must not be selected for `AddNaravelRateLimiter` or
+`AddNaravelSharedThrottle`. This release-specific restriction supersedes the earlier provider list above; the evidence
+and migration behavior are recorded in [PDR-027](PDR-027-architecture-hardening.md).

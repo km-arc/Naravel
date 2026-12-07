@@ -96,7 +96,7 @@ The Cache and Queue provider artifacts passed with no test failures or skips. Th
 
 ### [P2] MCD-003 — Unsigned Memcached counter semantics corrupt the signed `long` contract
 
-- Remediation state: OPEN.
+- Remediation state: CLOSED FOR 0.4.0 BY OWNER SCOPE DECISION (2026-12-07); counter operations are unsupported on Memcached.
 - Evidence status: CONFIRMED BY SOURCE AND PROTOCOL; boundary reproduction NOT RUN.
 - Evidence: `src/Naravel.Cache/Abstractions/ICacheStore.cs:22-29` defines counter amounts and results as signed `long`. `src/Naravel.Cache.Memcached/MemcachedCacheStore.cs:99,112,122` casts Enyim's `ulong` mutation results to `long` without a range check. The pinned [Enyim v3.5.2 interface](https://github.com/cnblogs/EnyimMemcachedCore/blob/v3.5.2/src/Enyim.Caching/IMemcachedClient.cs) exposes increment/decrement values and results as `ulong`; its [mutation implementation](https://github.com/cnblogs/EnyimMemcachedCore/blob/v3.5.2/src/Enyim.Caching/MemcachedClient.cs) returns the mutation result's `Value` even when the operation result is failed. The [Memcached protocol](https://github.com/memcached/memcached/blob/master/doc/protocol.txt) defines arithmetic values as unsigned 64-bit integers, with increment overflow wrapping and decrement underflow clamped to zero.
 - Affected contract: `ICacheStore.IncrementAsync` and `DecrementAsync`, including reading values written through `SetAsync<long>`.
@@ -106,6 +106,8 @@ The Cache and Queue provider artifacts passed with no test failures or skips. Th
 - Recommended correction: define and enforce an explicit signed-counter contract for Memcached. Do not cast arbitrary `ulong` results to `long`; prevent or surface values outside the signed range, propagate mutation failures rather than returning the default zero, and obtain an owner decision on whether Memcached's zero-floor decrement behavior is an accepted provider-specific limitation or must be normalized. Do not silently change the cross-provider contract.
 - Regression tests required: `long.MaxValue + 1` must fail explicitly without returning a wrapped value; negative stored counters must produce an explicit, documented outcome; failed server mutation must not return zero as success; decrement below zero must have a tested and owner-approved contract.
 - Public API / PDR / release impact: likely implementation and documentation/PDR clarification; no public API change is assumed. The signed-range and underflow behavior needs an owner decision before remediation.
+
+The owner later chose to remove Memcached counter support for 0.4.0 instead of implementing this counter contract on Aerx. Both increment overloads and decrement now throw before client I/O; old untyped counter entries read as missing. Memory and Redis continue to implement the signed counter contract. See the MCD-003 amendment in [OWNER-DECISIONS.md](../OWNER-DECISIONS.md) and the release rationale in [PDR-027](../../pdr/en/PDR-027-architecture-hardening.md).
 
 ### [P2] MCD-004 — Cancellation after asynchronous I/O starts does not cancel the caller's wait
 

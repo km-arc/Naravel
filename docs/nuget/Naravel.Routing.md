@@ -63,7 +63,7 @@ public sealed class EnsureTenant : IRouteMiddleware
 
 There is no built-in `auth` middleware, so register your own with `o.Middleware.Alias`.
 
-`throttle` counts attempts in the process by default, so with several instances each one has its own count. To share one count, add the `Naravel.Routing.Cache` package and call `services.AddNaravelSharedThrottle("shared")`, where `"shared"` is the name of a `Naravel.Cache` store that every instance uses (a Redis or Memcached store; a Memory store is still per process). The [routing guide](https://github.com/km-arc/Naravel/blob/main/docs/en/routing.md#throttle-behind-more-than-one-server) shows the full setup. A request over the limit gets a 429 response.
+`throttle` counts attempts in the process by default, so with several instances each one has its own count. To share one count, add the `Naravel.Routing.Cache` package and call `services.AddNaravelSharedThrottle("shared")`, where `"shared"` is the name of a `Naravel.Cache` store that every instance uses (Redis for a distributed count; a Memory store is still per process). Memcached does not support counters in 0.4.0. The [routing guide](https://github.com/km-arc/Naravel/blob/main/docs/en/routing.md#throttle-behind-more-than-one-server) shows the full setup. A request over the limit gets a 429 response.
 
 ## Related packages
 
