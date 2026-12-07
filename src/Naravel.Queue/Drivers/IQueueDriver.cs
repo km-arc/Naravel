@@ -56,8 +56,51 @@ public interface IQueueDriver
         return true;
     }
 
-    /// <summary>Approximate number of pending (ready + delayed) messages in a queue. Some drivers (e.g. Kafka) may return -1 if unavailable.</summary>
+    /// <summary>
+    /// Gets the current ready, delayed and (when supported) reserved message counts for a queue.
+    /// A due delayed message is reported as ready. Counts are a snapshot, not a transactional view;
+    /// an expired reservation may remain counted as reserved until the driver reclaims it. Kafka
+    /// reports <c>Ready = -1</c> when unavailable.
+    /// </summary>
+    Task<QueueSizes> GetSizesAsync(string queue, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Gets the number of pending messages, defined as <see cref="QueueSizes.Ready"/> plus
+    /// <see cref="QueueSizes.Delayed"/>. Returns -1 when the driver cannot report the count.
+    /// </summary>
     Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default);
+}
+
+/// <summary>Counts the messages currently ready, delayed and reserved in a queue.</summary>
+/// <remarks>
+/// <b>Laravel equivalent:</b> the queue size query. This type exists to separate pending work from
+/// reserved work while keeping <see cref="IQueueDriver.SizeAsync"/> as the pending-work total.
+/// It intentionally contains counts only, not message envelopes. Counts are not guaranteed to be an
+/// atomic snapshot; <see cref="Ready"/> is -1 when unavailable, and <see cref="Reserved"/> is null
+/// when a driver cannot report reservations. Expired reservations may remain counted as reserved
+/// until the driver reclaims them.
+/// </remarks>
+public sealed class QueueSizes
+{
+    /// <summary>Initializes the counts returned by a queue driver.</summary>
+    /// <param name="ready">The number of messages currently ready, or -1 when unavailable.</param>
+    /// <param name="delayed">The number of messages waiting for their availability time.</param>
+    /// <param name="reserved">The number of reserved messages, or null when the driver cannot report it.</param>
+    public QueueSizes(long ready, long delayed, long? reserved)
+    {
+        Ready = ready;
+        Delayed = delayed;
+        Reserved = reserved;
+    }
+
+    /// <summary>Gets the number of messages ready for delivery, or -1 when unavailable.</summary>
+    public long Ready { get; }
+
+    /// <summary>Gets the number of messages whose availability time is in the future.</summary>
+    public long Delayed { get; }
+
+    /// <summary>Gets the number of reserved messages, or null when the driver cannot report it.</summary>
+    public long? Reserved { get; }
 }
 
 /// <summary>Small helpers shared by driver factories when reading their store's config section.</summary>

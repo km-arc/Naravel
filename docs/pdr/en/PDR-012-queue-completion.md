@@ -113,7 +113,13 @@ Before quarantine is added, producer writes must use a same-volume temporary fil
 
 ## Owner-approved amendment — RQM-002 (2026-12-02)
 
-Add `GetSizesAsync` with Ready, Delayed and nullable Reserved counts where a driver cannot report reservations. `SizeAsync` means Ready + Delayed for every driver. RabbitMQ remains an approximate, non-atomic snapshot. Add shared contract and RabbitMQ-backed tests. This API and behavior change are assigned to R36.4 and approved in PDR-027.
+Add `GetSizesAsync` returning Ready, Delayed and nullable Reserved counts where a driver cannot report reservations.
+`SizeAsync` means Ready + Delayed for every driver and excludes reserved work. Memory and File classify their local
+pending messages; Database classifies its persisted availability timestamps; Redis counts due delayed scores as Ready
+and future scores as Delayed; RabbitMQ reports ready and delay queue message counts as an approximate, non-atomic
+snapshot; Kafka retains its documented unavailable sentinel (`Ready = -1`,
+`Delayed = 0`, `Reserved = null`) and directs operators to approximate consumer-group lag tooling. Add shared contract
+and RabbitMQ-backed tests. This API and behavior change are assigned to R36.4 and approved in PDR-027.
 
 
 ## Architecture review veto — Naravel.Queue.Memory (2026-11-08)
@@ -135,7 +141,7 @@ See [report 08](../../audits/package-architecture/reports/08-Naravel.Queue.File.
 ## Architecture review veto — Database queue contracts (2026-11-08)
 
 - **AV-012 — Positive reservation visibility:** Database, File and Redis drivers accept non-positive visibility timeouts; these values make an active reservation immediately eligible for reclaim. Reclaim-capable drivers must reject zero/negative timeouts at constructor and configuration boundaries. See [the veto register](../../audits/package-architecture/ARCHITECTURE-VETOES.md), findings DBQ-001 / FILE-004 and owner decision AD-017. AV-012 was fixed on 2026-11-20: the File driver by PR #311, and the Database and Redis drivers by PR #313.
-- **DBQ-002 — SizeAsync semantics:** the Database driver counts reserved rows even though `IQueueDriver.SizeAsync` is documented as ready plus delayed pending work. Align the provider with the existing contract, or obtain an explicit owner decision to redefine the contract.
+- **DBQ-002 — SizeAsync semantics:** resolved in R36.4/RQM-002 on the working branch. `GetSizesAsync` reports Database reserved rows separately, and `SizeAsync` now counts only ready plus delayed work; service-backed CI evidence remains pending.
 - **DBQ-003 — Transactional enqueue connection:** the current `DatabaseJobEnqueuer` uses the normal message factory, which persists the QueueManager default or caller-selected Connection. PDR-023 says Connection is ignored for transactional enqueue; the actual behavior can route chain follow-ups and failed-job retries to another backend. The owner must decide the enqueuer's explicit Database connection identity under AD-015 before changing the API.
 - **SQLite quickstart:** the package README's SQLite example must show the UTC-ticks converter required by the shipped SQLite schema; see DBQ-004.
 - **Schema deliverable record:** a SQLite DDL script and opt-in Development/Test helper now exist. PDR implementation item d has been corrected to reflect that current state; whether provider-specific DDL scripts are also required remains AD-016.

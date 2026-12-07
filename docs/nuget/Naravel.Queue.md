@@ -22,6 +22,7 @@ A Laravel-inspired, driver-based background job queue for .NET: dispatch, retry 
 - **The driver is a configuration value.** Memory, file, Redis, database (any EF Core provider), RabbitMQ or Kafka: the store's `Driver` picks the backend. Kafka is the one driver without delayed delivery.
 - **At-least-once delivery, stated plainly.** A job can run more than once after a crash, so write jobs that can safely run twice.
 - **Reservation-aware completion.** Built-in drivers identify each delivery independently; the worker releases unique-job locks only after successful terminal acknowledgement/failure, and stale deliveries cannot release them.
+- **Queue sizes by state.** `GetSizesAsync` separates ready, delayed, and (where supported) reserved work; `SizeAsync` returns ready plus delayed.
 
 ## Quick start
 
@@ -58,6 +59,15 @@ var id = await jobs.DispatchAsync(new SendWelcomeEmail("ada@example.com"), cance
 ```
 
 The store above uses the `memory` driver, so it needs `Naravel.Queue.Memory` and its `AddMemoryDriver(builder.Configuration)` call; every other driver is chosen the same way, by the `Driver` of the store. `DispatchAsync` returns the message id, or `null` when the job is an `IUniqueJob` and an identical job is already waiting or running; unique jobs need `AddQueueCoordination()` from `Naravel.Queue.Coordination` and are covered in the [coordination guide](https://github.com/km-arc/Naravel/blob/main/docs/en/queue-coordination.md#unique-jobs-iuniquejob). The worker takes jobs from the `default` queue, one at a time, unless `AddQueueWorker` is given other `Queues` or a `Concurrency`.
+
+## Queue sizes
+
+`IQueueDriver.GetSizesAsync(queue, cancellationToken)` returns `Ready`, `Delayed`, and nullable `Reserved` counts.
+`SizeAsync` is the pending total (`Ready + Delayed`) and excludes reserved messages. Timed-out reservations can remain
+counted as reserved until reclaimed. The snapshot is not transactional;
+RabbitMQ's passive-declare counts are approximate, and Kafka reports `Ready = -1`, `Delayed = 0`, and `Reserved = null`
+because its driver does not calculate sizes. Kafka consumer-group lag tooling provides an approximate broker-side view.
+See the [queue guide](https://github.com/km-arc/Naravel/blob/main/docs/en/queue.md#queue-sizes) for per-driver semantics.
 
 ## Related packages
 

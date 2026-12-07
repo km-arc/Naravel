@@ -336,8 +336,13 @@ failure followed by a later-offset acknowledgement and the Redis missing-message
    by `File.Move` before quarantine is added. Then move corrupt/null pending or reserved files into
    `{queue}/quarantine/` with collision-safe names, safe warnings, a metric, configured size/retention, and operator
    list/requeue/purge operations. Never rescan quarantine or expose payloads/secrets.
-4. **RQM-002 — Queue size:** add `GetSizesAsync` with Ready, Delayed and nullable Reserved counts. Define `SizeAsync`
-   consistently as Ready + Delayed for every driver. RabbitMQ's value is an approximate, non-atomic snapshot.
+4. **RQM-002 — Queue size:** add `GetSizesAsync` returning `QueueSizes(Ready, Delayed, Reserved)`. Define `SizeAsync`
+   consistently as Ready + Delayed, excluding reserved work. Memory, File, Database and Redis report state-specific
+   counts; Redis classifies delayed sorted-set entries by due time, and RabbitMQ reports ready and delay queue message
+   counts as an approximate, non-atomic snapshot. Preserve
+   Kafka's documented unavailable result (`Ready = -1`, `Delayed = 0`, `Reserved = null`; `SizeAsync = -1`) and direct
+   operators to approximate consumer-group lag tooling rather than introducing a second Kafka measurement path.
+   Adding the interface member requires custom `IQueueDriver` implementations to implement it.
 5. Add shared contract tests for cross-driver decisions. Service-backed tests run in CI whenever services are
    configured.
 
@@ -364,6 +369,7 @@ and provider limitations. Never log payloads, secrets, keys or owner tokens.
 - Claiming fencing from lease cancellation alone: rejected; the protected resource must validate tokens atomically.
 - Quarantining a possibly partial producer write: rejected; producer placement must first be atomic on the same volume.
 - Claiming RabbitMQ size is a transactional snapshot: rejected.
+- Calculating Kafka size from consumer offsets: rejected; keep the existing unavailable sentinel and use broker lag tooling, whose view is approximate.
 
 ## Approval
 

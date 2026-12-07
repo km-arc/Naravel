@@ -106,6 +106,8 @@ public class ManagerIntegrationTests
         public Task AckAsync(QueuedMessage message, CancellationToken ct = default) => Task.CompletedTask;
         public Task ReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken ct = default) => Task.CompletedTask;
         public Task FailAsync(QueuedMessage message, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<QueueSizes> GetSizesAsync(string queue, CancellationToken ct = default)
+            => Task.FromResult(new QueueSizes(0, 0, 0));
         public Task<long> SizeAsync(string queue, CancellationToken ct = default) => Task.FromResult(0L);
     }
 }

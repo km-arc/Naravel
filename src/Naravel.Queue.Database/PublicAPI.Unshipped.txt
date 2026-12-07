@@ -2,5 +2,6 @@
 Naravel.Queue.Database.DatabaseFailedJobStore<TContext>.DatabaseFailedJobStore(Microsoft.EntityFrameworkCore.IDbContextFactory<TContext!>! contextFactory, System.TimeProvider? timeProvider = null) -> void
 Naravel.Queue.Database.DatabaseQueueDriver<TContext>.TryAckAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
 Naravel.Queue.Database.DatabaseQueueDriver<TContext>.DatabaseQueueDriver(Microsoft.EntityFrameworkCore.IDbContextFactory<TContext!>! contextFactory, System.TimeSpan? visibilityTimeout = null, System.TimeProvider? timeProvider = null) -> void
+Naravel.Queue.Database.DatabaseQueueDriver<TContext>.GetSizesAsync(string! queue, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Naravel.Queue.Drivers.QueueSizes!>!
 Naravel.Queue.Database.JobRecord.UniqueOwnerToken.get -> string?
 Naravel.Queue.Database.JobRecord.UniqueOwnerToken.set -> void

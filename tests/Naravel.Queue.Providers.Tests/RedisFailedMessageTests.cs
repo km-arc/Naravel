@@ -1,5 +1,6 @@
 using Naravel.Queue.Drivers;
 using Naravel.Queue.Redis;
+using Naravel.Queue.Tests;
 using Naravel.Testing;
 using StackExchange.Redis;
 
@@ -37,8 +38,12 @@ public sealed class RedisFailedMessageTests
         {
             await driver.PushAsync(new QueuedMessage { Queue = queue, JobType = "job", Payload = "{}" });
             var stale = await driver.PopAsync(queue);
-            await Task.Delay(250);
-            var live = await driver.PopAsync(queue); // the reservation expired and another worker owns the message now
+            QueuedMessage? live = null;
+            (await Wait.UntilAsync(async () =>
+            {
+                live = await driver.PopAsync(queue);
+                return live is not null;
+            }, timeoutMs: 5000)).Should().BeTrue("the expired reservation should be reclaimed");
 
             (await driver.TryFailAsync(stale!)).Should().BeFalse("the stale reservation token no longer matches");
             (await database.HashLengthAsync($"netqueue:{queue}:messages")).Should().Be(1, "the live copy was not touched");

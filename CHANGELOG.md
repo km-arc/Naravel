@@ -12,6 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 - **Memcached counters:** remove counter support from the Memcached provider for 0.4.0. Both `IncrementAsync` overloads and `DecrementAsync` now throw `NotSupportedException`; move counter-dependent work and Cache-backed rate limiting to Memory or Redis. Old native counter entries are treated as missing by reads and are not automatically deleted.
 - **Cache lock contract:** replace `ICacheLock` acquisition with `AcquireAsync(name, ttl, ownerToken = null, requireFencing = false, ct)` returning an auto-renewing `CacheLockLease`; the old optional refresh/force-release interfaces and `CacheLockLeaseOptions` are removed. The lease exposes `OwnerToken`, `long? FencingToken` and a cooperative `CancellationToken`. Redis lock keys use a v2 hash format; old and new nodes do not share locks during a rolling upgrade. Drain old nodes or accept brief overlap.
 - **Unique-job ownership and queue completion:** remove the second owner-metadata key; persist one opaque `UniqueOwnerToken` in each unique message and retain it across retries. Database queue users must add nullable `UniqueOwnerToken` and `ReservationId` columns. Built-in drivers now report whether `TryAckAsync` / `TryFailAsync` completed for the current delivery; stale terminal operations cannot release unique-job locks. Custom drivers must implement delivery-aware completion and preserve the owner token across retries.
+- **Queue sizes:** custom `IQueueDriver` implementations must add `GetSizesAsync`, which returns ready, delayed, and nullable reserved counts. `SizeAsync` now means ready plus delayed work and excludes reserved messages. Kafka retains its unavailable `-1` result; RabbitMQ reports approximate, non-atomic ready and delay queue counts.
 
 ### Changed
 
@@ -21,6 +22,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 - **Memcached client:** replace the unreliable VIEApps socket client with Aerx 3.4.4. Use native asynchronous store, delete, and read operations; unsuccessful client results now throw instead of being treated as success. Store integral values as invariant UTF-8 bytes and other values as `System.Text.Json` UTF-8 bytes. Pin Aerx's vulnerable MessagePack and OpenTelemetry minimums to patched compatible versions.
 - **Redis initialization:** Redis-backed Cache and Queue operations await a shared async-lazy multiplexer; faulted and cancelled connect tasks are discarded so the next async use retries. Configured stores warm during host startup by default. `ConnectOnStartup: false` defers connection; `FailFastOnStartup: true` propagates warm-up errors, while the default logs the exception type and allows startup to continue. Startup cancellation propagates. Runtime `Extend` and stores added on configuration reload connect lazily. Configured settings are read from `IOptionsMonitor`; `FromConnectionString` retains parsed options rather than the raw input string instance, and Foundation retains only a per-manager keyed digest for reload comparisons. Credentials still remain in process memory through configuration, parsed options and the multiplexer.
 - **Cache and lock telemetry:** cache, limiter and lock instruments use bounded operation/outcome dimensions. Lock spans and metrics do not include lock names, owner tokens, fencing tokens, values, subjects or secrets.
+- **Queue sizes:** add `IQueueDriver.GetSizesAsync` and `QueueSizes`; all built-in drivers report ready/delayed/reserved state as supported, and `SizeAsync` consistently sums ready plus delayed work. The shared driver contract and RabbitMQ expiry integration test cover the new behavior.
 
 ### Fixed
 
@@ -29,7 +31,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 ### Planned for 0.4.0 — not implemented or released
 
 - **Queue batches and Database enqueue:** add durable partial-batch reconciliation with `PartialBatchDispatchException` and `ReconcileAsync(batchId)`. Bind transactional enqueue to the configured Database store under `NaravelQueue:Stores`; remove competing connection override/default inference and add named-store registration.
-- **File and queue sizes:** make File queue producer writes atomic before adding quarantine management. Add `GetSizesAsync` (Ready, Delayed, nullable Reserved) and define `SizeAsync` as Ready + Delayed across drivers; RabbitMQ remains an approximate snapshot.
+- **File quarantine:** move corrupt or null pending/reserved files into a bounded, retained quarantine with operator list/requeue/purge operations after atomic producer placement is verified.
 
 ## [0.3.0] - 2026-12-01
 

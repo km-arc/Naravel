@@ -1,3 +1,4 @@
 #nullable enable
 Naravel.Queue.Redis.RedisQueueDriver.RedisQueueDriver(StackExchange.Redis.IConnectionMultiplexer! mux, System.TimeSpan visibilityTimeout, bool ownsConnection = false, System.TimeProvider? timeProvider = null) -> void
+Naravel.Queue.Redis.RedisQueueDriver.GetSizesAsync(string! queue, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Naravel.Queue.Drivers.QueueSizes!>!
 Naravel.Queue.Redis.RedisQueueDriver.TryAckAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!

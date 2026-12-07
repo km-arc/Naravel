@@ -287,24 +287,40 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     /// <inheritdoc />
     /// <remarks>
     /// Like the other methods of this driver, it checks the token before it sends a command: a token that is already cancelled throws
-    /// <see cref="OperationCanceledException"/> before any request is made, and the token is checked again before each of the eleven read-only counts,
+    /// <see cref="OperationCanceledException"/> before any request is made, and the token is checked before each read-only count,
     /// so a cancelled caller stops the loop between requests. StackExchange.Redis takes no token, so a request that has already been sent is not
     /// interrupted: its answer is awaited and the caller learns the outcome even if the token is cancelled meanwhile (owner decision AD-020, option A).
     /// </remarks>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled before a request was sent.</exception>
-    public async Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)
+    public async Task<QueueSizes> GetSizesAsync(string queue, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
-        long total = 0;
+        long ready = 0;
         for (var p = 0; p <= 9; p++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            total += await db.ListLengthAsync(ReadyKey(queue, p));
+            ready += await db.ListLengthAsync(ReadyKey(queue, p));
         }
+        var delayedKey = DelayedKey(queue);
+        var nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
         cancellationToken.ThrowIfCancellationRequested();
-        total += await db.SortedSetLengthAsync(DelayedKey(queue));
-        return total;
+        var dueDelayed = await db.SortedSetLengthAsync(
+            delayedKey, double.NegativeInfinity, nowMs);
+        cancellationToken.ThrowIfCancellationRequested();
+        var delayed = await db.SortedSetLengthAsync(
+            delayedKey, nowMs, double.PositiveInfinity, Exclude.Start);
+        ready += dueDelayed;
+        cancellationToken.ThrowIfCancellationRequested();
+        var reserved = await db.SortedSetLengthAsync(ReservedKey(queue));
+        return new QueueSizes(ready, delayed, reserved);
+    }
+
+    /// <inheritdoc />
+    public async Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)
+    {
+        var sizes = await GetSizesAsync(queue, cancellationToken).ConfigureAwait(false);
+        return sizes.Ready + sizes.Delayed;
     }
 }
 

@@ -122,9 +122,25 @@ public class MemoryQueueDriver : IQueueDriver
         => requested.ReservationId is null || string.Equals(stored.ReservationId, requested.ReservationId, StringComparison.Ordinal);
 
     /// <inheritdoc />
-    public Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)
+    public Task<QueueSizes> GetSizesAsync(string queue, CancellationToken cancellationToken = default)
     {
-        lock (GetLock(queue)) { return Task.FromResult((long)GetQueue(queue).Count); }
+        cancellationToken.ThrowIfCancellationRequested();
+        var now = _timeProvider.GetUtcNow();
+        lock (GetLock(queue))
+        {
+            var messages = GetQueue(queue);
+            var ready = messages.LongCount(message => message.ReservedAt is null && message.AvailableAt <= now);
+            var delayed = messages.LongCount(message => message.ReservedAt is null && message.AvailableAt > now);
+            var reserved = messages.LongCount(message => message.ReservedAt is not null);
+            return Task.FromResult(new QueueSizes(ready, delayed, reserved));
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)
+    {
+        var sizes = await GetSizesAsync(queue, cancellationToken);
+        return sizes.Ready + sizes.Delayed;
     }
 }
 

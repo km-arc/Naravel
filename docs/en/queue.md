@@ -113,13 +113,34 @@ folder, so choose queue names that differ by more than letter case.
 or a negative value every reservation would count as expired at once, and a second worker could take a job while the first still runs it.
 `new FileQueueDriver(path, timeout)` throws `ArgumentOutOfRangeException` (`ParamName` `visibilityTimeout`) for such a timeout, and a store whose
 `VisibilityTimeoutSeconds` is zero, negative or NaN throws `InvalidOperationException`, naming the store and the setting, when the store is first
-resolved (for example by `Connection(...)`) and not when `AddFileDriver` runs; no folder is made in either case. `SizeAsync` lists the pending
-folder in one synchronous pass: a token that is already cancelled returns a cancelled task before any folder is made, and a token cancelled during
-the listing stops it after the file being read, although the operating system cannot interrupt a listing that has begun.
+resolved (for example by `Connection(...)`) and not when `AddFileDriver` runs; no folder is made in either case.
+`GetSizesAsync` lists pending and reserved files in one synchronous pass, classifies pending files by their availability
+timestamp, and reports reserved files separately. A token that is already cancelled returns a cancelled task before
+any folder is made, and a token cancelled during the listing stops it after the file being read, although the operating
+system cannot interrupt a listing that has begun.
 
 **Visibility timeout with the `database` and `redis` drivers.** The same rule applies: `VisibilityTimeoutSeconds` (default 300) must be greater than zero, because with zero or a negative value every reservation would count as expired at once. `new DatabaseQueueDriver<TContext>(factory, timeout)` and `new RedisQueueDriver(connection, timeout)` throw `ArgumentOutOfRangeException` (`ParamName` `visibilityTimeout`) for such a timeout, and a store whose `VisibilityTimeoutSeconds` is zero, negative or NaN throws `InvalidOperationException`, naming the store and the setting, when the store is first resolved and not when `AddDatabaseDriver` or `AddRedisDriver` runs. The Redis registration checks the setting before it opens a connection. Zero never means "turn reclaiming off"; a value that is not a number at all still throws `FormatException`.
 
-**Cancellation with the Redis drivers (`RedisQueueDriver`, `RedisBatchRepository`, `RedisFailedJobStore`).** StackExchange.Redis takes no `CancellationToken`, so the token is a check before a command is sent and nothing more: a token that is already cancelled throws `OperationCanceledException` and no request is made. Once a command has been sent, its answer is awaited and the token no longer matters, even if it is cancelled in the meantime, so the caller always learns whether the push, acknowledgement, release or failure took effect (owner decision AD-020, option A). A wait that was cancelled and hid the outcome could make a caller repeat something that had already happened. A command that has been sent cannot be rolled back by a token. Every change to the state of a queue (push, pop, acknowledge, release, fail) is one Lua script, so it is applied completely or not at all; registering a batch is two commands (the batch hash, then the index entry) that are sent without a token check between them, so a cancellation cannot leave one without the other. `SizeAsync` sends eleven read-only counts and checks the token before each, so a cancelled caller stops between requests. Terminal batch callbacks are different: they receive the token, and a callback group that was cut short is run again at the next `ResumePendingCallbacksAsync` (callbacks are at-least-once).
+**Cancellation with the Redis drivers (`RedisQueueDriver`, `RedisBatchRepository`, `RedisFailedJobStore`).** StackExchange.Redis takes no `CancellationToken`, so the token is a check before a command is sent and nothing more: a token that is already cancelled throws `OperationCanceledException` and no request is made. Once a command has been sent, its answer is awaited and the token no longer matters, even if it is cancelled in the meantime, so the caller always learns whether the push, acknowledgement, release or failure took effect (owner decision AD-020, option A). A wait that was cancelled and hid the outcome could make a caller repeat something that had already happened. A command that has been sent cannot be rolled back by a token. Every change to the state of a queue (push, pop, acknowledge, release, fail) is one Lua script, so it is applied completely or not at all; registering a batch is two commands (the batch hash, then the index entry) that are sent without a token check between them, so a cancellation cannot leave one without the other. `GetSizesAsync` sends thirteen read-only counts (ten priority lists, due and future delayed scores, and reserved) and checks the token before each, so a cancelled caller stops between requests. Terminal batch callbacks are different: they receive the token, and a callback group that was cut short is run again at the next `ResumePendingCallbacksAsync` (callbacks are at-least-once).
+
+### Queue sizes
+
+`IQueueDriver.GetSizesAsync(queue, cancellationToken)` returns `QueueSizes` with `Ready`, `Delayed`, and nullable
+`Reserved` counts. `SizeAsync` is the pending-work total, `Ready + Delayed`; reserved work is excluded. A timed-out
+reservation may still be counted as reserved until its driver reclaims it. Counts are snapshots, not a transactional
+view, so a queue changing during measurement can make the values differ slightly.
+
+| Driver | `Ready` | `Delayed` | `Reserved` | Accuracy |
+|---|---|---|---|---|
+| Memory | Unreserved messages due now | Unreserved messages with a future `AvailableAt` | Reserved messages | Exact within the in-process snapshot |
+| File | Pending files due now | Pending files with a future availability timestamp | Reserved files | Directory snapshot; concurrent file moves may change the result |
+| Database | Unreserved, non-failed rows due now | Unreserved, non-failed rows with a future `AvailableAt` | Reserved, non-failed rows | Separate database counts; not an atomic snapshot |
+| Redis | Ready lists plus due delayed scores | Future delayed scores | Reserved sorted set | Separate Redis counts; not an atomic snapshot |
+| RabbitMQ | Ready queue message count | Delay queue message count | `null` | Approximate, non-atomic passive-declare counts |
+| Kafka | `-1` (unavailable) | `0` (delayed delivery is unsupported) | `null` | Use Kafka consumer-group lag tooling for an approximate broker-side view |
+
+Kafka preserves its existing unavailable sentinel: `SizeAsync` therefore returns `-1`. Custom `IQueueDriver`
+implementations must add `GetSizesAsync`; update `SizeAsync` to count only ready plus delayed work.
 
 ### Direct driver pushes
 
@@ -708,7 +729,9 @@ to `true`; only the Kafka driver returns `false`.
 - **Kafka**: retries move to the tail of the topic (order is not preserved); `PopAsync` prioritizes
   up to 256 records already available in one poll batch, but later arrivals are not reordered; a
   delayed delivery is not supported: a delayed dispatch is rejected and a retry runs immediately without its backoff
-  ([Kafka: no delayed delivery](#kafka-no-delayed-delivery), PDR-012a); `SizeAsync` returns -1. Each queue uses its own consumer group
+  ([Kafka: no delayed delivery](#kafka-no-delayed-delivery), PDR-012a); `GetSizesAsync` returns `Ready = -1`,
+  `Delayed = 0`, and `Reserved = null`; `SizeAsync` returns -1. Use consumer-group lag tooling for an approximate
+  backlog view. Each queue uses its own consumer group
   (`<groupId>-<queue>`), so an idle consumer of one queue cannot stall another queue. **Upgrade note (pre-1.0):**
   the new group ids start from the earliest retained offset, so messages that were already acknowledged under the old
   shared group id may be processed again; drain Kafka queues before upgrading.

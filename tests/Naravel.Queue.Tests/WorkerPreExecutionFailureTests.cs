@@ -116,6 +116,15 @@ public class WorkerPreExecutionFailureTests
             return Task.CompletedTask;
         }
 
+        public Task<QueueSizes> GetSizesAsync(string queue, CancellationToken ct = default)
+        {
+            lock (_gate)
+                return Task.FromResult(new QueueSizes(
+                    _entries.LongCount(entry => entry.State == State.Pending),
+                    0,
+                    _entries.LongCount(entry => entry.State == State.Reserved)));
+        }
+
         public Task<long> SizeAsync(string queue, CancellationToken ct = default) => Task.FromResult(0L);
 
         private void Settle(QueuedMessage message, State to, Action count)

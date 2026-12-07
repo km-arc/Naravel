@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text.Json;
 using Naravel.Queue.Drivers;
 using Naravel.Queue.Serialization;
@@ -338,21 +339,48 @@ public class FileQueueDriver : IQueueDriver
     /// cancelled returns a cancelled task before any folder is made or read; a token cancelled during the listing is noticed after the
     /// file that is being read, so a very large folder stops early and no size is returned.
     /// </remarks>
-    public Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)
+    public Task<QueueSizes> GetSizesAsync(string queue, CancellationToken cancellationToken = default)
     {
-        if (cancellationToken.IsCancellationRequested) return Task.FromCanceled<long>(cancellationToken);
+        if (cancellationToken.IsCancellationRequested) return Task.FromCanceled<QueueSizes>(cancellationToken);
 
         try
         {
-            long count = 0;
-            foreach (var _ in Directory.EnumerateFiles(Dir(queue, "pending"), "*.json"))
+            var nowTicks = _timeProvider.GetUtcNow().UtcTicks;
+            long ready = 0;
+            long delayed = 0;
+            long reserved = 0;
+            foreach (var file in Directory.EnumerateFiles(Dir(queue, "pending"), "*.json"))
             {
-                if (cancellationToken.IsCancellationRequested) return Task.FromCanceled<long>(cancellationToken);
-                count++;
+                if (cancellationToken.IsCancellationRequested) return Task.FromCanceled<QueueSizes>(cancellationToken);
+
+                var name = Path.GetFileNameWithoutExtension(file);
+                var firstSeparator = name.IndexOf('_');
+                var secondSeparator = firstSeparator < 0 ? -1 : name.IndexOf('_', firstSeparator + 1);
+                if (firstSeparator < 1 || secondSeparator <= firstSeparator + 1 ||
+                    !long.TryParse(name.AsSpan(firstSeparator + 1, secondSeparator - firstSeparator - 1),
+                        NumberStyles.None, CultureInfo.InvariantCulture, out var availableTicks))
+                    throw new InvalidDataException("A pending queue file has an invalid availability key.");
+
+                if (availableTicks <= nowTicks) ready++;
+                else delayed++;
             }
-            return Task.FromResult(count);
+
+            foreach (var _ in Directory.EnumerateFiles(Dir(queue, "reserved"), "*.json"))
+            {
+                if (cancellationToken.IsCancellationRequested) return Task.FromCanceled<QueueSizes>(cancellationToken);
+                reserved++;
+            }
+
+            return Task.FromResult(new QueueSizes(ready, delayed, reserved));
         }
-        catch (DirectoryNotFoundException) { return Task.FromResult(0L); }
+        catch (DirectoryNotFoundException) { return Task.FromResult(new QueueSizes(0, 0, 0)); }
+    }
+
+    /// <inheritdoc />
+    public async Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)
+    {
+        var sizes = await GetSizesAsync(queue, cancellationToken);
+        return sizes.Ready + sizes.Delayed;
     }
 
     private string? FindReservedFile(QueuedMessage message)

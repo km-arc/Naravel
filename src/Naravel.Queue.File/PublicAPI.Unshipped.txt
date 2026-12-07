@@ -1,3 +1,4 @@
 #nullable enable
 Naravel.Queue.File.FileQueueDriver.FileQueueDriver(string! basePath, System.TimeSpan? visibilityTimeout = null, System.TimeProvider? timeProvider = null) -> void
+Naravel.Queue.File.FileQueueDriver.GetSizesAsync(string! queue, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Naravel.Queue.Drivers.QueueSizes!>!
 Naravel.Queue.File.FileQueueDriver.TryAckAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!

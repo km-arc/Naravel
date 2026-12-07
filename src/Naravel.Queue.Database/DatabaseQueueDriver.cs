@@ -150,10 +150,22 @@ public class DatabaseQueueDriver<[DynamicallyAccessedMembers(DynamicallyAccessed
     }
 
     /// <inheritdoc />
-    public async Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)
+    public async Task<QueueSizes> GetSizesAsync(string queue, CancellationToken cancellationToken = default)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
-        return await db.Set<JobRecord>().LongCountAsync(j => j.Queue == queue && j.FailedAt == null, cancellationToken);
+        var now = _timeProvider.GetUtcNow();
+        var pending = db.Set<JobRecord>().Where(j => j.Queue == queue && j.FailedAt == null);
+        var ready = await pending.LongCountAsync(j => j.ReservedAt == null && j.AvailableAt <= now, cancellationToken);
+        var delayed = await pending.LongCountAsync(j => j.ReservedAt == null && j.AvailableAt > now, cancellationToken);
+        var reserved = await pending.LongCountAsync(j => j.ReservedAt != null, cancellationToken);
+        return new QueueSizes(ready, delayed, reserved);
+    }
+
+    /// <inheritdoc />
+    public async Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)
+    {
+        var sizes = await GetSizesAsync(queue, cancellationToken);
+        return sizes.Ready + sizes.Delayed;
     }
 
     private static QueuedMessage ToMessage(JobRecord r) => new()

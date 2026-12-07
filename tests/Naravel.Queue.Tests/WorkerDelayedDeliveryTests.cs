@@ -54,6 +54,12 @@ public class WorkerDelayedDeliveryTests
 
         public Task FailAsync(QueuedMessage message, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
+        public Task<QueueSizes> GetSizesAsync(string queue, CancellationToken cancellationToken = default)
+        {
+            lock (_gate)
+                return Task.FromResult(new QueueSizes(_messages.LongCount(m => m.Queue == queue), 0, 0));
+        }
+
         public Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)
         {
             lock (_gate) return Task.FromResult((long)_messages.Count);

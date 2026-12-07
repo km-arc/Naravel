@@ -4,6 +4,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Microsoft.Extensions.Time.Testing;
 using Naravel.Queue.Batching;
 using Naravel.Queue.Database;
 using Naravel.Queue.Drivers;
@@ -47,8 +48,7 @@ public sealed class DatabaseQueueProviderTests : QueueDriverContractTests
         await driver.PushAsync(message);
         (await driver.PopAsync("reclaim"))!.Attempts.Should().Be(0);
 
-        await Task.Delay(250);
-        var reclaimed = await driver.PopAsync("reclaim");
+        var reclaimed = await PopEventuallyAsync(driver, "reclaim");
         reclaimed!.Id.Should().Be(message.Id);
         reclaimed.Attempts.Should().Be(1);
     }
@@ -64,19 +64,23 @@ public sealed class DatabaseQueueProviderTests : QueueDriverContractTests
         var stale = (await driver.PopAsync("fencing"))!;
         stale.ReservationId.Should().NotBeNullOrEmpty();
 
-        await Task.Delay(900); // the first worker is "too slow": its reservation expires and is reclaimed
-        var current = (await driver.PopAsync("fencing"))!;
+        var current = (await PopEventuallyAsync(driver, "fencing"))!;
         current.Id.Should().Be(message.Id);
         current.ReservationId.Should().NotBe(stale.ReservationId);
 
         await driver.AckAsync(stale);                              // must NOT delete the row the second worker owns
-        (await driver.SizeAsync("fencing")).Should().Be(1);
+        var afterStaleAck = await driver.GetSizesAsync("fencing");
+        afterStaleAck.Ready.Should().Be(0);
+        afterStaleAck.Delayed.Should().Be(0);
+        afterStaleAck.Reserved.Should().Be(1);
+        (await driver.SizeAsync("fencing")).Should().Be(0);
 
         await driver.ReleaseAsync(stale, TimeSpan.Zero);           // must NOT make it available to a third worker
         (await driver.PopAsync("fencing")).Should().BeNull();
 
         (await driver.TryFailAsync(stale)).Should().BeFalse();               // must NOT mark the live job as failed
-        (await driver.SizeAsync("fencing")).Should().Be(1);
+        (await driver.GetSizesAsync("fencing")).Reserved.Should().Be(1);
+        (await driver.SizeAsync("fencing")).Should().Be(0);
 
         await driver.AckAsync(current);                            // the real owner still completes it
         (await driver.SizeAsync("fencing")).Should().Be(0);
@@ -218,6 +222,48 @@ public sealed class RedisQueueProviderTests : QueueDriverContractTests
     public Task Shared_contract() => RunContractAsync();
 
     [ServiceFact("NARAVEL_TEST_REDIS")]
+    public async Task Due_delayed_messages_are_reported_ready_before_they_are_popped()
+    {
+        _multiplexer = ConnectionMultiplexer.Connect(Environment.GetEnvironmentVariable("NARAVEL_TEST_REDIS")!);
+        try
+        {
+            var now = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            var clock = new FakeTimeProvider(now);
+            var driver = new RedisQueueDriver(_multiplexer, TimeSpan.FromMinutes(1), timeProvider: clock);
+            var queue = QueueName("sizes-delay");
+            var message = new QueuedMessage
+            {
+                Queue = queue,
+                JobType = "job",
+                Payload = "{}",
+                CreatedAt = now,
+                AvailableAt = now.AddSeconds(5)
+            };
+
+            await driver.PushAsync(message);
+            var beforeDue = await driver.GetSizesAsync(queue);
+            beforeDue.Ready.Should().Be(0);
+            beforeDue.Delayed.Should().Be(1);
+
+            clock.Advance(TimeSpan.FromSeconds(5));
+            var due = await driver.GetSizesAsync(queue);
+            due.Ready.Should().Be(1);
+            due.Delayed.Should().Be(0);
+            due.Reserved.Should().Be(0);
+            (await driver.SizeAsync(queue)).Should().Be(1);
+
+            var popped = await driver.PopAsync(queue);
+            popped!.Id.Should().Be(message.Id);
+            (await driver.GetSizesAsync(queue)).Reserved.Should().Be(1);
+            await driver.AckAsync(popped);
+        }
+        finally
+        {
+            await CleanupAsync();
+        }
+    }
+
+    [ServiceFact("NARAVEL_TEST_REDIS")]
     public async Task Stale_worker_cannot_ack_release_or_fail_a_reservation_that_another_worker_now_owns()
     {
         _multiplexer = ConnectionMultiplexer.Connect(Environment.GetEnvironmentVariable("NARAVEL_TEST_REDIS")!);
@@ -231,7 +277,6 @@ public sealed class RedisQueueProviderTests : QueueDriverContractTests
             var stale = (await driver.PopAsync(queue))!;
             stale.ReservationId.Should().NotBeNullOrEmpty();
 
-            await Task.Delay(1300); // reservation expires; the next Pop reclaims it for a second worker
             var current = (await PopEventuallyAsync(driver, queue))!;
             current.Id.Should().Be(message.Id);
             current.ReservationId.Should().NotBe(stale.ReservationId);
@@ -325,8 +370,45 @@ public sealed class RedisBatchRepositoryTests
 
 public sealed class RabbitMqQueueProviderTests : QueueDriverContractTests
 {
+    protected override bool ReportsReservedCount => false;
+
     [ServiceFact("NARAVEL_TEST_RABBITMQ")]
     public Task Shared_contract() => RunContractAsync();
+
+    [ServiceFact("NARAVEL_TEST_RABBITMQ")]
+    public async Task Sizes_include_delayed_messages_until_expiry_and_exclude_reserved_messages()
+    {
+        var driver = CreateDriver();
+        var queue = QueueName("sizes-delay");
+        try
+        {
+            await driver.GetSizesAsync(queue);
+            await driver.PushAsync(Msg(queue, delay: TimeSpan.FromSeconds(10)));
+            var delayed = await GetSizesEventuallyAsync(
+                driver, queue, sizes => sizes.Ready == 0 && sizes.Delayed == 1, timeoutMs: 30000);
+            delayed.Reserved.Should().BeNull();
+            (await driver.SizeAsync(queue)).Should().Be(1);
+
+            var ready = await GetSizesEventuallyAsync(
+                driver, queue, sizes => sizes.Ready == 1 && sizes.Delayed == 0, timeoutMs: 30000);
+            ready.Reserved.Should().BeNull();
+
+            var reserved = (await PopEventuallyAsync(driver, queue, TimeSpan.FromSeconds(10)))!;
+            var afterPop = await GetSizesEventuallyAsync(
+                driver, queue, sizes => sizes.Ready == 0 && sizes.Delayed == 0, timeoutMs: 10000);
+            afterPop.Reserved.Should().BeNull();
+            (await driver.SizeAsync(queue)).Should().Be(0);
+
+            await driver.AckAsync(reserved);
+            (await driver.SizeAsync(queue)).Should().Be(0);
+        }
+        finally
+        {
+            if (driver is IAsyncDisposable asyncDisposable)
+                await asyncDisposable.DisposeAsync();
+            await CleanupAsync();
+        }
+    }
 
     protected override IQueueDriver CreateDriver()
     {
@@ -533,13 +615,13 @@ public sealed class KafkaQueueProviderTests : QueueDriverContractTests
         }
     }
 
-    protected override bool SupportsSize => false;
+    protected override bool SizeIsUnavailable => true;
+
+    protected override bool ReportsReservedCount => false;
 
     protected override bool SupportsDelayedDelivery => false;
 
     protected override Task WarmUpQueueAsync(IQueueDriver driver, string queue) => WarmUpWithProbeAsync(driver, queue);
-
-    protected override Task SettleBeforePriorityPopAsync() => Task.Delay(TimeSpan.FromSeconds(1));
 
     protected override IQueueDriver CreateDriver()
         => new KafkaQueueDriver(

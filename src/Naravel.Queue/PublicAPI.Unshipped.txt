@@ -1,6 +1,12 @@
 #nullable enable
 Naravel.Queue.Dispatch.JobDispatcher.JobDispatcher(Naravel.Queue.QueueManager! manager, Naravel.Queue.Serialization.IJobSerializer! serializer, Naravel.Queue.Serialization.IJobTypeRegistry! jobTypes, Naravel.Queue.Batching.IBatchRepository! batchRepository, Naravel.Queue.Dispatch.IUniqueJobGate? uniqueGate = null, System.TimeProvider? timeProvider = null) -> void
 Naravel.Queue.Drivers.IQueueDriver.TryAckAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+Naravel.Queue.Drivers.IQueueDriver.GetSizesAsync(string! queue, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Naravel.Queue.Drivers.QueueSizes!>!
+Naravel.Queue.Drivers.QueueSizes
+Naravel.Queue.Drivers.QueueSizes.QueueSizes(long ready, long delayed, long? reserved) -> void
+Naravel.Queue.Drivers.QueueSizes.Delayed.get -> long
+Naravel.Queue.Drivers.QueueSizes.Ready.get -> long
+Naravel.Queue.Drivers.QueueSizes.Reserved.get -> long?
 Naravel.Queue.Drivers.QueuedMessage.UniqueOwnerToken.get -> string?
 Naravel.Queue.Drivers.QueuedMessage.UniqueOwnerToken.set -> void
 Naravel.Queue.Failed.FailedJobManager.FailedJobManager(Naravel.Queue.Failed.IFailedJobStore! store, Naravel.Queue.QueueManager! queues, System.TimeProvider? timeProvider = null) -> void
