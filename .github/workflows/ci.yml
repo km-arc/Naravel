@@ -330,32 +330,9 @@ jobs:
         run: >-
           dotnet test tests/Naravel.Cache.Tests/Naravel.Cache.Tests.csproj
           -c Release --no-build --no-restore
-          --filter "Category!=TemporaryMemcachedTtlRepro"
           --logger "trx;LogFileName=CacheProviders.trx"
           --results-directory TestResults/Providers/Cache
           --collect:"XPlat Code Coverage"
-
-      - name: "TEMPORARY: reproduce Memcached TTL timing failure"
-        if: always() && steps.build.outcome == 'success'
-        shell: bash
-        run: |
-          set +e
-          dotnet test tests/Naravel.Cache.Tests/Naravel.Cache.Tests.csproj \
-            -c Release --no-build --no-restore \
-            --filter "Category=TemporaryMemcachedTtlRepro" \
-            --logger "console;verbosity=detailed" > memcached-ttl-repro.log 2>&1
-          test_status=$?
-          set -e
-          cat memcached-ttl-repro.log
-          if [[ "$test_status" -eq 0 ]]; then
-            echo "::error title=TTL timing hypothesis not reproduced::The artificial-delay variant passed."
-            exit 1
-          fi
-          if ! grep -Fq "Expected boolean to be False, but found True." memcached-ttl-repro.log; then
-            echo "::error title=Unexpected reproduction failure::The expected TTL assertion was not found."
-            exit 1
-          fi
-          echo "Confirmed: the artificial-delay variant failed at the same expected-false assertion."
 
       - name: Queue coordination integration tests
         if: always() && steps.build.outcome == 'success'
@@ -773,6 +750,136 @@ jobs:
           name: lease-mutation-reports
           path: TestResults/Mutation/**
           if-no-files-found: error
+
+  # TEMPORARY: repeat unchanged Memcached TTL failures to establish the pre-fix failure rate.
+  memcached-ttl-baseline:
+    name: "TEMPORARY: Memcached TTL baseline (100 runs)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      memcached:
+        image: memcached:1.6.39
+        ports:
+          - 11211:11211
+        options: >-
+          --health-cmd "timeout 2 bash -c '</dev/tcp/localhost/11211' || exit 1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NARAVEL_TEST_MEMCACHED: 127.0.0.1:11211
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore and build cache tests
+        id: build
+        run: |
+          dotnet restore tests/Naravel.Cache.Tests/Naravel.Cache.Tests.csproj
+          dotnet build tests/Naravel.Cache.Tests/Naravel.Cache.Tests.csproj -c Release --no-restore
+
+      - name: "TEMPORARY: run original TTL tests 100 times"
+        shell: bash
+        run: |
+          set -uo pipefail
+          filter='FullyQualifiedName~MemcachedRateLimiterServerTests.Attempts_do_not_extend_the_window|FullyQualifiedName~MemcachedCacheStoreContractTests.Shared_contract'
+          log_dir="$(mktemp -d)"
+          passed=0
+          failed=0
+          limiter_failures=0
+          contract_failures=0
+          for iteration in $(seq 1 100); do
+            log="$log_dir/run-$iteration.log"
+            if dotnet test tests/Naravel.Cache.Tests/Naravel.Cache.Tests.csproj \
+              -c Release --no-build --no-restore --filter "$filter" >"$log" 2>&1; then
+              passed=$((passed + 1))
+            else
+              failed=$((failed + 1))
+              if grep -Fq "MemcachedRateLimiterServerTests.Attempts_do_not_extend_the_window" "$log"; then
+                limiter_failures=$((limiter_failures + 1))
+              fi
+              if grep -Fq "MemcachedCacheStoreContractTests.Shared_contract" "$log"; then
+                contract_failures=$((contract_failures + 1))
+              fi
+              echo "::error title=Memcached TTL baseline failed::iteration $iteration"
+              grep -E 'Failed!|Failed |Error Message:|Expected .* but found|Stack Trace:|at Naravel.Cache.Tests' "$log" | head -20 || true
+            fi
+          done
+          {
+            echo "### TEMPORARY Memcached TTL baseline"
+            echo "| Variant | Test invocations | Passing | Failing | Rate-limiter failures | Contract failures |"
+            echo "| --- | ---: | ---: | ---: | ---: | ---: |"
+            echo "| Normal | 100 | $passed | $failed | $limiter_failures | $contract_failures |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Normal baseline: $passed/100 passed; $failed failed ($limiter_failures rate-limiter, $contract_failures contract)."
+          if [ "$failed" -ne 0 ]; then exit 1; fi
+
+      - name: "TEMPORARY: run original TTL tests 100 times under parallel load"
+        if: always() && steps.build.outcome == 'success'
+        shell: bash
+        run: |
+          set -uo pipefail
+          filter='FullyQualifiedName~MemcachedRateLimiterServerTests.Attempts_do_not_extend_the_window|FullyQualifiedName~MemcachedCacheStoreContractTests.Shared_contract'
+          log_dir="$(mktemp -d)"
+          run_worker() {
+            worker="$1"
+            passed=0
+            failed=0
+            limiter_failures=0
+            contract_failures=0
+            for iteration in $(seq 1 25); do
+              log="$log_dir/worker-$worker-run-$iteration.log"
+              if dotnet test tests/Naravel.Cache.Tests/Naravel.Cache.Tests.csproj \
+                -c Release --no-build --no-restore --filter "$filter" >"$log" 2>&1; then
+                passed=$((passed + 1))
+              else
+                failed=$((failed + 1))
+                if grep -Fq "MemcachedRateLimiterServerTests.Attempts_do_not_extend_the_window" "$log"; then
+                  limiter_failures=$((limiter_failures + 1))
+                fi
+                if grep -Fq "MemcachedCacheStoreContractTests.Shared_contract" "$log"; then
+                  contract_failures=$((contract_failures + 1))
+                fi
+                echo "::error title=Memcached TTL load baseline failed::worker $worker iteration $iteration"
+                grep -E 'Failed!|Failed |Error Message:|Expected .* but found|Stack Trace:|at Naravel.Cache.Tests' "$log" | head -20 || true
+              fi
+            done
+            printf '%s %s %s %s\n' "$passed" "$failed" "$limiter_failures" "$contract_failures" > "$log_dir/worker-$worker.summary"
+            [ "$failed" -eq 0 ]
+          }
+          workers=()
+          for worker in 1 2 3 4; do
+            run_worker "$worker" &
+            workers+=("$!")
+          done
+          load_failed=0
+          for pid in "${workers[@]}"; do
+            if wait "$pid"; then :; else load_failed=1; fi
+          done
+          passed=0
+          failed=0
+          limiter_failures=0
+          contract_failures=0
+          for worker in 1 2 3 4; do
+            read -r worker_passed worker_failed worker_limiter worker_contract < "$log_dir/worker-$worker.summary"
+            passed=$((passed + worker_passed))
+            failed=$((failed + worker_failed))
+            limiter_failures=$((limiter_failures + worker_limiter))
+            contract_failures=$((contract_failures + worker_contract))
+          done
+          {
+            echo "### TEMPORARY Memcached TTL baseline under parallel load"
+            echo "| Variant | Test invocations | Passing | Failing | Rate-limiter failures | Contract failures |"
+            echo "| --- | ---: | ---: | ---: | ---: | ---: |"
+            echo "| Four concurrent test workers | 100 | $passed | $failed | $limiter_failures | $contract_failures |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Parallel-load baseline: $passed/100 passed; $failed failed ($limiter_failures rate-limiter, $contract_failures contract)."
+          if [ "$load_failed" -ne 0 ] || [ "$failed" -ne 0 ]; then exit 1; fi
 
   # The one check branch protection needs. A database job skipped by the path filter counts as success; any failure,
   # cancellation or missing result fails it, so a filtered job can never block a merge by being absent.

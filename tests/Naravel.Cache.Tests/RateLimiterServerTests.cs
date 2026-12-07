@@ -185,20 +185,6 @@ public sealed class MemcachedRateLimiterServerTests : RateLimiterServerTests
     public Task Attempts_do_not_extend_the_window() => Attempts_inside_the_window_do_not_extend_it_on_the_server();
 
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]
-    [Trait("Category", "TemporaryMemcachedTtlRepro")]
-    public async Task Temporary_delay_reproduces_the_memcached_ttl_boundary_failure()
-    {
-        await using var replica = await Replica(NewPrefix());
-        var limiter = replica.Services.GetRequiredService<IRateLimiter>();
-        var window = TimeSpan.FromSeconds(3);
-
-        (await limiter.AttemptAsync("delayed-slide", "u", 1, window)).Allowed.Should().BeTrue();
-        await Task.Delay(TimeSpan.FromMilliseconds(2500));
-
-        (await limiter.AttemptAsync("delayed-slide", "u", 1, window)).Allowed.Should().BeFalse();
-    }
-
-    [ServiceFact("NARAVEL_TEST_MEMCACHED")]
     public Task Isolation() => Subjects_and_limiters_are_isolated_on_the_server();
 
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]
