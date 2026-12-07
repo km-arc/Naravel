@@ -82,9 +82,12 @@ public abstract class QueueDriverContractTests : IDisposable
     // race the consumer joining its group. Other drivers keep the default no-op and are tested exactly as before.
     protected virtual Task WarmUpQueueAsync(IQueueDriver driver, string queue) => Task.CompletedTask;
 
-    // Kafka only prioritizes records that already reached the consumer in one poll batch (documented limitation: later
-    // arrivals are not reordered). Producers are awaited before the priority assertion starts.
-    protected virtual Task SettleBeforePriorityPopAsync() => Task.CompletedTask;
+    // Kafka only prioritizes records already available in one poll batch; its provider overrides this with a bounded
+    // broker-visibility check before the shared priority assertion.
+    protected virtual Task SettleBeforePriorityPopAsync(
+        IQueueDriver driver,
+        string queue,
+        IReadOnlyCollection<string> messageIds) => Task.CompletedTask;
 
     protected async Task WarmUpWithProbeAsync(IQueueDriver driver, string queue)
     {
@@ -221,7 +224,7 @@ public abstract class QueueDriverContractTests : IDisposable
                 var high = Msg(priorityQueue, priority: 9);
                 await driver.PushAsync(low);
                 await driver.PushAsync(high);
-                await SettleBeforePriorityPopAsync();
+                await SettleBeforePriorityPopAsync(driver, priorityQueue, new[] { low.Id, high.Id });
                 (await PopEventuallyAsync(driver, priorityQueue))!.Id.Should().Be(high.Id);
                 (await PopEventuallyAsync(driver, priorityQueue))!.Id.Should().Be(low.Id);
             }

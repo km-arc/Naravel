@@ -16,6 +16,7 @@ using Naravel.Queue.Redis;
 using Naravel.Queue.RabbitMQ;
 using Naravel.Queue.Tests;
 using Naravel.Testing;
+using Naravel.Queue.Serialization;
 using RabbitMQ.Client;
 using StackExchange.Redis;
 using Xunit.Abstractions;
@@ -622,6 +623,38 @@ public sealed class KafkaQueueProviderTests : QueueDriverContractTests
     protected override bool SupportsDelayedDelivery => false;
 
     protected override Task WarmUpQueueAsync(IQueueDriver driver, string queue) => WarmUpWithProbeAsync(driver, queue);
+
+    protected override Task SettleBeforePriorityPopAsync(
+        IQueueDriver driver,
+        string queue,
+        IReadOnlyCollection<string> messageIds)
+    {
+        var remaining = new HashSet<string>(messageIds, StringComparer.Ordinal);
+        var bootstrapServers = Environment.GetEnvironmentVariable("NARAVEL_TEST_KAFKA")!;
+        var config = new ConsumerConfig
+        {
+            BootstrapServers = bootstrapServers,
+            GroupId = "naravel-priority-probe-" + Guid.NewGuid().ToString("N"),
+            AutoOffsetReset = AutoOffsetReset.Earliest,
+            EnableAutoCommit = false
+        };
+        using var consumer = new ConsumerBuilder<string, string>(config).Build();
+        consumer.Subscribe($"netqueue-{queue}");
+        var started = Stopwatch.GetTimestamp();
+        while (remaining.Count > 0)
+        {
+            var result = consumer.Consume(TimeSpan.FromMilliseconds(100));
+            if (result?.Message?.Value is { } json &&
+                QueueEnvelopeJson.Deserialize(json) is { } message)
+                remaining.Remove(message.Id);
+
+            if (Stopwatch.GetElapsedTime(started) >= TimeSpan.FromSeconds(10))
+                throw new Xunit.Sdk.XunitException(
+                    $"Kafka did not make both priority messages visible before the bounded checkpoint; {remaining.Count} remain.");
+        }
+
+        return Task.CompletedTask;
+    }
 
     protected override IQueueDriver CreateDriver()
         => new KafkaQueueDriver(
