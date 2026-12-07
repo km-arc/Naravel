@@ -54,6 +54,14 @@ public sealed class SchedulerRedisOverlapTests
             before.Should().NotBeNull("the lock is held");
             before!.Value.Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(60)).And.BeGreaterThan(TimeSpan.Zero);
 
+            var baselineDropped = await WaitUntilAsync(
+                async () => await first.Database.KeyTimeToLiveAsync(LockKey(prefix)) <= before.Value - TimeSpan.FromSeconds(1),
+                TimeSpan.FromSeconds(10));
+            baselineDropped.Should().BeTrue("the lease TTL is allowed to move down before a renewal");
+
+            before = await first.Database.KeyTimeToLiveAsync(LockKey(prefix));
+            before.Should().NotBeNull();
+
             var renewed = await WaitUntilAsync(
                 async () => await first.Database.KeyTimeToLiveAsync(LockKey(prefix)) > before.Value + TimeSpan.FromMilliseconds(500),
                 TimeSpan.FromSeconds(30));
