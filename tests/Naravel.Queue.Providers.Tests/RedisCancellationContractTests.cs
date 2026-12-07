@@ -38,17 +38,34 @@ public sealed class RedisCancellationContractTests
     {
         var repository = (RedisBatchRepository)RuntimeHelpers.GetUninitializedObject(typeof(RedisBatchRepository));
         var batch = new QueueBatch { TotalJobs = 1 };
+        var member = new QueuedMessage
+        {
+            Id = $"{batch.Id}-0",
+            BatchId = batch.Id,
+            Queue = "jobs",
+            JobType = "job",
+            Payload = "{}"
+        };
 
         await AssertAllCancelledAsync(new Dictionary<string, Func<CancellationToken, Task>>
         {
             ["RegisterAsync"] = token => repository.RegisterAsync(batch, new BatchOptions(), token),
+            ["RegisterDispatchAsync"] = token => repository.RegisterDispatchAsync(
+                batch, new BatchOptions(), [member], DateTimeOffset.UnixEpoch, token),
+            ["GetDispatchingBatchIdsAsync"] = token => repository.GetDispatchingBatchIdsAsync(DateTimeOffset.UnixEpoch, token),
+            ["ReconcileAsync"] = token => repository.ReconcileAsync(
+                batch.Id, null, (_, _) => Task.FromResult(true), token),
             ["GetAsync"] = token => repository.GetAsync(batch.Id, token),
             ["IsCancelledAsync"] = token => repository.IsCancelledAsync(batch.Id, token),
             ["CancelAsync"] = token => repository.CancelAsync(batch.Id, token),
             ["MarkJobCompletedAsync"] = token => repository.MarkJobCompletedAsync(batch.Id, token),
+            ["MarkJobCompletedAsync with member id"] = token => repository.MarkJobCompletedAsync(batch.Id, member.Id, token),
             ["MarkJobFailedAsync"] = token => repository.MarkJobFailedAsync(batch.Id, new InvalidOperationException("failed"), token),
+            ["MarkJobFailedAsync with member id"] = token => repository.MarkJobFailedAsync(batch.Id, member.Id, new InvalidOperationException("failed"), token),
             ["MarkJobCancelledAsync"] = token => repository.MarkJobCancelledAsync(batch.Id, token),
-            ["ResumePendingCallbacksAsync"] = token => repository.ResumePendingCallbacksAsync(token)
+            ["MarkJobCancelledAsync with member id"] = token => repository.MarkJobCancelledAsync(batch.Id, member.Id, token),
+            ["ResumePendingCallbacksAsync"] = token => repository.ResumePendingCallbacksAsync(token),
+            ["PruneFinishedAsync"] = async token => { await repository.PruneFinishedAsync(token); }
         });
     }
 

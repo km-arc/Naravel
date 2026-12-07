@@ -71,6 +71,18 @@ public interface IQueueDriver
     Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default);
 }
 
+/// <summary>Optional queue-driver capability for idempotent publication by the message's existing id.</summary>
+/// <remarks>
+/// <para><b>Laravel equivalent:</b> provider-side duplicate suppression during queue publication.</para>
+/// <para><b>Why it exists:</b> durable batch reconciliation can safely repeat a publish when a driver can enforce the message primary key.</para>
+/// <para><b>What was intentionally not ported:</b> drivers without this capability remain at-least-once and may deliver a duplicate.</para>
+/// </remarks>
+public interface IIdempotentQueueDriver
+{
+    /// <summary>Publishes the message if no message with its id is currently stored.</summary>
+    Task PushIfAbsentAsync(QueuedMessage message, CancellationToken cancellationToken = default);
+}
+
 /// <summary>Counts the messages currently ready, delayed and reserved in a queue.</summary>
 /// <remarks>
 /// <b>Laravel equivalent:</b> the queue size query. This type exists to separate pending work from

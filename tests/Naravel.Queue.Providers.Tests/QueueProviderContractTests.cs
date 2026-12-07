@@ -180,6 +180,81 @@ public sealed class DatabaseQueueProviderTests : QueueDriverContractTests
     }
 
     [Fact]
+    public async Task Dispatch_members_persist_before_publication_and_reconcile_after_repository_recreation()
+    {
+        var factory = new SqliteQueueContextFactory(_options);
+        var repository = new DatabaseBatchRepository<SqliteQueueContext>(factory, new BatchCallbackRegistry());
+        var batch = new QueueBatch { TotalJobs = 2 };
+        var messages = Enumerable.Range(0, 2).Select(index => new QueuedMessage
+        {
+            Id = $"{batch.Id}-{index}",
+            BatchId = batch.Id,
+            Queue = "batch-recovery",
+            JobType = "test",
+            Payload = "{}"
+        }).ToArray();
+
+        await repository.RegisterDispatchAsync(
+            batch,
+            new BatchOptions(),
+            messages,
+            DateTimeOffset.UtcNow,
+            CancellationToken.None);
+
+        var restarted = new DatabaseBatchRepository<SqliteQueueContext>(factory, new BatchCallbackRegistry());
+        var persisted = (await restarted.GetAsync(batch.Id, CancellationToken.None))!;
+        persisted.DispatchStatus.Should().Be(BatchDispatchStatus.Dispatching);
+        persisted.DispatchMembers.Select(member => member.Status)
+            .Should().OnlyContain(status => status == BatchDispatchStatus.Dispatching);
+
+        Func<Task> cancelledReconcile = () => restarted.ReconcileAsync(
+            batch.Id,
+            null,
+            (_, _) => throw new OperationCanceledException(),
+            CancellationToken.None);
+        await cancelledReconcile.Should().ThrowAsync<OperationCanceledException>();
+
+        var publishedIds = new List<string>();
+        await restarted.ReconcileAsync(batch.Id, null, (message, _) =>
+        {
+            message.BatchId.Should().Be(batch.Id);
+            publishedIds.Add(message.Id);
+            return Task.FromResult(true);
+        }, CancellationToken.None);
+        await restarted.ReconcileAsync(batch.Id, null, (message, _) =>
+        {
+            message.BatchId.Should().Be(batch.Id);
+            publishedIds.Add(message.Id);
+            return Task.FromResult(true);
+        }, CancellationToken.None);
+
+        publishedIds.Should().Equal($"{batch.Id}-0", $"{batch.Id}-1");
+        (await restarted.GetAsync(batch.Id, CancellationToken.None))!.DispatchStatus.Should().Be(BatchDispatchStatus.Dispatched);
+    }
+
+    [Fact]
+    public async Task Database_driver_deduplicates_batch_republication_by_message_id()
+    {
+        var driver = new DatabaseQueueDriver<SqliteQueueContext>(new SqliteQueueContextFactory(_options));
+        var message = new QueuedMessage
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            BatchId = Guid.NewGuid().ToString("N"),
+            Queue = "batch-idempotency",
+            JobType = "test",
+            Payload = "{}"
+        };
+
+        await driver.PushIfAbsentAsync(message);
+        await driver.PushIfAbsentAsync(message);
+
+        var sizes = await driver.GetSizesAsync(message.Queue);
+        sizes.Ready.Should().Be(1);
+        (await driver.PopAsync(message.Queue))!.Id.Should().Be(message.Id);
+        (await driver.PopAsync(message.Queue)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task Failed_job_can_be_retried_after_recreating_the_sqlite_store()
     {
         var factory = new SqliteQueueContextFactory(_options);
@@ -366,6 +441,70 @@ public sealed class RedisBatchRepositoryTests
         var database = multiplexer.GetDatabase();
         await database.KeyDeleteAsync($"{keyPrefix}:{batch.Id}");
         await database.SetRemoveAsync($"{keyPrefix}:index", batch.Id);
+    }
+
+    [ServiceFact("NARAVEL_TEST_REDIS")]
+    public async Task Dispatch_members_survive_repository_recreation_and_resume_idempotently()
+    {
+        using var multiplexer = ConnectionMultiplexer.Connect(Environment.GetEnvironmentVariable("NARAVEL_TEST_REDIS")!);
+        var keyPrefix = $"netqueue:tests:batches:dispatch:{Guid.NewGuid():N}";
+        var callbacks = new BatchCallbackRegistry();
+        var repository = new RedisBatchRepository(multiplexer, callbacks, keyPrefix);
+        var batch = new QueueBatch { TotalJobs = 2 };
+        var messages = Enumerable.Range(0, 2).Select(index => new QueuedMessage
+        {
+            Id = $"{batch.Id}-{index}",
+            BatchId = batch.Id,
+            Queue = "batch-recovery",
+            JobType = "test",
+            Payload = "{}"
+        }).ToArray();
+
+        try
+        {
+            await repository.RegisterDispatchAsync(
+                batch,
+                new BatchOptions(),
+                messages,
+                DateTimeOffset.UtcNow,
+                CancellationToken.None);
+
+            var restarted = new RedisBatchRepository(multiplexer, callbacks, keyPrefix);
+            var persisted = (await restarted.GetAsync(batch.Id, CancellationToken.None))!;
+            persisted.DispatchStatus.Should().Be(BatchDispatchStatus.Dispatching);
+            persisted.DispatchMembers.Select(member => member.Status)
+                .Should().OnlyContain(status => status == BatchDispatchStatus.Dispatching);
+
+            Func<Task> cancelledReconcile = () => restarted.ReconcileAsync(
+                batch.Id,
+                null,
+                (_, _) => throw new OperationCanceledException(),
+                CancellationToken.None);
+            await cancelledReconcile.Should().ThrowAsync<OperationCanceledException>();
+
+            var publishedIds = new List<string>();
+            await restarted.ReconcileAsync(batch.Id, null, (message, _) =>
+            {
+                message.BatchId.Should().Be(batch.Id);
+                publishedIds.Add(message.Id);
+                return Task.FromResult(true);
+            }, CancellationToken.None);
+            await restarted.ReconcileAsync(batch.Id, null, (message, _) =>
+            {
+                message.BatchId.Should().Be(batch.Id);
+                publishedIds.Add(message.Id);
+                return Task.FromResult(true);
+            }, CancellationToken.None);
+
+            publishedIds.Should().Equal($"{batch.Id}-0", $"{batch.Id}-1");
+            (await restarted.GetAsync(batch.Id, CancellationToken.None))!.DispatchStatus.Should().Be(BatchDispatchStatus.Dispatched);
+        }
+        finally
+        {
+            var database = multiplexer.GetDatabase();
+            await database.KeyDeleteAsync($"{keyPrefix}:{batch.Id}");
+            await database.SetRemoveAsync($"{keyPrefix}:index", batch.Id);
+        }
     }
 }
 

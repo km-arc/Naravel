@@ -12,4 +12,7 @@ internal static class QueueTelemetry
     internal static readonly Counter<long> Retried = Meter.CreateCounter<long>("naravel.queue.retried");
     internal static readonly Counter<long> Outcome = Meter.CreateCounter<long>("naravel.queue.outcome");
     internal static readonly Histogram<double> ProcessingDuration = Meter.CreateHistogram<double>("naravel.queue.processing.duration", "ms");
+    internal static readonly Counter<long> BatchDispatchMembers = Meter.CreateCounter<long>("naravel.queue.batch.dispatch.members");
+    internal static readonly Counter<long> BatchReconciliations = Meter.CreateCounter<long>("naravel.queue.batch.reconciliations");
+    internal static readonly Counter<long> BatchReconciliationFailures = Meter.CreateCounter<long>("naravel.queue.batch.reconciliation.failures");
 }

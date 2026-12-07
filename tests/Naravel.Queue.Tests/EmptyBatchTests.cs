@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Naravel.Queue.Batching;
 using Naravel.Queue.Dispatch;
+using Naravel.Queue.Drivers;
 using Naravel.Queue.Jobs;
 using Naravel.Queue.Testing;
 
@@ -73,12 +74,38 @@ public class EmptyBatchTests
             return _inner.RegisterAsync(batch, options, cancellationToken);
         }
 
+        public Task RegisterDispatchAsync(
+            QueueBatch batch,
+            BatchOptions options,
+            IReadOnlyList<QueuedMessage> messages,
+            DateTimeOffset dispatchStartedAt,
+            CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _registered);
+            return _inner.RegisterDispatchAsync(batch, options, messages, dispatchStartedAt, cancellationToken);
+        }
+
+        public Task<IReadOnlyList<string>> GetDispatchingBatchIdsAsync(
+            DateTimeOffset dispatchStartedBefore,
+            CancellationToken cancellationToken)
+            => _inner.GetDispatchingBatchIdsAsync(dispatchStartedBefore, cancellationToken);
+
+        public Task ReconcileAsync(
+            string batchId,
+            long? fencingToken,
+            Func<QueuedMessage, CancellationToken, Task<bool>> publishMemberAsync,
+            CancellationToken cancellationToken)
+            => _inner.ReconcileAsync(batchId, fencingToken, publishMemberAsync, cancellationToken);
+
         public Task<QueueBatch?> GetAsync(string batchId, CancellationToken cancellationToken) => _inner.GetAsync(batchId, cancellationToken);
         public Task<bool> IsCancelledAsync(string batchId, CancellationToken cancellationToken) => _inner.IsCancelledAsync(batchId, cancellationToken);
         public Task CancelAsync(string batchId, CancellationToken cancellationToken) => _inner.CancelAsync(batchId, cancellationToken);
         public Task MarkJobCompletedAsync(string batchId, CancellationToken cancellationToken) => _inner.MarkJobCompletedAsync(batchId, cancellationToken);
+        public Task MarkJobCompletedAsync(string batchId, string jobId, CancellationToken cancellationToken) => _inner.MarkJobCompletedAsync(batchId, jobId, cancellationToken);
         public Task MarkJobFailedAsync(string batchId, Exception exception, CancellationToken cancellationToken) => _inner.MarkJobFailedAsync(batchId, exception, cancellationToken);
+        public Task MarkJobFailedAsync(string batchId, string jobId, Exception exception, CancellationToken cancellationToken) => _inner.MarkJobFailedAsync(batchId, jobId, exception, cancellationToken);
         public Task MarkJobCancelledAsync(string batchId, CancellationToken cancellationToken) => _inner.MarkJobCancelledAsync(batchId, cancellationToken);
+        public Task MarkJobCancelledAsync(string batchId, string jobId, CancellationToken cancellationToken) => _inner.MarkJobCancelledAsync(batchId, jobId, cancellationToken);
         public Task ResumePendingCallbacksAsync(CancellationToken cancellationToken) => _inner.ResumePendingCallbacksAsync(cancellationToken);
     }
 }

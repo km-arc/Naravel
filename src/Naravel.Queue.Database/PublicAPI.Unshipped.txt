@@ -1,9 +1,32 @@
 #nullable enable
+Naravel.Queue.Database.DatabaseBatchRepository<TContext>.GetDispatchingBatchIdsAsync(System.DateTimeOffset dispatchStartedBefore, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<string!>!>!
+Naravel.Queue.Database.DatabaseBatchRepository<TContext>.MarkJobCancelledAsync(string! batchId, string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Database.DatabaseBatchRepository<TContext>.MarkJobCompletedAsync(string! batchId, string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Database.DatabaseBatchRepository<TContext>.MarkJobFailedAsync(string! batchId, string! jobId, System.Exception! exception, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Database.DatabaseBatchRepository<TContext>.ReconcileAsync(string! batchId, long? fencingToken, System.Func<Naravel.Queue.Drivers.QueuedMessage!, System.Threading.CancellationToken, System.Threading.Tasks.Task<bool>!>! publishMemberAsync, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Database.DatabaseBatchRepository<TContext>.RegisterDispatchAsync(Naravel.Queue.Batching.QueueBatch! batch, Naravel.Queue.Batching.BatchOptions! options, System.Collections.Generic.IReadOnlyList<Naravel.Queue.Drivers.QueuedMessage!>! messages, System.DateTimeOffset dispatchStartedAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Naravel.Queue.Database.DatabaseFailedJobStore<TContext>.DatabaseFailedJobStore(Microsoft.EntityFrameworkCore.IDbContextFactory<TContext!>! contextFactory, System.TimeProvider? timeProvider = null) -> void
 Naravel.Queue.Database.DatabaseJobEnqueuer.DatabaseJobEnqueuer(Naravel.Queue.Dispatch.IJobMessageFactory! factory, string! storeName) -> void
+Naravel.Queue.Database.DatabaseQueueDriver<TContext>.PushIfAbsentAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 static Naravel.Queue.Database.ServiceCollectionExtensions.AddNaravelDatabaseEnqueuer(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string? storeName = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 Naravel.Queue.Database.DatabaseQueueDriver<TContext>.TryAckAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
 Naravel.Queue.Database.DatabaseQueueDriver<TContext>.DatabaseQueueDriver(Microsoft.EntityFrameworkCore.IDbContextFactory<TContext!>! contextFactory, System.TimeSpan? visibilityTimeout = null, System.TimeProvider? timeProvider = null) -> void
 Naravel.Queue.Database.DatabaseQueueDriver<TContext>.GetSizesAsync(string! queue, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Naravel.Queue.Drivers.QueueSizes!>!
 Naravel.Queue.Database.JobRecord.UniqueOwnerToken.get -> string?
+Naravel.Queue.Database.QueueBatchMemberRecord
+Naravel.Queue.Database.QueueBatchMemberRecord.BatchId.get -> string!
+Naravel.Queue.Database.QueueBatchMemberRecord.BatchId.set -> void
+Naravel.Queue.Database.QueueBatchMemberRecord.DispatchStartedAt.get -> System.DateTimeOffset
+Naravel.Queue.Database.QueueBatchMemberRecord.DispatchStartedAt.set -> void
+Naravel.Queue.Database.QueueBatchMemberRecord.Envelope.get -> string!
+Naravel.Queue.Database.QueueBatchMemberRecord.Envelope.set -> void
+Naravel.Queue.Database.QueueBatchMemberRecord.FencingToken.get -> long?
+Naravel.Queue.Database.QueueBatchMemberRecord.FencingToken.set -> void
+Naravel.Queue.Database.QueueBatchMemberRecord.Index.get -> int
+Naravel.Queue.Database.QueueBatchMemberRecord.Index.set -> void
+Naravel.Queue.Database.QueueBatchMemberRecord.JobId.get -> string!
+Naravel.Queue.Database.QueueBatchMemberRecord.JobId.set -> void
+Naravel.Queue.Database.QueueBatchMemberRecord.QueueBatchMemberRecord() -> void
+Naravel.Queue.Database.QueueBatchMemberRecord.Status.get -> Naravel.Queue.Batching.BatchDispatchStatus
+Naravel.Queue.Database.QueueBatchMemberRecord.Status.set -> void
 Naravel.Queue.Database.JobRecord.UniqueOwnerToken.set -> void

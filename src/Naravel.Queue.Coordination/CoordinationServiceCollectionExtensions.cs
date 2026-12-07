@@ -5,8 +5,10 @@ using Naravel.Cache.Abstractions;
 using Naravel.Cache.Locks;
 using Naravel.Cache.Stores;
 using Naravel.Queue.Coordination;
+using Naravel.Queue.Batching;
 using Naravel.Queue;
 using Naravel.Queue.Dispatch;
+using Naravel.Queue.Extensions;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
@@ -40,6 +42,18 @@ public static class CoordinationServiceCollectionExtensions
                 throw new InvalidOperationException(MissingCacheMessage, exception);
             }
         });
+        services.Replace(ServiceDescriptor.Singleton<IBatchDispatchLock>(provider =>
+        {
+            try
+            {
+                return ActivatorUtilities.CreateInstance<CacheBatchDispatchLock>(provider);
+            }
+            catch (InvalidOperationException exception)
+            {
+                throw new InvalidOperationException(MissingCacheMessage, exception);
+            }
+        }));
+        services.AddQueueBatchReconciler();
         services.AddHostedService<CoordinationStartupCheck>();
         return services;
     }

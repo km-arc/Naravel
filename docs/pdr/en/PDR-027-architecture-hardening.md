@@ -328,6 +328,20 @@ failure followed by a later-offset acknowledgement and the Redis missing-message
    member IDs, and mark the batch dispatched after publication. On partial failure throw
    `PartialBatchDispatchException` with batch identity and member states. Provide an idempotent reconciler and
    `ReconcileAsync(batchId)`; do not claim atomic publication across arbitrary drivers.
+   The implementation uses `{batchId}-{memberIndex}` message ids and persists each serialized envelope, status,
+   dispatch timestamp and optional fence. EF Core stores members in `${batchTable}Members` (default
+   `QueueBatchesMembers`); Redis stores member fields in the batch hash. Reconciliation only republishes members
+   still in `Dispatching`, and repository state changes validate a newer fencing token where supported. The
+   Database queue driver implements id-based `PushIfAbsentAsync`; drivers without that capability remain
+   at-least-once and can deliver duplicates after an ambiguous publish. Queue depends only on the dispatch-lock
+   contract; `Naravel.Queue.Coordination` adapts the Cache lock lease. The default local lock is process-scoped,
+   so multi-instance deployments must register a shared lock provider. A broker-side atomic batch transaction was
+   rejected because the supported drivers do not share one transaction boundary. This owner-approved recovery
+   contract supersedes PDR-012b's earlier prohibition on unique jobs in batches: batch envelopes retain the original
+   unique owner token so a reconciler can idempotently reacquire its own lock; unique jobs remain disallowed in chains.
+   Batch callbacks retain the existing at-least-once contract; without a durable callback claim, concurrent recovery
+   by multiple instances may invoke the same callback concurrently, so callback handlers must be idempotent. Exactly-once
+   callback side effects are not promised.
 2. **AD-015 — Database connection binding:** the connection name comes only from the Database store configuration
    under `NaravelQueue:Stores`; remove separate connection override/default-store behavior. Add
    `AddNaravelDatabaseEnqueuer(storeName)`. The no-argument registration uses the default only when it is a Database

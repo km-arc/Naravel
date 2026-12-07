@@ -74,7 +74,8 @@ public sealed class DatabaseSchemaTests : IDisposable
         await QueueSchema.EnsureSqliteSchemaAsync(context, environment);
         await QueueSchema.EnsureSqliteSchemaAsync(context, environment);
 
-        (await TableNamesAsync(context)).Should().BeEquivalentTo("QueueJobs", "QueueFailedJobs", "QueueBatches");
+        (await TableNamesAsync(context)).Should().BeEquivalentTo(
+            "QueueJobs", "QueueFailedJobs", "QueueBatches", "QueueBatchesMembers");
     }
 
     [Theory]
@@ -109,7 +110,13 @@ public sealed class DatabaseSchemaTests : IDisposable
         await using var context = new SqliteQueueContext(_options);
         await QueueSchema.EnsureSqliteSchemaAsync(context, new TestEnvironment("Development"));
 
-        foreach (var entityType in new[] { typeof(JobRecord), typeof(FailedJobRecord), typeof(QueueBatchRecord) })
+        foreach (var entityType in new[]
+                 {
+                     typeof(JobRecord),
+                     typeof(FailedJobRecord),
+                     typeof(QueueBatchRecord),
+                     typeof(QueueBatchMemberRecord)
+                 })
         {
             var entity = context.Model.FindEntityType(entityType)!;
             var table = entity.GetTableName()!;
@@ -160,6 +167,7 @@ public sealed class DatabaseSchemaTests : IDisposable
     {
         QueueSchema.SqliteScript.Should().Contain("CREATE TABLE IF NOT EXISTS \"QueueJobs\"")
             .And.Contain("CREATE TABLE IF NOT EXISTS \"QueueFailedJobs\"")
-            .And.Contain("CREATE TABLE IF NOT EXISTS \"QueueBatches\"");
+            .And.Contain("CREATE TABLE IF NOT EXISTS \"QueueBatches\"")
+            .And.Contain("CREATE TABLE IF NOT EXISTS \"QueueBatchesMembers\"");
     }
 }

@@ -304,7 +304,7 @@ pushes a message; check the sequence first when it can be empty.
 
 The default batch repository is in-memory. For state shared across workers and restarts, register
 `AddDatabaseBatchRepository<AppDbContext>()` or `AddRedisBatchRepository("redis")`. The Database
-`ConfigureQueueJobs()` mapping also includes the `QueueBatches` table. Persistent repositories do
+`ConfigureQueueJobs()` mapping also includes the `QueueBatches` and `QueueBatchesMembers` tables. Persistent repositories do
 not store delegates; register a typed handler under an explicit alias and persist only its JSON
 payload:
 
@@ -321,8 +321,25 @@ Use `Catch(alias, payload)` for failed batches and `Finally(alias, payload)` for
 `AllowFailures = true` lets remaining jobs continue after a permanent failure; otherwise the batch
 is cancelled and not-yet-started jobs are acknowledged without execution. Explicit cancellation
 uses `IBatchRepository.CancelAsync(batchId, cancellationToken)`. Callbacks are at-least-once across
-process crashes and should be idempotent. A callback failure leaves its completion state pending so
-the next worker startup can retry it.
+process crashes and should be idempotent. Several application instances recovering the same finished
+batch may invoke a callback concurrently, so handlers must be safe for concurrent duplicate calls. A
+callback failure leaves its completion state pending so the next worker startup can retry it.
+
+**Batch publication recovery.** `BatchAsync` persists the batch and every member as `Dispatching`
+before the first queue write. Member message ids are deterministic (`{batchId}-{zeroBasedIndex}`).
+If publication stops partway through, it throws `PartialBatchDispatchException` with the batch id
+and payload-free member states; publication is not atomic across brokers. Call
+`AddQueueBatchReconciler()` to run the hosted recovery service. It scans every 5 seconds by default
+and considers a batch after it has remained in `Dispatching` for 30 seconds. The reconciler retries
+only members still marked `Dispatching`.
+
+The default batch lock is process-local. For several application instances, register
+`AddQueueCoordination()` with a shared Cache lock provider (for example Redis); it supplies the same
+owner-aware, optionally fenced lock contract to initial publication and reconciliation. The
+Database queue driver deduplicates a repeated batch publication by message id. Other drivers are
+at-least-once: if a broker accepted a message but the state update did not complete, a duplicate
+delivery is possible, so batch jobs must be idempotent. Custom `IBatchRepository` implementations
+must persist dispatch members and implement the reconciliation and message-id settlement methods.
 
 **Batch history.** The Redis and the database repository keep every batch they have registered, and a
 starting worker reads all of them to find callbacks that were not delivered, so the history only grows
@@ -386,8 +403,9 @@ Then create and apply an EF Core migration. **EF Core migrations are the product
 
 #### SQLite script and development/test helper
 
-For development, tests and tooling on SQLite, `QueueSchema` ships the DDL for `QueueJobs`, `QueueFailedJobs` and
-`QueueBatches` (also kept as `src/Naravel.Queue.Database/Schema/sqlite.sql`, so it can be run with the `sqlite3` CLI):
+For development, tests and tooling on SQLite, `QueueSchema` ships the DDL for `QueueJobs`, `QueueFailedJobs`,
+`QueueBatches` and `QueueBatchesMembers` (also kept as `src/Naravel.Queue.Database/Schema/sqlite.sql`, so it can be run
+with the `sqlite3` CLI):
 
 ```csharp
 // Opt-in: nothing creates tables on its own.
@@ -796,7 +814,7 @@ to `true`; only the Kafka driver returns `false`.
 | When | Exception and message |
 |---|---|
 | An `IUniqueJob` without the coordination package | `InvalidOperationException`: `SendWelcomeEmailJob implements IUniqueJob, but no IUniqueJobGate is registered, so uniqueness cannot be enforced. Call services.AddQueueCoordination() (package Naravel.Queue.Coordination, which needs AddNaravelCache()).` |
-| An `IUniqueJob` inside a chain or a batch | `ArgumentException`: `ReportJob implements IUniqueJob and cannot be part of a chain: a rejected duplicate would stall the sequence. Dispatch it on its own.` (`a batch` for a batch) |
+| An `IUniqueJob` inside a chain | `ArgumentException`: `ReportJob implements IUniqueJob and cannot be part of a chain: a rejected duplicate would stall the sequence. Dispatch it on its own.` |
 | `Chain()` with no job | `ArgumentException`: `A chain must contain at least one job.` |
 | `BatchAsync` with no job | `ArgumentException`: `A batch needs at least one job.` (parameter `jobs`; nothing is registered or pushed) |
 | A batch callback registered twice | `InvalidOperationException`: `A batch callback is already registered as 'done'.` |

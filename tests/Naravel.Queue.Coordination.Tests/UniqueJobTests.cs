@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Naravel.Cache.Redis;
+using Naravel.Queue.Batching;
 using Naravel.Queue.Extensions;
 using Naravel.Queue.Jobs;
 using Naravel.Queue.Testing;
@@ -146,13 +147,18 @@ public class UniqueJobTests
     }
 
     [Fact]
-    public async Task Unique_jobs_cannot_join_a_chain_or_a_batch()
+    public async Task Unique_jobs_cannot_join_a_chain_but_can_be_batch_members()
     {
         await using var host = NewHost();
         var unique = new UniqueJobUnderTest { RunId = NewId(), Key = NewId() };
 
         FluentActions.Invoking(() => host.Dispatcher.Chain(unique)).Should().Throw<ArgumentException>().WithMessage("*IUniqueJob*");
-        await FluentActions.Awaiting(() => host.Dispatcher.BatchAsync(new[] { unique })).Should().ThrowAsync<ArgumentException>().WithMessage("*IUniqueJob*");
+        var batch = await host.Dispatcher.BatchAsync(new[] { unique }, options => options.OnQueue("q"));
+
+        (await Wait.UntilAsync(async () =>
+            (await host.Services.GetRequiredService<IBatchRepository>().GetAsync(batch.Id, CancellationToken.None))?.CompletedJobs == 1))
+            .Should().BeTrue("the unique batch member should execute and settle");
+        batch.DispatchStatus.Should().Be(BatchDispatchStatus.Dispatched);
     }
 
     [Fact]
@@ -170,6 +176,10 @@ public class UniqueJobTests
 
         fake.Reset();
         (await fake.DispatchAsync(new UniqueJobUnderTest { Key = key })).Should().NotBeNull("Reset clears the fake's unique keys");
+
+        fake.Reset();
+        await fake.BatchAsync(new IJob[] { new UniqueJobUnderTest { Key = key } });
+        (await fake.DispatchAsync(new UniqueJobUnderTest { Key = key })).Should().BeNull("the fake records a unique batch member as holding its key");
     }
 
     private sealed class OtherJob : IJob

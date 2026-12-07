@@ -16,7 +16,7 @@ EF Core-backed queue driver for Naravel.Queue - works with any EF Core provider 
 
 ## What you get
 
-- **Your own database is the queue.** `ConfigureQueueJobs()` maps the jobs, failed-jobs and batches tables onto your `DbContext`.
+- **Your own database is the queue.** `ConfigureQueueJobs()` maps the jobs, failed-jobs, batch and batch-member tables onto your `DbContext`.
 - **No locking hints.** A worker claims a job with a compare-and-swap update, so two workers cannot take the same row on any provider.
 - **Priorities and delays.** Jobs come out by priority, then by the time they become available.
 - **Fenced reservations.** A worker that outlives its visibility timeout cannot acknowledge the copy that another worker now owns; the job simply runs a second time.

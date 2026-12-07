@@ -154,9 +154,13 @@ public class WorkerPreExecutionFailureTests
         public int MarkJobCancelledCalls;
 
         public Task RegisterAsync(QueueBatch batch, BatchOptions options, CancellationToken ct) => Task.CompletedTask;
+        public Task RegisterDispatchAsync(QueueBatch batch, BatchOptions options, IReadOnlyList<QueuedMessage> messages, DateTimeOffset dispatchStartedAt, CancellationToken ct) => Task.CompletedTask;
+        public Task<IReadOnlyList<string>> GetDispatchingBatchIdsAsync(DateTimeOffset dispatchStartedBefore, CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+        public Task ReconcileAsync(string batchId, long? fencingToken, Func<QueuedMessage, CancellationToken, Task<bool>> publishMemberAsync, CancellationToken ct) => Task.CompletedTask;
         public Task<QueueBatch?> GetAsync(string batchId, CancellationToken ct) => Task.FromResult<QueueBatch?>(null);
         public Task CancelAsync(string batchId, CancellationToken ct) => Task.CompletedTask;
         public Task MarkJobCompletedAsync(string batchId, CancellationToken ct) => Task.CompletedTask;
+        public Task MarkJobCompletedAsync(string batchId, string jobId, CancellationToken ct) => Task.CompletedTask;
         public Task ResumePendingCallbacksAsync(CancellationToken ct) => Task.CompletedTask;
 
         public Task<bool> IsCancelledAsync(string batchId, CancellationToken ct)
@@ -173,6 +177,9 @@ public class WorkerPreExecutionFailureTests
             return Task.CompletedTask;
         }
 
+        public Task MarkJobFailedAsync(string batchId, string jobId, Exception exception, CancellationToken ct)
+            => MarkJobFailedAsync(batchId, exception, ct);
+
         public Task MarkJobCancelledAsync(string batchId, CancellationToken ct)
         {
             Interlocked.Increment(ref MarkJobCancelledCalls);
@@ -180,6 +187,9 @@ public class WorkerPreExecutionFailureTests
                 throw new IOException("injected: the batch store is unavailable");
             return Task.CompletedTask;
         }
+
+        public Task MarkJobCancelledAsync(string batchId, string jobId, CancellationToken ct)
+            => MarkJobCancelledAsync(batchId, ct);
     }
 
     private sealed class FlakyFailedJobStore : IFailedJobStore

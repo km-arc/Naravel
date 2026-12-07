@@ -22,7 +22,7 @@ public interface IJobDispatcher
     Task<string> DispatchChainAsync(IReadOnlyList<IJob> remainingJobs, Action<DispatchOptions>? configure, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Dispatch many jobs as a batch and get notified when all of them finish.
+    /// Dispatch many jobs as a batch and get notified when all of them finish. Unique jobs are supported when queue coordination is registered.
     /// Note: the completion callback only fires while the dispatching process is alive
     /// (it is tracked in-memory) - for cross-process batches, poll <see cref="IBatchRepository"/> instead.
     /// </summary>
