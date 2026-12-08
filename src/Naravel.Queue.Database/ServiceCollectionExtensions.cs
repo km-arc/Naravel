@@ -3,10 +3,14 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using Naravel.Queue.Batching;
+using Naravel.Queue.Dispatch;
 using Naravel.Queue.Drivers;
 using Naravel.Queue.Extensions;
 using Naravel.Queue.Failed;
-using Naravel.Queue.Batching;
+using Naravel.Queue.Options;
 
 namespace Naravel.Queue.Database;
 
@@ -36,13 +40,64 @@ public static class ServiceCollectionExtensions
         return services;
     }
 
-    /// <summary>Registers <see cref="DatabaseJobEnqueuer"/> for transactional enqueue (PDR-023). Needs <c>AddQueue</c> (it provides the message factory).</summary>
+    /// <summary>Registers <see cref="DatabaseJobEnqueuer"/> for transactional enqueue, bound to one configured Database store (PDR-023).</summary>
     /// <param name="services">The service collection.</param>
+    /// <param name="storeName">The Database store name. When omitted, the configured default must be the only Database store.</param>
     /// <returns>The same collection.</returns>
-    public static IServiceCollection AddTransactionalEnqueue(this IServiceCollection services)
+    /// <exception cref="InvalidOperationException">The selected store is missing, is not a Database store, or an unambiguous default cannot be selected.</exception>
+    public static IServiceCollection AddNaravelDatabaseEnqueuer(this IServiceCollection services, string? storeName = null)
     {
-        services.TryAddSingleton<DatabaseJobEnqueuer>();
+        ArgumentNullException.ThrowIfNull(services);
+        if (storeName is not null)
+            ArgumentException.ThrowIfNullOrWhiteSpace(storeName);
+        if (services.Any(descriptor => descriptor.ServiceType == typeof(DatabaseJobEnqueuer)))
+            throw new InvalidOperationException("AddNaravelDatabaseEnqueuer can be called only once; select one Database store.");
+
+        services.AddSingleton<DatabaseJobEnqueuer>(sp =>
+        {
+            var configuration = sp.GetRequiredService<IConfiguration>();
+            var defaultStoreName = sp.GetRequiredService<IOptions<QueueOptions>>().Value.Default;
+            var selectedStoreName = ResolveDatabaseStoreName(configuration, defaultStoreName, storeName);
+            return new DatabaseJobEnqueuer(
+                sp.GetRequiredService<IJobMessageFactory>(),
+                selectedStoreName);
+        });
+        services.AddSingleton<IHostedService, DatabaseJobEnqueuerStartupValidator>();
         return services;
+    }
+
+    private static string ResolveDatabaseStoreName(
+        IConfiguration configuration,
+        string? defaultStoreName,
+        string? requestedStoreName)
+    {
+        var stores = configuration.GetSection("NaravelQueue:Stores").GetChildren().ToArray();
+        if (requestedStoreName is not null)
+        {
+            var selected = stores.SingleOrDefault(store => string.Equals(store.Key, requestedStoreName, StringComparison.Ordinal));
+            if (selected is null)
+                throw new InvalidOperationException(
+                    $"Database queue store '{requestedStoreName}' is not configured under NaravelQueue:Stores.");
+            if (!string.Equals(selected["Driver"], "database", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    $"Queue store '{requestedStoreName}' is not a Database store; its Driver must be 'database'.");
+            return selected.Key;
+        }
+
+        var databaseStores = stores
+            .Where(store => string.Equals(store["Driver"], "database", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (databaseStores.Length > 1)
+            throw new InvalidOperationException(
+                "Several Database queue stores are configured; pass the intended store name to AddNaravelDatabaseEnqueuer.");
+
+        var defaultStore = stores.SingleOrDefault(store => string.Equals(store.Key, defaultStoreName, StringComparison.Ordinal));
+        if (defaultStore is null ||
+            !string.Equals(defaultStore["Driver"], "database", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                "The default queue store is not a configured Database store; pass a Database store name to AddNaravelDatabaseEnqueuer.");
+
+        return defaultStore.Key;
     }
 
     /// <summary>
@@ -76,4 +131,16 @@ public static class ServiceCollectionExtensions
             var contextFactory = sp.GetRequiredService<IDbContextFactory<TContext>>();
             return new DatabaseQueueDriver<TContext>(contextFactory, TimeSpan.FromSeconds(visibilitySeconds), sp.GetRequiredService<TimeProvider>());
         }, sectionName);
+}
+
+internal sealed class DatabaseJobEnqueuerStartupValidator(DatabaseJobEnqueuer enqueuer) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(enqueuer);
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

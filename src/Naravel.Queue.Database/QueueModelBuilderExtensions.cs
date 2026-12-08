@@ -49,7 +49,9 @@ public static class QueueModelBuilderExtensions
         return modelBuilder;
     }
 
-    /// <summary>Maps <see cref="QueueBatchRecord"/> to the batches table, using the given table name.</summary>
+    /// <summary>Maps <see cref="QueueBatchRecord"/> and its dispatch members to their batch tables.</summary>
+    /// <param name="modelBuilder">The model builder to configure.</param>
+    /// <param name="tableName">The batch table name; member rows use the same name followed by <c>Members</c>.</param>
     public static ModelBuilder ConfigureQueueBatches(this ModelBuilder modelBuilder, string tableName = "QueueBatches")
     {
         modelBuilder.Entity<QueueBatchRecord>(b =>
@@ -60,6 +62,19 @@ public static class QueueModelBuilderExtensions
             b.Property(batch => batch.ThenCallbacks).IsRequired();
             b.Property(batch => batch.CatchCallbacks).IsRequired();
             b.Property(batch => batch.FinallyCallbacks).IsRequired();
+        });
+        modelBuilder.Entity<QueueBatchMemberRecord>(b =>
+        {
+            b.ToTable($"{tableName}Members");
+            b.HasKey(member => new { member.BatchId, member.Index });
+            b.Property(member => member.BatchId).HasMaxLength(128);
+            b.Property(member => member.JobId).HasMaxLength(128).IsRequired();
+            b.Property(member => member.Envelope).IsRequired();
+            b.HasIndex(member => member.JobId).IsUnique().HasDatabaseName($"IX_{tableName}Members_JobId");
+            b.HasOne<QueueBatchRecord>()
+                .WithMany()
+                .HasForeignKey(member => member.BatchId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
         return modelBuilder;
     }

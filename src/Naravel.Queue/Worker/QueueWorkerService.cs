@@ -236,7 +236,7 @@ public class QueueWorkerService : BackgroundService
                         RecordStaleTerminal(message, "batch cancellation acknowledgement");
                         return;
                     }
-                    await _batchRepository.MarkJobCancelledAsync(message.BatchId, stoppingToken);
+                    await _batchRepository.MarkJobCancelledAsync(message.BatchId, message.Id, stoppingToken);
                     return;
                 }
 
@@ -331,7 +331,7 @@ public class QueueWorkerService : BackgroundService
                         await ReleaseUniqueAsync(runnable, message);
                         QueueTelemetry.Outcome.Add(1, new KeyValuePair<string, object?>("outcome", "skipped"));
                         if (!string.IsNullOrEmpty(message.BatchId))
-                            await _batchRepository.MarkJobCancelledAsync(message.BatchId, stoppingToken);
+                            await _batchRepository.MarkJobCancelledAsync(message.BatchId, message.Id, stoppingToken);
                         return;
                     }
                     throw new InvalidOperationException(
@@ -378,7 +378,7 @@ public class QueueWorkerService : BackgroundService
             {
                 await NotifyAsync(listeners, l => l.OnProcessedAsync(message, stoppingToken));
                 if (!string.IsNullOrEmpty(message.BatchId))
-                    await _batchRepository.MarkJobCompletedAsync(message.BatchId, stoppingToken);
+                    await _batchRepository.MarkJobCompletedAsync(message.BatchId, message.Id, stoppingToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -541,7 +541,7 @@ public class QueueWorkerService : BackgroundService
             await NotifyAsync(listeners, l => l.OnFailedAsync(message, ex, stoppingToken));
 
             if (!string.IsNullOrEmpty(message.BatchId))
-                await _batchRepository.MarkJobFailedAsync(message.BatchId, ex, stoppingToken);
+                await _batchRepository.MarkJobFailedAsync(message.BatchId, message.Id, ex, stoppingToken);
         }
         else
         {

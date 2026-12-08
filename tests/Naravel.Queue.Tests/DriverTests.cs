@@ -19,7 +19,9 @@ public abstract class QueueDriverContractTests : IDisposable
 
     protected virtual bool SupportsPriority => true;
 
-    protected virtual bool SupportsSize => true;
+    protected virtual bool SizeIsUnavailable => false;
+
+    protected virtual bool ReportsReservedCount => true;
 
     // Kafka cannot delay one record without blocking the ones behind it (PDR-012a): it rejects a delayed push and
     // delivers a released message immediately. Every other driver honors AvailableAt and the release delay.
@@ -36,13 +38,15 @@ public abstract class QueueDriverContractTests : IDisposable
         return queue;
     }
 
-    protected static QueuedMessage Msg(string queue, int priority = 0, TimeSpan? delay = null) => new()
+    protected virtual TimeProvider ContractTimeProvider => TimeProvider.System;
+
+    protected QueuedMessage Msg(string queue, int priority = 0, TimeSpan? delay = null) => new()
     {
         Queue = queue,
         JobType = "x",
         Payload = "{}",
         Priority = priority,
-        AvailableAt = DateTimeOffset.UtcNow + (delay ?? TimeSpan.Zero),
+        AvailableAt = ContractTimeProvider.GetUtcNow() + (delay ?? TimeSpan.Zero),
     };
 
     protected static async Task<QueuedMessage?> PopEventuallyAsync(IQueueDriver driver, string queue, TimeSpan? timeout = null)
@@ -56,15 +60,36 @@ public abstract class QueueDriverContractTests : IDisposable
         }
     }
 
+    protected static async Task<QueueSizes> GetSizesEventuallyAsync(
+        IQueueDriver driver,
+        string queue,
+        Func<QueueSizes, bool> condition,
+        int timeoutMs = 5000)
+    {
+        QueueSizes? last = null;
+        var reached = await Wait.UntilAsync(async () =>
+        {
+            var current = await driver.GetSizesAsync(queue);
+            last = current;
+            return condition(current);
+        }, timeoutMs);
+
+        reached.Should().BeTrue("the queue size snapshot should reach the expected counts");
+        return last!;
+    }
+
     // Brokers with asynchronous consumer start-up (Kafka) override this so the first real assertion on a queue does not
     // race the consumer joining its group. Other drivers keep the default no-op and are tested exactly as before.
     protected virtual Task WarmUpQueueAsync(IQueueDriver driver, string queue) => Task.CompletedTask;
 
-    // Kafka only prioritizes records that already reached the consumer in one poll batch (documented limitation: later
-    // arrivals are not reordered). Drivers like that override this to let both pushed messages arrive before popping.
-    protected virtual Task SettleBeforePriorityPopAsync() => Task.CompletedTask;
+    // Kafka only prioritizes records already available in one poll batch; its provider overrides this with a bounded
+    // broker-visibility check before the shared priority assertion.
+    protected virtual Task SettleBeforePriorityPopAsync(
+        IQueueDriver driver,
+        string queue,
+        IReadOnlyCollection<string> messageIds) => Task.CompletedTask;
 
-    protected static async Task WarmUpWithProbeAsync(IQueueDriver driver, string queue)
+    protected async Task WarmUpWithProbeAsync(IQueueDriver driver, string queue)
     {
         var probe = Msg(queue);
         await driver.PushAsync(probe);
@@ -72,6 +97,9 @@ public abstract class QueueDriverContractTests : IDisposable
         popped.Should().NotBeNull("the driver must deliver a probe message to a freshly created queue");
         await driver.AckAsync(popped!);
     }
+
+    protected virtual Task<QueuedMessage?> PopAtOrAfterAsync(IQueueDriver driver, string queue, DateTimeOffset availableAt)
+        => PopEventuallyAsync(driver, queue);
 
     protected async Task RunContractAsync()
     {
@@ -85,15 +113,50 @@ public abstract class QueueDriverContractTests : IDisposable
             await WarmUpQueueAsync(driver, ackQueue);
             var message = Msg(ackQueue);
             await driver.PushAsync(message);
-            if (SupportsSize)
-                (await driver.SizeAsync(ackQueue)).Should().Be(1);
+            (await driver.SizeAsync(ackQueue)).Should().Be(SizeIsUnavailable ? -1 : 1);
             var popped = await PopEventuallyAsync(driver, ackQueue);
             popped!.Id.Should().Be(message.Id);
             (await driver.PopAsync(ackQueue)).Should().BeNull("a reserved message must not be handed out again");
             await driver.AckAsync(popped);
             (await driver.PopAsync(ackQueue)).Should().BeNull();
-            if (SupportsSize)
-                (await driver.SizeAsync(ackQueue)).Should().Be(0);
+            (await driver.SizeAsync(ackQueue)).Should().Be(SizeIsUnavailable ? -1 : 0);
+
+            var sizesQueue = QueueName("sizes");
+            if (SizeIsUnavailable)
+            {
+                var unavailable = await driver.GetSizesAsync(sizesQueue);
+                unavailable.Ready.Should().Be(-1);
+                unavailable.Delayed.Should().Be(0);
+                unavailable.Reserved.Should().BeNull();
+                (await driver.SizeAsync(sizesQueue)).Should().Be(-1);
+            }
+            else
+            {
+                await WarmUpQueueAsync(driver, sizesQueue);
+                await driver.PushAsync(Msg(sizesQueue));
+                await driver.PushAsync(Msg(sizesQueue, delay: TimeSpan.FromHours(1)));
+
+                var pending = await GetSizesEventuallyAsync(
+                    driver, sizesQueue, sizes => sizes.Ready == 1 && sizes.Delayed == 1);
+                pending.Reserved.Should().Be(ReportsReservedCount ? (long?)0 : null);
+                (await driver.SizeAsync(sizesQueue)).Should().Be(pending.Ready + pending.Delayed);
+
+                var reserved = (await PopEventuallyAsync(driver, sizesQueue))!;
+                var whileReserved = await GetSizesEventuallyAsync(
+                    driver, sizesQueue,
+                    sizes => sizes.Ready == 0 && sizes.Delayed == 1 &&
+                        (!ReportsReservedCount || sizes.Reserved == 1));
+                whileReserved.Reserved.Should().Be(ReportsReservedCount ? (long?)1 : null);
+                (await driver.SizeAsync(sizesQueue)).Should().Be(1);
+
+                await driver.AckAsync(reserved);
+                var afterAck = await GetSizesEventuallyAsync(
+                    driver, sizesQueue,
+                    sizes => sizes.Ready == 0 && sizes.Delayed == 1 &&
+                        (!ReportsReservedCount || sizes.Reserved == 0));
+                afterAck.Reserved.Should().Be(ReportsReservedCount ? (long?)0 : null);
+                (await driver.SizeAsync(sizesQueue)).Should().Be(afterAck.Ready + afterAck.Delayed);
+            }
 
             var staleQueue = QueueName("stale-reservation");
             await WarmUpQueueAsync(driver, staleQueue);
@@ -114,7 +177,7 @@ public abstract class QueueDriverContractTests : IDisposable
 
             var timestampQueue = QueueName("default-timestamps");
             await WarmUpQueueAsync(driver, timestampQueue);
-            var beforePush = DateTimeOffset.UtcNow;
+            var beforePush = ContractTimeProvider.GetUtcNow();
             var defaultTimestamps = new QueuedMessage
             {
                 Queue = timestampQueue,
@@ -132,22 +195,20 @@ public abstract class QueueDriverContractTests : IDisposable
             await WarmUpQueueAsync(driver, delayedQueue);
             if (SupportsDelayedDelivery)
             {
-                var delayed = Msg(delayedQueue, delay: TimeSpan.FromMilliseconds(300));
+                var delay = TimeSpan.FromSeconds(5);
+                var delayed = Msg(delayedQueue, delay: delay);
                 await driver.PushAsync(delayed);
+                var checkpoint = System.Diagnostics.Stopwatch.StartNew();
                 var early = await driver.PopAsync(delayedQueue);
-                if (early is not null)
-                {
-                    early.ReservedAt.Should().NotBeNull();
-                    early.ReservedAt!.Value.Should().BeOnOrAfter(delayed.AvailableAt,
-                        "a slow publish or pop must not turn an already-due message into a false early-delivery failure");
-                    await driver.AckAsync(early);
-                }
-                else
-                {
-                    var remaining = delayed.AvailableAt - DateTimeOffset.UtcNow;
-                    if (remaining > TimeSpan.Zero) await Task.Delay(remaining);
-                    (await PopEventuallyAsync(driver, delayedQueue)).Should().NotBeNull();
-                }
+                var remaining = delayed.AvailableAt - ContractTimeProvider.GetUtcNow();
+                if (checkpoint.Elapsed >= TimeSpan.FromSeconds(3) || remaining < TimeSpan.FromSeconds(2))
+                    throw new Xunit.Sdk.XunitException(
+                        $"The delayed-delivery checkpoint exceeded its safe budget: elapsed after push was {checkpoint.Elapsed}, remaining until availability was {remaining}.");
+                early.Should().BeNull("the checkpoint occurs at least two seconds before the message becomes available");
+
+                var delivered = await PopAtOrAfterAsync(driver, delayedQueue, delayed.AvailableAt);
+                delivered.Should().NotBeNull();
+                await driver.AckAsync(delivered!);
             }
             else
             {
@@ -163,7 +224,7 @@ public abstract class QueueDriverContractTests : IDisposable
                 var high = Msg(priorityQueue, priority: 9);
                 await driver.PushAsync(low);
                 await driver.PushAsync(high);
-                await SettleBeforePriorityPopAsync();
+                await SettleBeforePriorityPopAsync(driver, priorityQueue, new[] { low.Id, high.Id });
                 (await PopEventuallyAsync(driver, priorityQueue))!.Id.Should().Be(high.Id);
                 (await PopEventuallyAsync(driver, priorityQueue))!.Id.Should().Be(low.Id);
             }
@@ -173,18 +234,20 @@ public abstract class QueueDriverContractTests : IDisposable
             await driver.PushAsync(Msg(releaseQueue));
             var released = (await PopEventuallyAsync(driver, releaseQueue))!;
             released.Attempts = 1;
-            var releaseClock = System.Diagnostics.Stopwatch.StartNew();
-            await driver.ReleaseAsync(released, TimeSpan.FromMilliseconds(200));
+            var releaseDelay = TimeSpan.FromSeconds(5);
+            var releaseAvailableAt = ContractTimeProvider.GetUtcNow() + releaseDelay;
+            await driver.ReleaseAsync(released, releaseDelay);
             if (SupportsDelayedDelivery)
             {
-                // Only assert "not yet visible" while the delay can still be running; a slow CI runner may take
-                // longer than the delay just to confirm the publish (D-33).
+                var checkpoint = System.Diagnostics.Stopwatch.StartNew();
                 var early = await driver.PopAsync(releaseQueue);
-                if (releaseClock.ElapsedMilliseconds < 150) early.Should().BeNull();
-                else if (early is not null) await driver.ReleaseAsync(early, TimeSpan.Zero);
-                await Task.Delay(300);
+                var remaining = releaseAvailableAt - ContractTimeProvider.GetUtcNow();
+                if (checkpoint.Elapsed >= TimeSpan.FromSeconds(3) || remaining < TimeSpan.FromSeconds(2))
+                    throw new Xunit.Sdk.XunitException(
+                        $"The release-delay checkpoint exceeded its safe budget: elapsed after release was {checkpoint.Elapsed}, remaining until availability was {remaining}.");
+                early.Should().BeNull("the checkpoint occurs at least two seconds before the retry becomes available");
             }
-            var retried = await PopEventuallyAsync(driver, releaseQueue);
+            var retried = await PopAtOrAfterAsync(driver, releaseQueue, releaseAvailableAt);
             retried.Should().NotBeNull();
             retried!.Attempts.Should().Be(1);
 
@@ -213,8 +276,7 @@ public abstract class QueueDriverContractTests : IDisposable
             await driver.PushAsync(Msg(failedQueue));
             await driver.FailAsync((await PopEventuallyAsync(driver, failedQueue))!);
             (await driver.PopAsync(failedQueue)).Should().BeNull();
-            if (SupportsSize)
-                (await driver.SizeAsync(failedQueue)).Should().Be(0);
+            (await driver.SizeAsync(failedQueue)).Should().Be(SizeIsUnavailable ? -1 : 0);
 
             var isolatedQueue = QueueName("isolated");
             await WarmUpQueueAsync(driver, isolatedQueue);
@@ -258,15 +320,66 @@ public abstract class QueueDriverContractTests : IDisposable
 
 public sealed class MemoryQueueDriverContractTests : QueueDriverContractTests
 {
+    private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
+
     [Fact]
     public Task Shared_contract() => RunContractAsync();
 
+    protected override TimeProvider ContractTimeProvider => _clock;
+
+    protected override Task<QueuedMessage?> PopAtOrAfterAsync(IQueueDriver driver, string queue, DateTimeOffset availableAt)
+    {
+        var remaining = availableAt - _clock.GetUtcNow();
+        if (remaining > TimeSpan.Zero) _clock.Advance(remaining);
+        return driver.PopAsync(queue);
+    }
+
     protected override IQueueDriver CreateDriver()
-        => new MemoryQueueDriver("contract-" + Guid.NewGuid().ToString("N"));
+        => new MemoryQueueDriver("contract-" + Guid.NewGuid().ToString("N"), _clock);
 }
 
 public sealed class MemoryQueueTimeProviderTests
 {
+    [Fact]
+    public async Task Size_snapshot_tracks_ready_delayed_and_reserved_work_when_the_fake_clock_advances()
+    {
+        var now = new DateTimeOffset(2025, 1, 2, 3, 4, 5, TimeSpan.Zero);
+        var timeProvider = new FakeTimeProvider(now);
+        var driver = new MemoryQueueDriver("size-clock-" + Guid.NewGuid().ToString("N"), timeProvider);
+        var queue = "sizes";
+        var ready = new QueuedMessage { Queue = queue, JobType = "test", Payload = "{}" };
+        var delayed = new QueuedMessage
+        {
+            Queue = queue,
+            JobType = "test",
+            Payload = "{}",
+            AvailableAt = now + TimeSpan.FromSeconds(5),
+        };
+        await driver.PushAsync(ready);
+        await driver.PushAsync(delayed);
+
+        var beforePop = await driver.GetSizesAsync(queue);
+        beforePop.Ready.Should().Be(1);
+        beforePop.Delayed.Should().Be(1);
+        beforePop.Reserved.Should().Be(0);
+
+        var reserved = (await driver.PopAsync(queue))!;
+        var afterPop = await driver.GetSizesAsync(queue);
+        afterPop.Ready.Should().Be(0);
+        afterPop.Delayed.Should().Be(1);
+        afterPop.Reserved.Should().Be(1);
+
+        timeProvider.Advance(TimeSpan.FromSeconds(5));
+        var afterDelay = await driver.GetSizesAsync(queue);
+        afterDelay.Ready.Should().Be(1);
+        afterDelay.Delayed.Should().Be(0);
+        afterDelay.Reserved.Should().Be(1);
+        (await driver.SizeAsync(queue)).Should().Be(afterDelay.Ready + afterDelay.Delayed);
+
+        await driver.AckAsync(reserved);
+        (await driver.GetSizesAsync(queue)).Reserved.Should().Be(0);
+    }
+
     [Fact]
     public async Task Direct_push_fills_missing_timestamps_from_the_injected_time_provider()
     {
@@ -369,10 +482,15 @@ public class FileDriverRecoveryTests : IDisposable
         (await d.PopAsync("q"))!.Id.Should().Be(m.Id);   // worker takes it and "crashes" (never acks)
         (await d.PopAsync("q")).Should().BeNull();        // still within the timeout
 
-        await Task.Delay(300);
-        var reclaimed = await d.PopAsync("q");
-        reclaimed!.Id.Should().Be(m.Id);
-        reclaimed.Attempts.Should().Be(1);
+        QueuedMessage? reclaimed = null;
+        (await Wait.UntilAsync(async () =>
+        {
+            reclaimed = await d.PopAsync("q");
+            return reclaimed is not null;
+        }, timeoutMs: 5000)).Should().BeTrue("the expired reservation should be reclaimed");
+        var reclaimedMessage = reclaimed!;
+        reclaimedMessage.Id.Should().Be(m.Id);
+        reclaimedMessage.Attempts.Should().Be(1);
     }
 
     [Fact]
@@ -385,10 +503,15 @@ public class FileDriverRecoveryTests : IDisposable
         var stale = (await d.PopAsync("fence"))!;
         stale.ReservationId.Should().NotBeNullOrEmpty();
 
-        await Task.Delay(900); // the first worker is too slow: its reservation is reclaimed and re-reserved
-        var current = (await d.PopAsync("fence"))!;
-        current.Id.Should().Be(m.Id);
-        current.ReservationId.Should().NotBe(stale.ReservationId);
+        QueuedMessage? current = null;
+        (await Wait.UntilAsync(async () =>
+        {
+            current = await d.PopAsync("fence");
+            return current is not null;
+        }, timeoutMs: 5000)).Should().BeTrue("the expired reservation should be reclaimed");
+        var currentReservation = current!;
+        currentReservation.Id.Should().Be(m.Id);
+        currentReservation.ReservationId.Should().NotBe(stale.ReservationId);
 
         await d.AckAsync(stale);                               // must not delete the second worker's reserved file
         Directory.EnumerateFiles(Path.Combine(_dir, "fence", "reserved"), "*.json").Should().HaveCount(1);
@@ -399,7 +522,7 @@ public class FileDriverRecoveryTests : IDisposable
         (await d.TryFailAsync(stale)).Should().BeFalse();                // must not move the live job to failed
         Directory.Exists(Path.Combine(_dir, "fence", "failed")).Should().BeFalse();
 
-        await d.AckAsync(current);                             // the real owner still completes it
+        await d.AckAsync(currentReservation);                  // the real owner still completes it
         Directory.EnumerateFiles(Path.Combine(_dir, "fence", "reserved"), "*.json").Should().BeEmpty();
     }
 

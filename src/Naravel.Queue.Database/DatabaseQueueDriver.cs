@@ -12,7 +12,7 @@ namespace Naravel.Queue.Database;
 /// only actually claimed if its ReservedAt was still null at update time, so two workers racing for
 /// the same row cannot both succeed, without needing provider-specific locking hints.
 /// </summary>
-public class DatabaseQueueDriver<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.NonPublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties)] TContext> : IQueueDriver where TContext : DbContext
+public class DatabaseQueueDriver<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.NonPublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties)] TContext> : IQueueDriver, IIdempotentQueueDriver where TContext : DbContext
 {
     private readonly IDbContextFactory<TContext> _contextFactory;
     private readonly TimeProvider _timeProvider;
@@ -49,6 +49,30 @@ public class DatabaseQueueDriver<[DynamicallyAccessedMembers(DynamicallyAccessed
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
         db.Set<JobRecord>().Add(JobRecordMapper.ToRecord(message));
         await db.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task PushIfAbsentAsync(QueuedMessage message, CancellationToken cancellationToken = default)
+    {
+        var now = _timeProvider.GetUtcNow();
+        if (message.CreatedAt == default) message.CreatedAt = now;
+        if (message.AvailableAt == default) message.AvailableAt = now;
+
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        if (await db.Set<JobRecord>().AnyAsync(job => job.Id == message.Id, cancellationToken))
+            return;
+
+        db.Set<JobRecord>().Add(JobRecordMapper.ToRecord(message));
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            await using var verification = await _contextFactory.CreateDbContextAsync(cancellationToken);
+            if (!await verification.Set<JobRecord>().AnyAsync(job => job.Id == message.Id, cancellationToken))
+                throw;
+        }
     }
 
     /// <inheritdoc />
@@ -150,10 +174,22 @@ public class DatabaseQueueDriver<[DynamicallyAccessedMembers(DynamicallyAccessed
     }
 
     /// <inheritdoc />
-    public async Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)
+    public async Task<QueueSizes> GetSizesAsync(string queue, CancellationToken cancellationToken = default)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
-        return await db.Set<JobRecord>().LongCountAsync(j => j.Queue == queue && j.FailedAt == null, cancellationToken);
+        var now = _timeProvider.GetUtcNow();
+        var pending = db.Set<JobRecord>().Where(j => j.Queue == queue && j.FailedAt == null);
+        var ready = await pending.LongCountAsync(j => j.ReservedAt == null && j.AvailableAt <= now, cancellationToken);
+        var delayed = await pending.LongCountAsync(j => j.ReservedAt == null && j.AvailableAt > now, cancellationToken);
+        var reserved = await pending.LongCountAsync(j => j.ReservedAt != null, cancellationToken);
+        return new QueueSizes(ready, delayed, reserved);
+    }
+
+    /// <inheritdoc />
+    public async Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)
+    {
+        var sizes = await GetSizesAsync(queue, cancellationToken);
+        return sizes.Ready + sizes.Delayed;
     }
 
     private static QueuedMessage ToMessage(JobRecord r) => new()

@@ -36,6 +36,8 @@ public class FencedFailureTests
         }
         public Task ReleaseAsync(QueuedMessage queued, TimeSpan delay, CancellationToken ct = default) => Task.CompletedTask;
         public Task FailAsync(QueuedMessage queued, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<QueueSizes> GetSizesAsync(string queue, CancellationToken ct = default)
+            => Task.FromResult(new QueueSizes(0, 0, 0));
         public Task<long> SizeAsync(string queue, CancellationToken ct = default) => Task.FromResult(0L);
     }
 
@@ -72,6 +74,8 @@ public class FencedFailureTests
             Interlocked.Increment(ref TryFailCalls);
             return Task.FromResult(false); // the reservation now belongs to another worker
         }
+        public Task<QueueSizes> GetSizesAsync(string queue, CancellationToken ct = default)
+            => Task.FromResult(new QueueSizes(0, 0, 0));
         public Task<long> SizeAsync(string queue, CancellationToken ct = default) => Task.FromResult(0L);
     }
 

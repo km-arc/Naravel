@@ -17,7 +17,8 @@ File-based queue driver for Naravel.Queue - durable, zero external services requ
 ## What you get
 
 - **Durable with no service to run.** Jobs are JSON files that survive a restart and can be inspected by opening the folder; a good fit for one machine or a small app.
-- **One folder per state.** Each queue has `pending`, `reserved` and `failed` directories under the `Path`.
+- **One folder per state.** Each queue has `pending`, `reserved`, `failed` and `quarantine` directories under the `Path`.
+- **Atomic writes and safe quarantine.** Completed jobs are placed with a same-volume temporary file and atomic move. Corrupt pending or expired reserved records are moved to quarantine, never read as jobs again, and never logged with their payload.
 - **A queue name is its folder name.** Use ASCII letters, digits, `_` and `-`, and `.` only between two other characters (`emails`, `high-priority`, `mail.high`). Any other name throws an `ArgumentException` before a folder is made, so no name can leave the `Path` and no name is changed into another one. The Windows device names (`con`, `nul`, `aux`, `com1`, `lpt1` and the like, in any letter case and with any extension) are rejected on every host, so a name that works on Linux also works on Windows. A file system that ignores letter case (Windows, and macOS by default) still treats `Emails` and `emails` as one folder, so choose names that differ by more than letter case.
 - **Two workers cannot take one job.** A reservation moves the file from `pending` to `reserved`, which is effectively atomic on a single volume.
 - **Priorities and delays.** File names sort higher priority first, and a job that is not due yet is skipped.
@@ -30,7 +31,13 @@ File-based queue driver for Naravel.Queue - durable, zero external services requ
   "NaravelQueue": {
     "Default": "disk",
     "Stores": {
-      "disk": { "Driver": "file", "Path": "storage/queue", "VisibilityTimeoutSeconds": "300" }
+      "disk": {
+        "Driver": "file",
+        "Path": "storage/queue",
+        "VisibilityTimeoutSeconds": "300",
+        "QuarantineMaxBytes": "104857600",
+        "QuarantineRetentionDays": "30"
+      }
     }
   }
 }
@@ -45,6 +52,8 @@ builder.Services.AddQueueWorker();
 ```
 
 `Path` is the directory that holds the store's JSON files; it defaults to `storage/netqueue/<store name>`. `VisibilityTimeoutSeconds` (default 300) is how long a job may stay reserved by a worker that has disappeared before it goes back to the queue, so set it above your longest job. It must be greater than zero: a store with zero, a negative number or NaN throws an `InvalidOperationException` that names the store, when the store is first resolved, and `new FileQueueDriver(path, timeout)` throws `ArgumentOutOfRangeException` for the same values. Failed jobs are kept in memory unless you register a persistent failed-job store.
+
+`QuarantineMaxBytes` (default 104857600) caps total quarantine bytes per queue, and `QuarantineRetentionDays` (default 30) removes old entries during quarantine operations or `ListQuarantinedAsync`; both values must be positive. When space is needed, oldest entries are deleted first. A single record larger than the cap is retained alone to preserve it. The operator methods `ListQuarantinedAsync`, `RequeueQuarantinedAsync` and `PurgeQuarantineAsync` are available on `FileQueueDriver`; listing returns file names only, requeue accepts a valid or repaired record, and purge returns the number of files removed. Retention is lazy; no background cleanup service is added.
 
 ## Related packages
 

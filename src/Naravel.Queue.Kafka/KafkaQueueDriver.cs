@@ -28,8 +28,9 @@ namespace Naravel.Queue.Kafka;
 ///     can execute jobs in parallel, but acknowledgements only commit past the oldest unacknowledged record.
 ///   - PopAsync drains up to 256 currently available records and returns the highest-priority job in that batch;
 ///     messages published after the poll are not reordered ahead of already returned jobs.
-///   - SizeAsync is not cheaply available from the consumer API and returns -1; use Kafka's own consumer-lag
-///     tooling (e.g. kafka-consumer-groups.sh) to monitor backlog.
+///   - Queue sizes are not cheaply available from the consumer API: GetSizesAsync reports Ready = -1,
+///     Delayed = 0 and Reserved = null. Use Kafka's consumer-lag tooling to monitor backlog; that lag is an
+///     approximate broker-side view, not a transactional queue count.
 ///   - Attempts: a worker-initiated retry re-produces the message with the updated attempt count. Crash redelivery
 ///     (an uncommitted offset read again after a restart or rebalance) is at-least-once and is NOT counted; Kafka
 ///     has no broker-side redelivery limit (see docs/en/queue.md, "Attempt accounting by driver").
@@ -331,8 +332,18 @@ public class KafkaQueueDriver : IQueueDriver, IDisposable
     }
 
     /// <inheritdoc />
-    public Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)
-        => Task.FromResult(-1L); // not cheaply available; use Kafka consumer-lag tooling instead
+    public Task<QueueSizes> GetSizesAsync(string queue, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(new QueueSizes(-1, 0, null));
+    }
+
+    /// <inheritdoc />
+    public async Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)
+    {
+        var sizes = await GetSizesAsync(queue, cancellationToken);
+        return sizes.Ready + sizes.Delayed;
+    }
 
     /// <summary>Disposes the producer and every per-queue consumer.</summary>
     public void Dispose()

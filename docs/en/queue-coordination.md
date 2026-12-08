@@ -186,8 +186,9 @@ Rules and limits:
 
 - **Needs `AddQueueCoordination()`.** `Naravel.Queue` itself has no Cache dependency, so the lock lives in this package. Dispatching an `IUniqueJob`
   without it **throws** with a message that names `AddQueueCoordination()`; uniqueness is never silently ignored.
-- **Not in chains or batches.** A rejected link would stall a chain and a rejected job would leave a batch that never completes, so `Chain(...)` and
-  `BatchAsync(...)` throw `ArgumentException` for an `IUniqueJob`. Dispatch it on its own.
+- **Not in chains.** A rejected link would stall the sequence, so `Chain(...)` throws `ArgumentException` for an `IUniqueJob`.
+  Unique jobs are allowed in batches: the persisted member retains its owner token, so reconciliation can reacquire its own
+  unique lock after an interrupted publication. A conflicting owner leaves that member pending and is reported as a partial batch.
 - **Memory store = one process.** With the default Memory cache two worker processes do not see each other's keys. For uniqueness across processes use
   Redis (or another shared store).
 - The key is text you choose, never a class name. A different job type with the same key is "the same job".
@@ -257,7 +258,7 @@ These are the names the middleware use in the Cache, so you can find them in Red
 | When | Exception and message |
 |---|---|
 | An `IUniqueJob` without `AddQueueCoordination()` | `InvalidOperationException`: `BuildReportJob implements IUniqueJob, but no IUniqueJobGate is registered, so uniqueness cannot be enforced. Call services.AddQueueCoordination() (package Naravel.Queue.Coordination, which needs AddNaravelCache()).` |
-| An `IUniqueJob` in `Chain(...)` or `BatchAsync(...)` | `ArgumentException`, parameter `jobs`: `BuildReportJob implements IUniqueJob and cannot be part of a chain: a rejected duplicate would stall the sequence. Dispatch it on its own.` (`a batch` for a batch) |
+| An `IUniqueJob` in `Chain(...)` | `ArgumentException`, parameter `jobs`: `BuildReportJob implements IUniqueJob and cannot be part of a chain: a rejected duplicate would stall the sequence. Dispatch it on its own.` |
 | An `IUniqueJob` whose `UniqueFor` is zero or negative | `ArgumentOutOfRangeException`: `The unique lock lifetime must be positive.` |
 | An `IUniqueJob` whose `UniqueKey` is empty | `ArgumentException`; parameter `key` |
 | A second dispatch of a unique job that is waiting or running | Not an error: `DispatchAsync` returns `null` and nothing is queued. |
@@ -271,7 +272,7 @@ These are the names the middleware use in the Cache, so you can find them in Red
 
 `QueueFake` throws its own `ArgumentException` for a unique job in a chain, shorter than the real dispatcher's: `BuildReportJob implements IUniqueJob and cannot be part of a chain.` (parameter `jobs`).
 
-`tests/Naravel.Queue.Coordination.Tests/DocsExampleTests.cs` runs the quickstart, the unique job example and the setup, argument, dispatching and `QueueFake` messages above. The startup warning, the batch variant and the running errors come from the source and are not run there. Change one, change the other.
+`tests/Naravel.Queue.Coordination.Tests/DocsExampleTests.cs` runs the quickstart, the unique job example and the setup, argument, dispatching and `QueueFake` messages above. `UniqueJobTests` covers unique jobs in batches; the startup warning and running errors come from the source. Change one, change the other.
 
 ## Testing
 

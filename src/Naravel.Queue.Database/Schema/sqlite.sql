@@ -53,3 +53,18 @@ CREATE TABLE IF NOT EXISTS "QueueBatches" (
     "CatchCallbacksCompleted"  INTEGER NOT NULL,
     "FinallyCallbacksCompleted" INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS "QueueBatchesMembers" (
+    "BatchId"          TEXT    NOT NULL,
+    "Index"            INTEGER NOT NULL,
+    "JobId"            TEXT    NOT NULL,
+    "Envelope"         TEXT    NOT NULL,
+    "Status"           INTEGER NOT NULL,
+    "DispatchStartedAt" TEXT   NOT NULL,
+    "FencingToken"     INTEGER NULL,
+    CONSTRAINT "PK_QueueBatchesMembers" PRIMARY KEY ("BatchId", "Index"),
+    CONSTRAINT "FK_QueueBatchesMembers_QueueBatches_BatchId"
+        FOREIGN KEY ("BatchId") REFERENCES "QueueBatches" ("Id") ON DELETE CASCADE
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_QueueBatchesMembers_JobId" ON "QueueBatchesMembers" ("JobId");

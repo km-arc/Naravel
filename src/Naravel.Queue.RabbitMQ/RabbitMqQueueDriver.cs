@@ -307,12 +307,20 @@ public class RabbitMqQueueDriver : IQueueDriver, IAsyncDisposable
     }
 
     /// <inheritdoc />
-    public async Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)
+    public async Task<QueueSizes> GetSizesAsync(string queue, CancellationToken cancellationToken = default)
     {
         await using var channel = await OpenChannelAsync(cancellationToken);
         await EnsureTopologyAsync(channel, queue, cancellationToken);
-        var status = await channel.QueueDeclarePassiveAsync($"netqueue.ready.{queue}", cancellationToken);
-        return status.MessageCount;
+        var ready = await channel.QueueDeclarePassiveAsync($"netqueue.ready.{queue}", cancellationToken);
+        var delayed = await channel.QueueDeclarePassiveAsync($"netqueue.delay.{queue}", cancellationToken);
+        return new QueueSizes(ready.MessageCount, delayed.MessageCount, null);
+    }
+
+    /// <inheritdoc />
+    public async Task<long> SizeAsync(string queue, CancellationToken cancellationToken = default)
+    {
+        var sizes = await GetSizesAsync(queue, cancellationToken);
+        return sizes.Ready + sizes.Delayed;
     }
 
     /// <summary>Closes every in-flight channel and the shared connection.</summary>

@@ -77,12 +77,33 @@ public sealed class QueueFake : IJobDispatcher
         var batchJobs = jobs.ToArray();
         if (batchJobs.Length == 0)
             throw new ArgumentException("A batch needs at least one job.", nameof(jobs));
-        RejectUniqueJobs(batchJobs, "a batch");
         var options = new BatchOptions();
         batchConfigure?.Invoke(options);
         configure?.Invoke(new DispatchOptions());
-        lock (_gate) _dispatched.AddRange(batchJobs);
-        return Task.FromResult(new QueueBatch { TotalJobs = batchJobs.Length, AllowFailures = options.AllowFailures });
+        var batch = new QueueBatch { TotalJobs = batchJobs.Length, AllowFailures = options.AllowFailures };
+        var members = new List<BatchDispatchMember>(batchJobs.Length);
+        var publicationBlocked = false;
+        lock (_gate)
+        {
+            for (var index = 0; index < batchJobs.Length; index++)
+            {
+                var job = batchJobs[index];
+                if (!publicationBlocked
+                    && job is IUniqueJob unique
+                    && !_uniqueKeys.Add(unique.UniqueKey))
+                    publicationBlocked = true;
+
+                var status = publicationBlocked ? BatchDispatchStatus.Dispatching : BatchDispatchStatus.Dispatched;
+                members.Add(new BatchDispatchMember(index, $"{batch.Id}-{index}", status));
+                if (!publicationBlocked) _dispatched.Add(job);
+            }
+        }
+
+        batch.DispatchStatus = publicationBlocked ? BatchDispatchStatus.Dispatching : BatchDispatchStatus.Dispatched;
+        batch.DispatchMembers = members;
+        if (publicationBlocked)
+            throw new PartialBatchDispatchException(batch.Id, members);
+        return Task.FromResult(batch);
     }
 
     /// <summary>Returns the first dispatched job of type <typeparamref name="TJob"/> and throws when none was dispatched.</summary>

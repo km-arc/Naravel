@@ -16,12 +16,12 @@ EF Core-backed queue driver for Naravel.Queue - works with any EF Core provider 
 
 ## What you get
 
-- **Your own database is the queue.** `ConfigureQueueJobs()` maps the jobs, failed-jobs and batches tables onto your `DbContext`.
+- **Your own database is the queue.** `ConfigureQueueJobs()` maps the jobs, failed-jobs, batch and batch-member tables onto your `DbContext`.
 - **No locking hints.** A worker claims a job with a compare-and-swap update, so two workers cannot take the same row on any provider.
 - **Priorities and delays.** Jobs come out by priority, then by the time they become available.
 - **Fenced reservations.** A worker that outlives its visibility timeout cannot acknowledge the copy that another worker now owns; the job simply runs a second time.
 - **Unique-job token persistence.** The `QueueJobs` table includes nullable `ReservationId` and `UniqueOwnerToken` columns. Apply both through an EF migration before deploying the 0.4.0 schema; see the [migration guide](https://github.com/km-arc/Naravel/blob/main/docs/migration/0.3-to-0.4.md#unique-job-locks-and-queue-reservations).
-- **Dispatch inside your transaction.** `AddTransactionalEnqueue()` lets one `SaveChanges` commit an order and its job together, or neither.
+- **Dispatch inside your transaction.** `AddNaravelDatabaseEnqueuer()` binds to the sole default Database store; specify a store name when multiple Database stores are configured.
 - **Batch history you can prune.** `DatabaseBatchRepository<TContext>` implements `IPrunableBatchRepository`: `PruneFinishedAsync` deletes, with one `DELETE`, the batches that are finished and whose callbacks were all delivered, and never a running batch or one with undelivered callbacks.
 
 ## Quick start
@@ -45,6 +45,7 @@ using Naravel.Queue.Extensions;
 builder.Services.AddDbContextFactory<AppDbContext>(o => o.UseSqlite("Data Source=queue.db"));
 builder.Services.AddQueue(builder.Configuration);
 builder.Services.AddDatabaseDriver<AppDbContext>(builder.Configuration);
+builder.Services.AddNaravelDatabaseEnqueuer();
 builder.Services.AddQueueWorker();
 
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)

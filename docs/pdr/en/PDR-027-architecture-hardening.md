@@ -328,16 +328,50 @@ failure followed by a later-offset acknowledgement and the Redis missing-message
    member IDs, and mark the batch dispatched after publication. On partial failure throw
    `PartialBatchDispatchException` with batch identity and member states. Provide an idempotent reconciler and
    `ReconcileAsync(batchId)`; do not claim atomic publication across arbitrary drivers.
+   The implementation uses `{batchId}-{memberIndex}` message ids and persists each serialized envelope, status,
+   dispatch timestamp and optional fence. EF Core stores members in `${batchTable}Members` (default
+   `QueueBatchesMembers`); Redis stores member fields in the batch hash. Reconciliation only republishes members
+   still in `Dispatching`, and repository state changes validate a newer fencing token where supported. The
+   Database queue driver implements id-based `PushIfAbsentAsync`; drivers without that capability remain
+   at-least-once and can deliver duplicates after an ambiguous publish. Queue depends only on the dispatch-lock
+   contract; `Naravel.Queue.Coordination` adapts the Cache lock lease. The default local lock is process-scoped,
+   so multi-instance deployments must register a shared lock provider. A broker-side atomic batch transaction was
+   rejected because the supported drivers do not share one transaction boundary. This owner-approved recovery
+   contract supersedes PDR-012b's earlier prohibition on unique jobs in batches: batch envelopes retain the original
+   unique owner token so a reconciler can idempotently reacquire its own lock; unique jobs remain disallowed in chains.
+   Batch callbacks retain the existing at-least-once contract; without a durable callback claim, concurrent recovery
+   by multiple instances may invoke the same callback concurrently, so callback handlers must be idempotent. Exactly-once
+   callback side effects are not promised.
 2. **AD-015 — Database connection binding:** the connection name comes only from the Database store configuration
    under `NaravelQueue:Stores`; remove separate connection override/default-store behavior. Add
    `AddNaravelDatabaseEnqueuer(storeName)`. The no-argument registration uses the default only when it is a Database
-   store, otherwise fails fast. Multiple Database stores require an explicit name.
+   store, otherwise fails fast. Multiple Database stores require an explicit name. Registration resolves and validates
+   the selected store at host startup; a missing or non-Database explicit name fails there. The bound store name is
+   written to every transactional envelope, while a conflicting `Job.Connection` or dispatch `OnConnection` is
+   rejected. The former one-argument `DatabaseJobEnqueuer` constructor and `AddTransactionalEnqueue()` registration
+   are removed without compatibility shims.
 3. **FILE-005 — Atomic File queue writes and quarantine:** producer writes use a same-volume temporary file followed
    by `File.Move` before quarantine is added. Then move corrupt/null pending or reserved files into
    `{queue}/quarantine/` with collision-safe names, safe warnings, a metric, configured size/retention, and operator
    list/requeue/purge operations. Never rescan quarantine or expose payloads/secrets.
-4. **RQM-002 — Queue size:** add `GetSizesAsync` with Ready, Delayed and nullable Reserved counts. Define `SizeAsync`
-   consistently as Ready + Delayed for every driver. RabbitMQ's value is an approximate, non-atomic snapshot.
+   The store settings are `QuarantineMaxBytes` (100 MiB per queue) and `QuarantineRetentionDays` (30 days); both
+   must be positive. Retention is applied when a record is quarantined or an operator lists the folder, not by a
+   background timer. When the total exceeds the cap, oldest entries are deleted first; if one new record alone is
+   larger than the cap, it is retained as the sole entry so the corrupt evidence is not discarded. Quarantine names
+   preserve the original pending filename and add the UTC quarantine ticks plus a collision index. Operator methods on
+   `FileQueueDriver` list names only, atomically requeue a valid (including operator-repaired) envelope to its original
+   pending filename, or purge the folder and return the number removed. The `.tmp` siblings used for atomic writes are
+   never read or quarantined. Reclaim updates use the same atomic replacement path. A per-queue exclusive lock file
+   serializes quarantine maintenance across processes; failure to acquire it within the bounded wait is surfaced.
+   The `Naravel.Queue.File` meter and activity source emit only bounded `operation` and `result` tags; warning logs
+   contain only a fixed reason code and no queue name, file name, payload or secret.
+4. **RQM-002 — Queue size:** add `GetSizesAsync` returning `QueueSizes(Ready, Delayed, Reserved)`. Define `SizeAsync`
+   consistently as Ready + Delayed, excluding reserved work. Memory, File, Database and Redis report state-specific
+   counts; Redis classifies delayed sorted-set entries by due time, and RabbitMQ reports ready and delay queue message
+   counts as an approximate, non-atomic snapshot. Preserve
+   Kafka's documented unavailable result (`Ready = -1`, `Delayed = 0`, `Reserved = null`; `SizeAsync = -1`) and direct
+   operators to approximate consumer-group lag tooling rather than introducing a second Kafka measurement path.
+   Adding the interface member requires custom `IQueueDriver` implementations to implement it.
 5. Add shared contract tests for cross-driver decisions. Service-backed tests run in CI whenever services are
    configured.
 
@@ -364,6 +398,7 @@ and provider limitations. Never log payloads, secrets, keys or owner tokens.
 - Claiming fencing from lease cancellation alone: rejected; the protected resource must validate tokens atomically.
 - Quarantining a possibly partial producer write: rejected; producer placement must first be atomic on the same volume.
 - Claiming RabbitMQ size is a transactional snapshot: rejected.
+- Calculating Kafka size from consumer offsets: rejected; keep the existing unavailable sentinel and use broker lag tooling, whose view is approximate.
 
 ## Approval
 

@@ -4,6 +4,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Microsoft.Extensions.Time.Testing;
 using Naravel.Queue.Batching;
 using Naravel.Queue.Database;
 using Naravel.Queue.Drivers;
@@ -15,6 +16,7 @@ using Naravel.Queue.Redis;
 using Naravel.Queue.RabbitMQ;
 using Naravel.Queue.Tests;
 using Naravel.Testing;
+using Naravel.Queue.Serialization;
 using RabbitMQ.Client;
 using StackExchange.Redis;
 using Xunit.Abstractions;
@@ -47,8 +49,7 @@ public sealed class DatabaseQueueProviderTests : QueueDriverContractTests
         await driver.PushAsync(message);
         (await driver.PopAsync("reclaim"))!.Attempts.Should().Be(0);
 
-        await Task.Delay(250);
-        var reclaimed = await driver.PopAsync("reclaim");
+        var reclaimed = await PopEventuallyAsync(driver, "reclaim");
         reclaimed!.Id.Should().Be(message.Id);
         reclaimed.Attempts.Should().Be(1);
     }
@@ -64,19 +65,23 @@ public sealed class DatabaseQueueProviderTests : QueueDriverContractTests
         var stale = (await driver.PopAsync("fencing"))!;
         stale.ReservationId.Should().NotBeNullOrEmpty();
 
-        await Task.Delay(900); // the first worker is "too slow": its reservation expires and is reclaimed
-        var current = (await driver.PopAsync("fencing"))!;
+        var current = (await PopEventuallyAsync(driver, "fencing"))!;
         current.Id.Should().Be(message.Id);
         current.ReservationId.Should().NotBe(stale.ReservationId);
 
         await driver.AckAsync(stale);                              // must NOT delete the row the second worker owns
-        (await driver.SizeAsync("fencing")).Should().Be(1);
+        var afterStaleAck = await driver.GetSizesAsync("fencing");
+        afterStaleAck.Ready.Should().Be(0);
+        afterStaleAck.Delayed.Should().Be(0);
+        afterStaleAck.Reserved.Should().Be(1);
+        (await driver.SizeAsync("fencing")).Should().Be(0);
 
         await driver.ReleaseAsync(stale, TimeSpan.Zero);           // must NOT make it available to a third worker
         (await driver.PopAsync("fencing")).Should().BeNull();
 
         (await driver.TryFailAsync(stale)).Should().BeFalse();               // must NOT mark the live job as failed
-        (await driver.SizeAsync("fencing")).Should().Be(1);
+        (await driver.GetSizesAsync("fencing")).Reserved.Should().Be(1);
+        (await driver.SizeAsync("fencing")).Should().Be(0);
 
         await driver.AckAsync(current);                            // the real owner still completes it
         (await driver.SizeAsync("fencing")).Should().Be(0);
@@ -175,6 +180,81 @@ public sealed class DatabaseQueueProviderTests : QueueDriverContractTests
     }
 
     [Fact]
+    public async Task Dispatch_members_persist_before_publication_and_reconcile_after_repository_recreation()
+    {
+        var factory = new SqliteQueueContextFactory(_options);
+        var repository = new DatabaseBatchRepository<SqliteQueueContext>(factory, new BatchCallbackRegistry());
+        var batch = new QueueBatch { TotalJobs = 2 };
+        var messages = Enumerable.Range(0, 2).Select(index => new QueuedMessage
+        {
+            Id = $"{batch.Id}-{index}",
+            BatchId = batch.Id,
+            Queue = "batch-recovery",
+            JobType = "test",
+            Payload = "{}"
+        }).ToArray();
+
+        await repository.RegisterDispatchAsync(
+            batch,
+            new BatchOptions(),
+            messages,
+            DateTimeOffset.UtcNow,
+            CancellationToken.None);
+
+        var restarted = new DatabaseBatchRepository<SqliteQueueContext>(factory, new BatchCallbackRegistry());
+        var persisted = (await restarted.GetAsync(batch.Id, CancellationToken.None))!;
+        persisted.DispatchStatus.Should().Be(BatchDispatchStatus.Dispatching);
+        persisted.DispatchMembers.Select(member => member.Status)
+            .Should().OnlyContain(status => status == BatchDispatchStatus.Dispatching);
+
+        Func<Task> cancelledReconcile = () => restarted.ReconcileAsync(
+            batch.Id,
+            null,
+            (_, _) => throw new OperationCanceledException(),
+            CancellationToken.None);
+        await cancelledReconcile.Should().ThrowAsync<OperationCanceledException>();
+
+        var publishedIds = new List<string>();
+        await restarted.ReconcileAsync(batch.Id, null, (message, _) =>
+        {
+            message.BatchId.Should().Be(batch.Id);
+            publishedIds.Add(message.Id);
+            return Task.FromResult(true);
+        }, CancellationToken.None);
+        await restarted.ReconcileAsync(batch.Id, null, (message, _) =>
+        {
+            message.BatchId.Should().Be(batch.Id);
+            publishedIds.Add(message.Id);
+            return Task.FromResult(true);
+        }, CancellationToken.None);
+
+        publishedIds.Should().Equal($"{batch.Id}-0", $"{batch.Id}-1");
+        (await restarted.GetAsync(batch.Id, CancellationToken.None))!.DispatchStatus.Should().Be(BatchDispatchStatus.Dispatched);
+    }
+
+    [Fact]
+    public async Task Database_driver_deduplicates_batch_republication_by_message_id()
+    {
+        var driver = new DatabaseQueueDriver<SqliteQueueContext>(new SqliteQueueContextFactory(_options));
+        var message = new QueuedMessage
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            BatchId = Guid.NewGuid().ToString("N"),
+            Queue = "batch-idempotency",
+            JobType = "test",
+            Payload = "{}"
+        };
+
+        await driver.PushIfAbsentAsync(message);
+        await driver.PushIfAbsentAsync(message);
+
+        var sizes = await driver.GetSizesAsync(message.Queue);
+        sizes.Ready.Should().Be(1);
+        (await driver.PopAsync(message.Queue))!.Id.Should().Be(message.Id);
+        (await driver.PopAsync(message.Queue)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task Failed_job_can_be_retried_after_recreating_the_sqlite_store()
     {
         var factory = new SqliteQueueContextFactory(_options);
@@ -218,6 +298,48 @@ public sealed class RedisQueueProviderTests : QueueDriverContractTests
     public Task Shared_contract() => RunContractAsync();
 
     [ServiceFact("NARAVEL_TEST_REDIS")]
+    public async Task Due_delayed_messages_are_reported_ready_before_they_are_popped()
+    {
+        _multiplexer = ConnectionMultiplexer.Connect(Environment.GetEnvironmentVariable("NARAVEL_TEST_REDIS")!);
+        try
+        {
+            var now = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            var clock = new FakeTimeProvider(now);
+            var driver = new RedisQueueDriver(_multiplexer, TimeSpan.FromMinutes(1), timeProvider: clock);
+            var queue = QueueName("sizes-delay");
+            var message = new QueuedMessage
+            {
+                Queue = queue,
+                JobType = "job",
+                Payload = "{}",
+                CreatedAt = now,
+                AvailableAt = now.AddSeconds(5)
+            };
+
+            await driver.PushAsync(message);
+            var beforeDue = await driver.GetSizesAsync(queue);
+            beforeDue.Ready.Should().Be(0);
+            beforeDue.Delayed.Should().Be(1);
+
+            clock.Advance(TimeSpan.FromSeconds(5));
+            var due = await driver.GetSizesAsync(queue);
+            due.Ready.Should().Be(1);
+            due.Delayed.Should().Be(0);
+            due.Reserved.Should().Be(0);
+            (await driver.SizeAsync(queue)).Should().Be(1);
+
+            var popped = await driver.PopAsync(queue);
+            popped!.Id.Should().Be(message.Id);
+            (await driver.GetSizesAsync(queue)).Reserved.Should().Be(1);
+            await driver.AckAsync(popped);
+        }
+        finally
+        {
+            await CleanupAsync();
+        }
+    }
+
+    [ServiceFact("NARAVEL_TEST_REDIS")]
     public async Task Stale_worker_cannot_ack_release_or_fail_a_reservation_that_another_worker_now_owns()
     {
         _multiplexer = ConnectionMultiplexer.Connect(Environment.GetEnvironmentVariable("NARAVEL_TEST_REDIS")!);
@@ -231,7 +353,6 @@ public sealed class RedisQueueProviderTests : QueueDriverContractTests
             var stale = (await driver.PopAsync(queue))!;
             stale.ReservationId.Should().NotBeNullOrEmpty();
 
-            await Task.Delay(1300); // reservation expires; the next Pop reclaims it for a second worker
             var current = (await PopEventuallyAsync(driver, queue))!;
             current.Id.Should().Be(message.Id);
             current.ReservationId.Should().NotBe(stale.ReservationId);
@@ -321,12 +442,113 @@ public sealed class RedisBatchRepositoryTests
         await database.KeyDeleteAsync($"{keyPrefix}:{batch.Id}");
         await database.SetRemoveAsync($"{keyPrefix}:index", batch.Id);
     }
+
+    [ServiceFact("NARAVEL_TEST_REDIS")]
+    public async Task Dispatch_members_survive_repository_recreation_and_resume_idempotently()
+    {
+        using var multiplexer = ConnectionMultiplexer.Connect(Environment.GetEnvironmentVariable("NARAVEL_TEST_REDIS")!);
+        var keyPrefix = $"netqueue:tests:batches:dispatch:{Guid.NewGuid():N}";
+        var callbacks = new BatchCallbackRegistry();
+        var repository = new RedisBatchRepository(multiplexer, callbacks, keyPrefix);
+        var batch = new QueueBatch { TotalJobs = 2 };
+        var messages = Enumerable.Range(0, 2).Select(index => new QueuedMessage
+        {
+            Id = $"{batch.Id}-{index}",
+            BatchId = batch.Id,
+            Queue = "batch-recovery",
+            JobType = "test",
+            Payload = "{}"
+        }).ToArray();
+
+        try
+        {
+            await repository.RegisterDispatchAsync(
+                batch,
+                new BatchOptions(),
+                messages,
+                DateTimeOffset.UtcNow,
+                CancellationToken.None);
+
+            var restarted = new RedisBatchRepository(multiplexer, callbacks, keyPrefix);
+            var persisted = (await restarted.GetAsync(batch.Id, CancellationToken.None))!;
+            persisted.DispatchStatus.Should().Be(BatchDispatchStatus.Dispatching);
+            persisted.DispatchMembers.Select(member => member.Status)
+                .Should().OnlyContain(status => status == BatchDispatchStatus.Dispatching);
+
+            Func<Task> cancelledReconcile = () => restarted.ReconcileAsync(
+                batch.Id,
+                null,
+                (_, _) => throw new OperationCanceledException(),
+                CancellationToken.None);
+            await cancelledReconcile.Should().ThrowAsync<OperationCanceledException>();
+
+            var publishedIds = new List<string>();
+            await restarted.ReconcileAsync(batch.Id, null, (message, _) =>
+            {
+                message.BatchId.Should().Be(batch.Id);
+                publishedIds.Add(message.Id);
+                return Task.FromResult(true);
+            }, CancellationToken.None);
+            await restarted.ReconcileAsync(batch.Id, null, (message, _) =>
+            {
+                message.BatchId.Should().Be(batch.Id);
+                publishedIds.Add(message.Id);
+                return Task.FromResult(true);
+            }, CancellationToken.None);
+
+            publishedIds.Should().Equal($"{batch.Id}-0", $"{batch.Id}-1");
+            (await restarted.GetAsync(batch.Id, CancellationToken.None))!.DispatchStatus.Should().Be(BatchDispatchStatus.Dispatched);
+        }
+        finally
+        {
+            var database = multiplexer.GetDatabase();
+            await database.KeyDeleteAsync($"{keyPrefix}:{batch.Id}");
+            await database.SetRemoveAsync($"{keyPrefix}:index", batch.Id);
+        }
+    }
 }
 
 public sealed class RabbitMqQueueProviderTests : QueueDriverContractTests
 {
+    protected override bool ReportsReservedCount => false;
+
     [ServiceFact("NARAVEL_TEST_RABBITMQ")]
     public Task Shared_contract() => RunContractAsync();
+
+    [ServiceFact("NARAVEL_TEST_RABBITMQ")]
+    public async Task Sizes_include_delayed_messages_until_expiry_and_exclude_reserved_messages()
+    {
+        var driver = CreateDriver();
+        var queue = QueueName("sizes-delay");
+        try
+        {
+            await driver.GetSizesAsync(queue);
+            await driver.PushAsync(Msg(queue, delay: TimeSpan.FromSeconds(10)));
+            var delayed = await GetSizesEventuallyAsync(
+                driver, queue, sizes => sizes.Ready == 0 && sizes.Delayed == 1, timeoutMs: 30000);
+            delayed.Reserved.Should().BeNull();
+            (await driver.SizeAsync(queue)).Should().Be(1);
+
+            var ready = await GetSizesEventuallyAsync(
+                driver, queue, sizes => sizes.Ready == 1 && sizes.Delayed == 0, timeoutMs: 30000);
+            ready.Reserved.Should().BeNull();
+
+            var reserved = (await PopEventuallyAsync(driver, queue, TimeSpan.FromSeconds(10)))!;
+            var afterPop = await GetSizesEventuallyAsync(
+                driver, queue, sizes => sizes.Ready == 0 && sizes.Delayed == 0, timeoutMs: 10000);
+            afterPop.Reserved.Should().BeNull();
+            (await driver.SizeAsync(queue)).Should().Be(0);
+
+            await driver.AckAsync(reserved);
+            (await driver.SizeAsync(queue)).Should().Be(0);
+        }
+        finally
+        {
+            if (driver is IAsyncDisposable asyncDisposable)
+                await asyncDisposable.DisposeAsync();
+            await CleanupAsync();
+        }
+    }
 
     protected override IQueueDriver CreateDriver()
     {
@@ -533,13 +755,45 @@ public sealed class KafkaQueueProviderTests : QueueDriverContractTests
         }
     }
 
-    protected override bool SupportsSize => false;
+    protected override bool SizeIsUnavailable => true;
+
+    protected override bool ReportsReservedCount => false;
 
     protected override bool SupportsDelayedDelivery => false;
 
     protected override Task WarmUpQueueAsync(IQueueDriver driver, string queue) => WarmUpWithProbeAsync(driver, queue);
 
-    protected override Task SettleBeforePriorityPopAsync() => Task.Delay(TimeSpan.FromSeconds(1));
+    protected override Task SettleBeforePriorityPopAsync(
+        IQueueDriver driver,
+        string queue,
+        IReadOnlyCollection<string> messageIds)
+    {
+        var remaining = new HashSet<string>(messageIds, StringComparer.Ordinal);
+        var bootstrapServers = Environment.GetEnvironmentVariable("NARAVEL_TEST_KAFKA")!;
+        var config = new ConsumerConfig
+        {
+            BootstrapServers = bootstrapServers,
+            GroupId = "naravel-priority-probe-" + Guid.NewGuid().ToString("N"),
+            AutoOffsetReset = AutoOffsetReset.Earliest,
+            EnableAutoCommit = false
+        };
+        using var consumer = new ConsumerBuilder<string, string>(config).Build();
+        consumer.Subscribe($"netqueue-{queue}");
+        var started = Stopwatch.GetTimestamp();
+        while (remaining.Count > 0)
+        {
+            var result = consumer.Consume(TimeSpan.FromMilliseconds(100));
+            if (result?.Message?.Value is { } json &&
+                QueueEnvelopeJson.Deserialize(json) is { } message)
+                remaining.Remove(message.Id);
+
+            if (Stopwatch.GetElapsedTime(started) >= TimeSpan.FromSeconds(10))
+                throw new Xunit.Sdk.XunitException(
+                    $"Kafka did not make both priority messages visible before the bounded checkpoint; {remaining.Count} remain.");
+        }
+
+        return Task.CompletedTask;
+    }
 
     protected override IQueueDriver CreateDriver()
         => new KafkaQueueDriver(

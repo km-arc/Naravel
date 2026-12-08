@@ -103,7 +103,6 @@ public sealed class RabbitMqPublishBeforeAckTests : IAsyncLifetime
         await worker.AckAsync(replacement);
         await worker.DisposeAsync();
         // The original was acknowledged by ReleaseAsync and the replacement by the worker: nothing is redelivered.
-        await Task.Delay(500);
         (await observer.SizeAsync(_queue)).Should().Be(0);
         (await observer.PopAsync(_queue)).Should().BeNull();
     }

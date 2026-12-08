@@ -9,7 +9,7 @@ namespace Naravel.Queue.Jobs;
 /// Uniqueness needs an <see cref="Naravel.Queue.Dispatch.IUniqueJobGate"/>; <c>AddQueueCoordination()</c> in
 /// <c>Naravel.Queue.Coordination</c> registers one. Without a gate, dispatching a unique job throws instead of silently
 /// ignoring uniqueness. With a Memory cache store uniqueness holds inside one process only.
-/// Unique jobs cannot be part of a chain or a batch: a rejected link would stall the chain or leave the batch incomplete.
+/// Unique jobs cannot be part of a chain. Batch members retain their owner token so interrupted publication can reacquire their own lock during reconciliation.
 /// </remarks>
 public interface IUniqueJob : IJob
 {
