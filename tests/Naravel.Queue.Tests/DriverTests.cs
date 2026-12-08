@@ -282,6 +282,7 @@ public abstract class QueueDriverContractTests : IDisposable
             var isolatedQueue = QueueName("isolated");
             await WarmUpQueueAsync(driver, isolatedQueue);
             var otherQueue = QueueName("other");
+            await WarmUpQueueAsync(driver, otherQueue);
             await driver.PushAsync(Msg(isolatedQueue));
             (await driver.PopAsync(otherQueue)).Should().BeNull();
             (await PopEventuallyAsync(driver, isolatedQueue)).Should().NotBeNull();
