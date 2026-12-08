@@ -6,7 +6,7 @@ Owner action only. This document does not authorize or execute any version, tag 
 
 - [x] Confirm the current main baseline contains the R36 changes; see the authoritative stage table in `ROADMAP.md`.
 - [x] Confirm the roadmap's `NEXT` pointer is updated; `ROADMAP.md` is authoritative.
-- [ ] Confirm no temporary diagnostic job, artificial delay, negative-control wrapper or draft-only CI workaround remains.
+- [x] Confirm no temporary diagnostic job, artificial delay, negative-control wrapper or draft-only CI workaround remains; the temporary cache-renewal repetition job ran on the draft PR and was removed.
 - [ ] Owner action: finalize and merge the draft PR only after review.
 
 ## CHANGELOG and migration
@@ -32,6 +32,6 @@ Owner action only. This document does not authorize or execute any version, tag 
 - [ ] Require Ubuntu, Windows, macOS, Provider integration, Database, mutation, template, service-image and `ci-ok` jobs to pass on the final PR head.
 - [ ] Require no service-backed suite skips in CI.
 - [ ] Run `python roadmap/check.py`, `python .github/scripts/check-doc-names.py`, and `git diff --check` after final edits.
-- [ ] Run the temporary cache-renewal repetition job in CI, then remove that job and verify it is absent from the final diff.
+- [x] Run the temporary cache-renewal repetition job in CI, then remove that job and verify it is absent from the final diff.
 - [ ] Create the release tag only by explicit Owner action.
 - [ ] Publish packages only after the tag and release checks pass.
