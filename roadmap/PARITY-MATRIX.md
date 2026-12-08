@@ -373,4 +373,4 @@ Disposition only; each real adoption still needs its PDR. `Native` = .NET alread
 - Value: avoid permanently partial batches, misrouted follow-up work, corrupt-record blockage and misleading pending counts.
 - Native baseline: persisted state, same-volume atomic moves and provider snapshots; no claim of cross-provider atomic publication or broker-wide atomic size.
 - Decision: [PDR-027](../docs/pdr/en/PDR-027-architecture-hardening.md).
-- Status: DOING — AD-009 durable batch recovery, AD-015 configured Database enqueue binding, FILE-005 atomic/quarantine File writes and RQM-002 ready/delayed size reporting are implemented; final PR CI exit is pending correction of closure validation and provider-transport timing evidence.
+- Status: DONE — AD-009 durable batch recovery, AD-015 configured Database enqueue binding, FILE-005 atomic/quarantine File writes and RQM-002 ready/delayed size reporting are implemented and covered by PR CI.
