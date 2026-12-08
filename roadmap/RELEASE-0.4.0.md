@@ -5,7 +5,7 @@ Owner action only. This document does not authorize or execute any version, tag 
 ## Scope and R36 closure
 
 - [ ] Confirm R36.1 through R36.4 are merged in the final release baseline.
-- [ ] Confirm R36.4 roadmap status is DONE and `NEXT: none`.
+- [ ] Confirm R36.4 is recorded as complete in the ROADMAP status table and that `NEXT` is updated as required.
 - [ ] Confirm no temporary diagnostic job, artificial delay, negative-control wrapper or draft-only CI workaround remains.
 - [ ] Confirm the final PR is no longer draft and is merged only by the Owner.
 
