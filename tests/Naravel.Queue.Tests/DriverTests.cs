@@ -107,6 +107,7 @@ public abstract class QueueDriverContractTests : IDisposable
         try
         {
             var emptyQueue = QueueName("empty");
+            await WarmUpQueueAsync(driver, emptyQueue);
             (await driver.PopAsync(emptyQueue)).Should().BeNull();
 
             var ackQueue = QueueName("ack");
