@@ -161,9 +161,19 @@ internal sealed class DatabaseExecutor(IConnectionScope scope, string? connectio
             if (own is not null) await own.CommitAsync(cancellationToken).ConfigureAwait(false);
             return total;
         }
-        catch
+        catch (Exception primary)
         {
-            if (own is not null) await own.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+            if (own is not null)
+            {
+                try
+                {
+                    await own.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception secondary)
+                {
+                    throw new AggregateException("Executing statements failed and rolling back the transaction also failed.", primary, secondary);
+                }
+            }
             throw;
         }
     }

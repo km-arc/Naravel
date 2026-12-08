@@ -445,6 +445,21 @@ public sealed class MemoryQueueTimeProviderTests
 
         (await driver.PopAsync(queue))!.Id.Should().Be(message.Id);
     }
+
+    [Fact]
+    public async Task Cancelled_token_is_rejected_before_mutating_memory_queue()
+    {
+        var driver = new MemoryQueueDriver("cancel-" + Guid.NewGuid().ToString("N"));
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        var message = new QueuedMessage { Queue = "q", JobType = "test", Payload = "{}" };
+
+        await ((Func<Task>)(() => driver.PushAsync(message, cts.Token))).Should().ThrowAsync<OperationCanceledException>();
+        await ((Func<Task>)(() => driver.PopAsync("q", cts.Token))).Should().ThrowAsync<OperationCanceledException>();
+        await ((Func<Task>)(() => driver.TryAckAsync(message, cts.Token))).Should().ThrowAsync<OperationCanceledException>();
+        await ((Func<Task>)(() => driver.ReleaseAsync(message, TimeSpan.Zero, cts.Token))).Should().ThrowAsync<OperationCanceledException>();
+        await ((Func<Task>)(() => driver.TryFailAsync(message, cts.Token))).Should().ThrowAsync<OperationCanceledException>();
+    }
 }
 
 public sealed class FileQueueDriverContractTests : QueueDriverContractTests

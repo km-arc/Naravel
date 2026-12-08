@@ -11,8 +11,13 @@ public static class CacheStoreExtensions
         string key,
         TimeSpan? ttl,
         Func<Task<T>> factory,
-        CancellationToken cancellationToken = default) =>
-        await store.RememberAsync(key, ttl, _ => factory(), cancellationToken).ConfigureAwait(false);
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        ArgumentNullException.ThrowIfNull(factory);
+        return await store.RememberAsync(key, ttl, _ => factory(), cancellationToken).ConfigureAwait(false);
+    }
 
     /// <summary>Returns a cached value or creates, stores and returns one using the supplied cancellation token.</summary>
     public static async Task<T> RememberAsync<T>(
@@ -46,6 +51,7 @@ public static class CacheStoreExtensions
     public static async Task<T?> PullAsync<T>(this ICacheStore store, string key, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(store);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
         var (found, value) = await store.TryGetAsync<T>(key, cancellationToken).ConfigureAwait(false);
         if (!found) return default;
         await store.RemoveAsync(key, cancellationToken).ConfigureAwait(false);

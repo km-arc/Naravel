@@ -109,7 +109,7 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
 
     private const string PopScript = """
         local now = tonumber(ARGV[1])
-        local expired = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', now)
+        local expired = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', now, 'LIMIT', 0, 128)
         for _, id in ipairs(expired) do
             if redis.call('ZREM', KEYS[2], id) == 1 then
                 local json = redis.call('HGET', KEYS[1], id)
@@ -121,7 +121,7 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
             end
         end
 
-        expired = redis.call('ZRANGEBYSCORE', KEYS[3], '-inf', now)
+        expired = redis.call('ZRANGEBYSCORE', KEYS[3], '-inf', now, 'LIMIT', 0, 128)
         for _, id in ipairs(expired) do
             if redis.call('ZREM', KEYS[3], id) == 1 then
                 local json = redis.call('HGET', KEYS[1], id)

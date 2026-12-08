@@ -21,8 +21,14 @@ public sealed class CursorPaginated<T>
     /// <param name="nextCursor">The cursor of the next page, or <see langword="null"/> when this is the last page.</param>
     /// <param name="previousCursor">The cursor of the previous page, or <see langword="null"/> when this is the first page.</param>
     public CursorPaginated(IReadOnlyList<T> items, int perPage, string? nextCursor, string? previousCursor)
-        : this(items, perPage, nextCursor, previousCursor, null, Array.Empty<KeyValuePair<string, string?>>(), "cursor")
+        : this(Snapshot(items), perPage, nextCursor, previousCursor, null, Array.Empty<KeyValuePair<string, string?>>(), "cursor")
     {
+    }
+
+    private static IReadOnlyList<T> Snapshot(IReadOnlyList<T> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        return Array.AsReadOnly(items.ToArray());
     }
 
     private CursorPaginated(IReadOnlyList<T> items, int perPage, string? nextCursor, string? previousCursor, string? path, IReadOnlyList<KeyValuePair<string, string?>> query, string cursorName)
@@ -94,7 +100,7 @@ public sealed class CursorPaginated<T>
         ArgumentNullException.ThrowIfNull(selector);
         var mapped = new TResult[Items.Count];
         for (var i = 0; i < mapped.Length; i++) mapped[i] = selector(Items[i]);
-        return new CursorPaginated<TResult>(mapped, PerPage, NextCursor, PreviousCursor, _path, _query, _cursorName);
+        return new CursorPaginated<TResult>(Array.AsReadOnly(mapped), PerPage, NextCursor, PreviousCursor, _path, _query, _cursorName);
     }
 
     private string? Url(string? cursor) => cursor is null ? null : PageUrl.Build(_path, _query, _cursorName, cursor);

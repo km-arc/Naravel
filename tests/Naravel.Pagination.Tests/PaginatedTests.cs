@@ -153,4 +153,20 @@ public class PaginatedTests
         ((Action)(() => new Paginated<int>(null!, 0, 1, 15))).Should().Throw<ArgumentNullException>();
         ((Action)(() => new Paginated<int>([], 0, 1, 15).WithPath(""))).Should().Throw<ArgumentException>();
     }
+
+    [Fact]
+    public void Mutating_source_list_after_construction_does_not_alter_page_items()
+    {
+        var source = new List<int> { 1, 2 };
+        var paginated = new Paginated<int>(source, total: 2, currentPage: 1, perPage: 10);
+        var simple = new SimplePaginated<int>(source, currentPage: 1, perPage: 10, hasMorePages: false);
+        var cursor = new CursorPaginated<int>(source, perPage: 10, nextCursor: null, previousCursor: null);
+
+        source[0] = 999;
+        source.Add(3);
+
+        paginated.Items.Should().Equal(1, 2);
+        simple.Items.Should().Equal(1, 2);
+        cursor.Items.Should().Equal(1, 2);
+    }
 }

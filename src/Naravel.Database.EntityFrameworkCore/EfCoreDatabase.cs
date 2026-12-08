@@ -3,10 +3,12 @@ using Microsoft.EntityFrameworkCore;
 namespace Naravel.Database.EntityFrameworkCore;
 
 /// <summary>An <see cref="IDatabase"/> that runs on a <see cref="DbContext"/>'s connection and current transaction.</summary>
-internal sealed class EfCoreDatabase(DbContext context, DatabaseDialect dialect, QueryObserver observer) : IDatabase
+internal sealed class EfCoreDatabase(DbContext context, DatabaseDialect dialect, QueryObserver observer) : IDatabase, IQueryObserverProvider
 {
     // The name shows up in telemetry and the query log; there is no Naravel connection definition behind it.
     private readonly DatabaseExecutor _executor = new(new EfCoreConnectionScope(context), "efcore", null, observer, dialect);
+
+    public QueryObserver Observer => observer;
 
     public string? ConnectionName => null;
 

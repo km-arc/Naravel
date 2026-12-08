@@ -115,4 +115,22 @@ public sealed class DatabaseFakeTests
         await run.Should().ThrowAsync<OperationCanceledException>();
         fake.AssertNothingExecuted();
     }
+
+    [Fact]
+    public async Task Scalar_uses_value_converter_and_fake_transaction_checks_cancellation()
+    {
+        var expectedId = Guid.NewGuid();
+        var fake = new DatabaseFake().ReturnScalar(expectedId.ToString("D"), "guid");
+
+        (await fake.ScalarAsync<Guid>("select id from guid")).Should().Be(expectedId);
+
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        await using var tx = await fake.BeginTransactionAsync();
+        var commit = () => tx.CommitAsync(cts.Token);
+        var rollback = () => tx.RollBackAsync(cts.Token);
+
+        await commit.Should().ThrowAsync<OperationCanceledException>();
+        await rollback.Should().ThrowAsync<OperationCanceledException>();
+    }
 }

@@ -36,7 +36,7 @@ public static class DbContextQueryExtensions
     {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentNullException.ThrowIfNull(context);
-        var observer = database is DatabaseService service ? service.Observer : QueryObserver.None;
+        var observer = database is IQueryObserverProvider provider ? provider.Observer : QueryObserver.None;
         return new EfCoreDatabase(context, DialectOf(context), observer);
     }
 

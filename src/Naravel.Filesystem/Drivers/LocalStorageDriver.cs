@@ -175,6 +175,8 @@ public class LocalStorageDriver : IStorageDriver
     {
         cancellationToken.ThrowIfCancellationRequested();
         var relative = Path.GetRelativePath(_rootPath, GetFullPath(path));
-        return Task.FromResult($"{_baseUrl}/{relative.Replace(Path.DirectorySeparatorChar, '/')}");
+        var normalized = relative.Replace(Path.DirectorySeparatorChar, '/');
+        var escaped = string.Join('/', normalized.Split('/').Select(Uri.EscapeDataString));
+        return Task.FromResult($"{_baseUrl}/{escaped}");
     }
 }

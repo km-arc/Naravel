@@ -1,10 +1,12 @@
 #nullable enable
+Microsoft.Extensions.DependencyInjection.NaravelEventsServiceCollectionExtensions
 Naravel.Events.EventDispatchContext
 Naravel.Events.EventDispatchContext.EventDispatchContext() -> void
 Naravel.Events.EventDispatchContext.Stop() -> void
 Naravel.Events.EventDispatchContext.StopPropagation.get -> bool
 Naravel.Events.EventDispatcher
 Naravel.Events.EventDispatcher.DispatchAsync<TEvent>(TEvent evt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Naravel.Events.EventDispatcher.EventDispatcher(System.IServiceProvider! provider, Naravel.Events.IEventListenerInvoker! listenerInvoker, System.TimeProvider? timeProvider = null) -> void
 Naravel.Events.EventDispatcher.Listen<TEvent>(System.Func<TEvent, Naravel.Events.EventDispatchContext!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! listener) -> System.IDisposable!
 Naravel.Events.IEventDispatcher
 Naravel.Events.IEventDispatcher.DispatchAsync<TEvent>(TEvent evt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
@@ -22,5 +24,4 @@ Naravel.Events.Testing.EventFake.DispatchAsync<TEvent>(TEvent evt, System.Thread
 Naravel.Events.Testing.EventFake.EventFake() -> void
 Naravel.Events.Testing.EventFake.Listen<TEvent>(System.Func<TEvent, Naravel.Events.EventDispatchContext!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! listener) -> System.IDisposable!
 Naravel.Events.Testing.EventFake.Reset() -> void
-Microsoft.Extensions.DependencyInjection.NaravelEventsServiceCollectionExtensions
 static Microsoft.Extensions.DependencyInjection.NaravelEventsServiceCollectionExtensions.AddNaravelEvents(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

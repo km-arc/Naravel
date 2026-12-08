@@ -6,6 +6,7 @@ Naravel.Cache.Memcached.MemcachedCacheStore.ExistsAsync(string! key, System.Thre
 Naravel.Cache.Memcached.MemcachedCacheStore.FlushAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Naravel.Cache.Memcached.MemcachedCacheStore.IncrementAsync(string! key, long by, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
 Naravel.Cache.Memcached.MemcachedCacheStore.IncrementAsync(string! key, long by, System.TimeSpan ttl, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
+Naravel.Cache.Memcached.MemcachedCacheStore.MemcachedCacheStore(string! name, Aer.Memcached.Client.Interfaces.IMemcachedClient! client, string! prefix) -> void
 Naravel.Cache.Memcached.MemcachedCacheStore.Name.get -> string!
 Naravel.Cache.Memcached.MemcachedCacheStore.RemoveAsync(string! key, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
 Naravel.Cache.Memcached.MemcachedCacheStore.SetAsync<T>(string! key, T value, System.TimeSpan? ttl, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!

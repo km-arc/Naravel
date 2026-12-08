@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Aer.Memcached;
 using Aer.Memcached.Client.Interfaces;
 using Microsoft.Extensions.Configuration;
@@ -10,7 +9,9 @@ namespace Naravel.Cache.Memcached;
 
 internal sealed class MemcachedTopologyRegistry : IDisposable, IAsyncDisposable
 {
-    private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private readonly object _gate = new();
+    private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private bool _disposed;
 
     public string NormalizeTopology(MemcachedTopology topology)
     {
@@ -27,8 +28,19 @@ internal sealed class MemcachedTopologyRegistry : IDisposable, IAsyncDisposable
     public Entry GetOrCreate(MemcachedTopology topology)
     {
         var key = NormalizeTopology(topology);
-        var entry = _entries.GetOrAdd(key, _ => CreateEntry(topology));
-        Interlocked.Increment(ref entry.ReferenceCount);
+        Entry entry;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!_entries.TryGetValue(key, out entry!))
+            {
+                entry = CreateEntry(topology);
+                _entries.Add(key, entry);
+            }
+
+            Interlocked.Increment(ref entry.ReferenceCount);
+        }
+
         return entry;
     }
 
@@ -76,8 +88,10 @@ internal sealed class MemcachedTopologyRegistry : IDisposable, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         Entry[] entries;
-        lock (_entries)
+        lock (_gate)
         {
+            if (_disposed) return;
+            _disposed = true;
             entries = _entries.Values.ToArray();
             _entries.Clear();
         }
@@ -90,8 +104,10 @@ internal sealed class MemcachedTopologyRegistry : IDisposable, IAsyncDisposable
     public void Dispose()
     {
         Entry[] entries;
-        lock (_entries)
+        lock (_gate)
         {
+            if (_disposed) return;
+            _disposed = true;
             entries = _entries.Values.ToArray();
             _entries.Clear();
         }

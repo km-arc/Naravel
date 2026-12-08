@@ -41,6 +41,7 @@ Naravel.Filesystem.Drivers.S3StorageDriver.GetUrlAsync(string! path, System.Time
 Naravel.Filesystem.Drivers.S3StorageDriver.MoveAsync(string! sourcePath, string! destinationPath, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Naravel.Filesystem.Drivers.S3StorageDriver.PutAsync(string! path, System.IO.Stream! contents, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Naravel.Filesystem.Drivers.S3StorageDriver.PutAsync(string! path, byte[]! contents, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Naravel.Filesystem.Drivers.S3StorageDriver.S3StorageDriver(string! key, string! secret, string! bucket, string? endpoint, string? region = null, System.TimeProvider? timeProvider = null) -> void
 Naravel.Filesystem.Drivers.S3StorageDriver.SizeAsync(string! path, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
 Naravel.Filesystem.FilesystemOptions
 Naravel.Filesystem.FilesystemOptions.FilesystemOptions() -> void
@@ -70,8 +71,8 @@ Naravel.Filesystem.Testing.StorageFake.GetAsync(string! path, System.Threading.C
 Naravel.Filesystem.Testing.StorageFake.GetStreamAsync(string! path, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.IO.Stream!>!
 Naravel.Filesystem.Testing.StorageFake.GetUrlAsync(string! path, System.TimeSpan? expiration = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
 Naravel.Filesystem.Testing.StorageFake.MoveAsync(string! sourcePath, string! destinationPath, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-Naravel.Filesystem.Testing.StorageFake.PutAsync(string! path, byte[]! contents, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Naravel.Filesystem.Testing.StorageFake.PutAsync(string! path, System.IO.Stream! contents, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Naravel.Filesystem.Testing.StorageFake.PutAsync(string! path, byte[]! contents, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Naravel.Filesystem.Testing.StorageFake.Reset() -> void
 Naravel.Filesystem.Testing.StorageFake.SizeAsync(string! path, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
 Naravel.Filesystem.Testing.StorageFake.StorageFake(string! baseUrl = "/storage") -> void

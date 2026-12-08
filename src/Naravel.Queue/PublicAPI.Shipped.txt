@@ -13,6 +13,17 @@ Naravel.Queue.Batching.BatchCallbackRegistry.BatchCallbackRegistry() -> void
 Naravel.Queue.Batching.BatchCallbackRegistry.InvokeAsync(System.Collections.Generic.IEnumerable<Naravel.Queue.Batching.BatchCallbackReference!>! callbacks, Naravel.Queue.Batching.QueueBatch! batch, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Naravel.Queue.Batching.BatchCallbackRegistry.Register<TPayload>(string! alias, System.Func<Naravel.Queue.Batching.QueueBatch!, TPayload, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! callback) -> void
 Naravel.Queue.Batching.BatchCallbackRegistry.Register<TPayload>(string! alias, System.Func<Naravel.Queue.Batching.QueueBatch!, TPayload, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! callback, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TPayload>! payloadTypeInfo) -> void
+Naravel.Queue.Batching.BatchDispatchMember
+Naravel.Queue.Batching.BatchDispatchMember.BatchDispatchMember(int index, string! jobId, Naravel.Queue.Batching.BatchDispatchStatus status) -> void
+Naravel.Queue.Batching.BatchDispatchMember.Index.get -> int
+Naravel.Queue.Batching.BatchDispatchMember.JobId.get -> string!
+Naravel.Queue.Batching.BatchDispatchMember.Status.get -> Naravel.Queue.Batching.BatchDispatchStatus
+Naravel.Queue.Batching.BatchDispatchStatus
+Naravel.Queue.Batching.BatchDispatchStatus.Cancelled = 4 -> Naravel.Queue.Batching.BatchDispatchStatus
+Naravel.Queue.Batching.BatchDispatchStatus.Completed = 2 -> Naravel.Queue.Batching.BatchDispatchStatus
+Naravel.Queue.Batching.BatchDispatchStatus.Dispatched = 1 -> Naravel.Queue.Batching.BatchDispatchStatus
+Naravel.Queue.Batching.BatchDispatchStatus.Dispatching = 0 -> Naravel.Queue.Batching.BatchDispatchStatus
+Naravel.Queue.Batching.BatchDispatchStatus.Failed = 3 -> Naravel.Queue.Batching.BatchDispatchStatus
 Naravel.Queue.Batching.BatchOptions
 Naravel.Queue.Batching.BatchOptions.AllowFailures.get -> bool
 Naravel.Queue.Batching.BatchOptions.AllowFailures.set -> void
@@ -30,25 +41,59 @@ Naravel.Queue.Batching.BatchOptions.OnJobFailed.set -> void
 Naravel.Queue.Batching.BatchOptions.Then<TPayload>(string! alias, TPayload payload) -> Naravel.Queue.Batching.BatchOptions!
 Naravel.Queue.Batching.BatchOptions.Then<TPayload>(string! alias, TPayload payload, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TPayload>! payloadTypeInfo) -> Naravel.Queue.Batching.BatchOptions!
 Naravel.Queue.Batching.BatchOptions.ThenCallbacks.get -> System.Collections.Generic.IReadOnlyList<Naravel.Queue.Batching.BatchCallbackReference!>!
+Naravel.Queue.Batching.BatchReconcilerOptions
+Naravel.Queue.Batching.BatchReconcilerOptions.BatchReconcilerOptions() -> void
+Naravel.Queue.Batching.BatchReconcilerOptions.DispatchingThreshold.get -> System.TimeSpan
+Naravel.Queue.Batching.BatchReconcilerOptions.DispatchingThreshold.set -> void
+Naravel.Queue.Batching.BatchReconcilerOptions.LockLeaseDuration.get -> System.TimeSpan
+Naravel.Queue.Batching.BatchReconcilerOptions.LockLeaseDuration.set -> void
+Naravel.Queue.Batching.BatchReconcilerOptions.PollInterval.get -> System.TimeSpan
+Naravel.Queue.Batching.BatchReconcilerOptions.PollInterval.set -> void
+Naravel.Queue.Batching.IBatchDispatchLease
+Naravel.Queue.Batching.IBatchDispatchLease.CancellationToken.get -> System.Threading.CancellationToken
+Naravel.Queue.Batching.IBatchDispatchLease.FencingToken.get -> long?
+Naravel.Queue.Batching.IBatchDispatchLease.OwnerToken.get -> string!
+Naravel.Queue.Batching.IBatchDispatchLock
+Naravel.Queue.Batching.IBatchDispatchLock.TryAcquireAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Naravel.Queue.Batching.IBatchDispatchLease?>!
+Naravel.Queue.Batching.IBatchMemberDispatcher
+Naravel.Queue.Batching.IBatchMemberDispatcher.PublishAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Naravel.Queue.Batching.IBatchRepository
 Naravel.Queue.Batching.IBatchRepository.CancelAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Naravel.Queue.Batching.IBatchRepository.GetAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Naravel.Queue.Batching.QueueBatch?>!
+Naravel.Queue.Batching.IBatchRepository.GetDispatchingBatchIdsAsync(System.DateTimeOffset dispatchStartedBefore, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<string!>!>!
 Naravel.Queue.Batching.IBatchRepository.IsCancelledAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Naravel.Queue.Batching.IBatchRepository.MarkJobCancelledAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Batching.IBatchRepository.MarkJobCancelledAsync(string! batchId, string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Naravel.Queue.Batching.IBatchRepository.MarkJobCompletedAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Batching.IBatchRepository.MarkJobCompletedAsync(string! batchId, string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Naravel.Queue.Batching.IBatchRepository.MarkJobFailedAsync(string! batchId, System.Exception! exception, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Batching.IBatchRepository.MarkJobFailedAsync(string! batchId, string! jobId, System.Exception! exception, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Batching.IBatchRepository.ReconcileAsync(string! batchId, long? fencingToken, System.Func<Naravel.Queue.Drivers.QueuedMessage!, System.Threading.CancellationToken, System.Threading.Tasks.Task<bool>!>! publishMemberAsync, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Naravel.Queue.Batching.IBatchRepository.RegisterAsync(Naravel.Queue.Batching.QueueBatch! batch, Naravel.Queue.Batching.BatchOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Batching.IBatchRepository.RegisterDispatchAsync(Naravel.Queue.Batching.QueueBatch! batch, Naravel.Queue.Batching.BatchOptions! options, System.Collections.Generic.IReadOnlyList<Naravel.Queue.Drivers.QueuedMessage!>! messages, System.DateTimeOffset dispatchStartedAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Naravel.Queue.Batching.IBatchRepository.ResumePendingCallbacksAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Batching.IPrunableBatchRepository
+Naravel.Queue.Batching.IPrunableBatchRepository.PruneFinishedAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
 Naravel.Queue.Batching.InMemoryBatchRepository
 Naravel.Queue.Batching.InMemoryBatchRepository.CancelAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Naravel.Queue.Batching.InMemoryBatchRepository.GetAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Naravel.Queue.Batching.QueueBatch?>!
+Naravel.Queue.Batching.InMemoryBatchRepository.GetDispatchingBatchIdsAsync(System.DateTimeOffset dispatchStartedBefore, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<string!>!>!
 Naravel.Queue.Batching.InMemoryBatchRepository.InMemoryBatchRepository(Naravel.Queue.Batching.BatchCallbackRegistry? callbacks = null) -> void
 Naravel.Queue.Batching.InMemoryBatchRepository.IsCancelledAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Naravel.Queue.Batching.InMemoryBatchRepository.MarkJobCancelledAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Batching.InMemoryBatchRepository.MarkJobCancelledAsync(string! batchId, string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Naravel.Queue.Batching.InMemoryBatchRepository.MarkJobCompletedAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Batching.InMemoryBatchRepository.MarkJobCompletedAsync(string! batchId, string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Naravel.Queue.Batching.InMemoryBatchRepository.MarkJobFailedAsync(string! batchId, System.Exception! exception, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Batching.InMemoryBatchRepository.MarkJobFailedAsync(string! batchId, string! jobId, System.Exception! exception, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Batching.InMemoryBatchRepository.ReconcileAsync(string! batchId, long? fencingToken, System.Func<Naravel.Queue.Drivers.QueuedMessage!, System.Threading.CancellationToken, System.Threading.Tasks.Task<bool>!>! publishMemberAsync, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Naravel.Queue.Batching.InMemoryBatchRepository.RegisterAsync(Naravel.Queue.Batching.QueueBatch! batch, Naravel.Queue.Batching.BatchOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Batching.InMemoryBatchRepository.RegisterDispatchAsync(Naravel.Queue.Batching.QueueBatch! batch, Naravel.Queue.Batching.BatchOptions! options, System.Collections.Generic.IReadOnlyList<Naravel.Queue.Drivers.QueuedMessage!>! messages, System.DateTimeOffset dispatchStartedAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Naravel.Queue.Batching.InMemoryBatchRepository.ResumePendingCallbacksAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Batching.PartialBatchDispatchException
+Naravel.Queue.Batching.PartialBatchDispatchException.BatchId.get -> string!
+Naravel.Queue.Batching.PartialBatchDispatchException.Members.get -> System.Collections.Generic.IReadOnlyList<Naravel.Queue.Batching.BatchDispatchMember!>!
+Naravel.Queue.Batching.PartialBatchDispatchException.PartialBatchDispatchException(string! batchId, System.Collections.Generic.IReadOnlyList<Naravel.Queue.Batching.BatchDispatchMember!>! members) -> void
 Naravel.Queue.Batching.QueueBatch
 Naravel.Queue.Batching.QueueBatch.AllowFailures.get -> bool
 Naravel.Queue.Batching.QueueBatch.AllowFailures.set -> void
@@ -56,6 +101,12 @@ Naravel.Queue.Batching.QueueBatch.CancelledJobs.get -> int
 Naravel.Queue.Batching.QueueBatch.CancelledJobs.set -> void
 Naravel.Queue.Batching.QueueBatch.CompletedJobs.get -> int
 Naravel.Queue.Batching.QueueBatch.CompletedJobs.set -> void
+Naravel.Queue.Batching.QueueBatch.DispatchMembers.get -> System.Collections.Generic.IReadOnlyList<Naravel.Queue.Batching.BatchDispatchMember!>!
+Naravel.Queue.Batching.QueueBatch.DispatchMembers.set -> void
+Naravel.Queue.Batching.QueueBatch.DispatchStartedAt.get -> System.DateTimeOffset
+Naravel.Queue.Batching.QueueBatch.DispatchStartedAt.set -> void
+Naravel.Queue.Batching.QueueBatch.DispatchStatus.get -> Naravel.Queue.Batching.BatchDispatchStatus
+Naravel.Queue.Batching.QueueBatch.DispatchStatus.set -> void
 Naravel.Queue.Batching.QueueBatch.FailedJobs.get -> int
 Naravel.Queue.Batching.QueueBatch.FailedJobs.set -> void
 Naravel.Queue.Batching.QueueBatch.Id.get -> string!
@@ -94,24 +145,41 @@ Naravel.Queue.Dispatch.IJobDispatcher.BatchAsync(System.Collections.Generic.IEnu
 Naravel.Queue.Dispatch.IJobDispatcher.Chain(params Naravel.Queue.Jobs.IJob![]! jobs) -> Naravel.Queue.Dispatch.JobChain!
 Naravel.Queue.Dispatch.IJobDispatcher.DispatchAsync(Naravel.Queue.Jobs.IJob! job, System.Action<Naravel.Queue.Dispatch.DispatchOptions!>? configure = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string?>!
 Naravel.Queue.Dispatch.IJobDispatcher.DispatchChainAsync(System.Collections.Generic.IReadOnlyList<Naravel.Queue.Jobs.IJob!>! remainingJobs, System.Action<Naravel.Queue.Dispatch.DispatchOptions!>? configure, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string!>!
+Naravel.Queue.Dispatch.IJobMessageFactory
+Naravel.Queue.Dispatch.IJobMessageFactory.CreateMessage(Naravel.Queue.Jobs.IJob! job, System.Action<Naravel.Queue.Dispatch.DispatchOptions!>? configure = null) -> Naravel.Queue.Drivers.QueuedMessage!
+Naravel.Queue.Dispatch.IUniqueJobGate
+Naravel.Queue.Dispatch.IUniqueJobGate.ReleaseAsync(string! key, string! ownerToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Dispatch.IUniqueJobGate.TryAcquireAsync(string! key, string! ownerToken, System.TimeSpan ttl, bool renewWhileHeld, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Naravel.Queue.Dispatch.JobChain
 Naravel.Queue.Dispatch.JobChain.DispatchAsync(System.Action<Naravel.Queue.Dispatch.DispatchOptions!>? configure = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
 Naravel.Queue.Dispatch.JobDispatcher
 Naravel.Queue.Dispatch.JobDispatcher.BatchAsync(System.Collections.Generic.IEnumerable<Naravel.Queue.Jobs.IJob!>! jobs, System.Action<Naravel.Queue.Dispatch.DispatchOptions!>? configure = null, System.Action<Naravel.Queue.Batching.BatchOptions!>? batchConfigure = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Naravel.Queue.Batching.QueueBatch!>!
 Naravel.Queue.Dispatch.JobDispatcher.Chain(params Naravel.Queue.Jobs.IJob![]! jobs) -> Naravel.Queue.Dispatch.JobChain!
+Naravel.Queue.Dispatch.JobDispatcher.CreateMessage(Naravel.Queue.Jobs.IJob! job, System.Action<Naravel.Queue.Dispatch.DispatchOptions!>? configure = null) -> Naravel.Queue.Drivers.QueuedMessage!
 Naravel.Queue.Dispatch.JobDispatcher.DispatchAsync(Naravel.Queue.Jobs.IJob! job, System.Action<Naravel.Queue.Dispatch.DispatchOptions!>? configure = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string?>!
 Naravel.Queue.Dispatch.JobDispatcher.DispatchChainAsync(System.Collections.Generic.IReadOnlyList<Naravel.Queue.Jobs.IJob!>! remainingJobs, System.Action<Naravel.Queue.Dispatch.DispatchOptions!>? configure, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string!>!
+Naravel.Queue.Dispatch.JobDispatcher.JobDispatcher(Naravel.Queue.QueueManager! manager, Naravel.Queue.Serialization.IJobSerializer! serializer, Naravel.Queue.Serialization.IJobTypeRegistry! jobTypes, Naravel.Queue.Batching.IBatchRepository! batchRepository, Naravel.Queue.Dispatch.IUniqueJobGate? uniqueGate = null, System.TimeProvider? timeProvider = null, Naravel.Queue.Batching.IBatchDispatchLock? batchDispatchLock = null) -> void
+Naravel.Queue.Dispatch.JobDispatcher.PublishAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Naravel.Queue.Drivers.ConfigurationSectionExtensions
+Naravel.Queue.Drivers.IIdempotentQueueDriver
+Naravel.Queue.Drivers.IIdempotentQueueDriver.PushIfAbsentAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Naravel.Queue.Drivers.IQueueDriver
 Naravel.Queue.Drivers.IQueueDriver.AckAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Naravel.Queue.Drivers.IQueueDriver.FailAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-Naravel.Queue.Drivers.IQueueDriver.TryFailAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+Naravel.Queue.Drivers.IQueueDriver.GetSizesAsync(string! queue, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Naravel.Queue.Drivers.QueueSizes!>!
 Naravel.Queue.Drivers.IQueueDriver.PopAsync(string! queue, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Naravel.Queue.Drivers.QueuedMessage?>!
 Naravel.Queue.Drivers.IQueueDriver.PushAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Naravel.Queue.Drivers.IQueueDriver.ReleaseAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.TimeSpan delay, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Naravel.Queue.Drivers.IQueueDriver.SizeAsync(string! queue, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
 Naravel.Queue.Drivers.IQueueDriver.SupportsDelayedDelivery.get -> bool
+Naravel.Queue.Drivers.IQueueDriver.TryAckAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+Naravel.Queue.Drivers.IQueueDriver.TryFailAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
 Naravel.Queue.Drivers.IQueueDriver.VisibilityTimeout.get -> System.TimeSpan?
+Naravel.Queue.Drivers.QueueSizes
+Naravel.Queue.Drivers.QueueSizes.Delayed.get -> long
+Naravel.Queue.Drivers.QueueSizes.QueueSizes(long ready, long delayed, long? reserved) -> void
+Naravel.Queue.Drivers.QueueSizes.Ready.get -> long
+Naravel.Queue.Drivers.QueueSizes.Reserved.get -> long?
 Naravel.Queue.Drivers.QueuedMessage
 Naravel.Queue.Drivers.QueuedMessage.Attempts.get -> int
 Naravel.Queue.Drivers.QueuedMessage.Attempts.set -> void
@@ -140,14 +208,16 @@ Naravel.Queue.Drivers.QueuedMessage.Priority.set -> void
 Naravel.Queue.Drivers.QueuedMessage.Queue.get -> string!
 Naravel.Queue.Drivers.QueuedMessage.Queue.set -> void
 Naravel.Queue.Drivers.QueuedMessage.QueuedMessage() -> void
-Naravel.Queue.Drivers.QueuedMessage.ReservedAt.get -> System.DateTimeOffset?
-Naravel.Queue.Drivers.QueuedMessage.ReservedAt.set -> void
 Naravel.Queue.Drivers.QueuedMessage.ReservationId.get -> string?
 Naravel.Queue.Drivers.QueuedMessage.ReservationId.set -> void
+Naravel.Queue.Drivers.QueuedMessage.ReservedAt.get -> System.DateTimeOffset?
+Naravel.Queue.Drivers.QueuedMessage.ReservedAt.set -> void
 Naravel.Queue.Drivers.QueuedMessage.TraceParent.get -> string?
 Naravel.Queue.Drivers.QueuedMessage.TraceParent.set -> void
 Naravel.Queue.Drivers.QueuedMessage.TraceState.get -> string?
 Naravel.Queue.Drivers.QueuedMessage.TraceState.set -> void
+Naravel.Queue.Drivers.QueuedMessage.UniqueOwnerToken.get -> string?
+Naravel.Queue.Drivers.QueuedMessage.UniqueOwnerToken.set -> void
 Naravel.Queue.Events.IQueueEventListener
 Naravel.Queue.Events.IQueueEventListener.OnFailedAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Exception! exception, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Naravel.Queue.Events.IQueueEventListener.OnProcessedAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
@@ -157,6 +227,7 @@ Naravel.Queue.Extensions.JobTypeRegistrationExtensions
 Naravel.Queue.Extensions.QueueDriverRegistrationExtensions
 Naravel.Queue.Extensions.ServiceCollectionExtensions
 Naravel.Queue.Failed.FailedJobManager
+Naravel.Queue.Failed.FailedJobManager.FailedJobManager(Naravel.Queue.Failed.IFailedJobStore! store, Naravel.Queue.QueueManager! queues, System.TimeProvider? timeProvider = null) -> void
 Naravel.Queue.Failed.FailedJobManager.FlushAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<int>!
 Naravel.Queue.Failed.FailedJobManager.ForgetAsync(string! id, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
 Naravel.Queue.Failed.FailedJobManager.ListAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Naravel.Queue.Drivers.QueuedMessage!>!>!
@@ -186,6 +257,10 @@ Naravel.Queue.Jobs.IFailedJobHandler
 Naravel.Queue.Jobs.IFailedJobHandler.FailedAsync(Naravel.Queue.Jobs.JobContext! context, System.Exception! exception, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Naravel.Queue.Jobs.IJob
 Naravel.Queue.Jobs.IJob.HandleAsync(Naravel.Queue.Jobs.JobContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Naravel.Queue.Jobs.IUniqueJob
+Naravel.Queue.Jobs.IUniqueJob.UniqueFor.get -> System.TimeSpan
+Naravel.Queue.Jobs.IUniqueJob.UniqueKey.get -> string!
+Naravel.Queue.Jobs.IUniqueJob.UniqueUntilProcessing.get -> bool
 Naravel.Queue.Jobs.Job
 Naravel.Queue.Jobs.Job.Job() -> void
 Naravel.Queue.Jobs.JobContext
@@ -197,8 +272,12 @@ Naravel.Queue.Jobs.JobContext.JobId.get -> string!
 Naravel.Queue.Jobs.JobContext.MaxAttempts.get -> int
 Naravel.Queue.Jobs.JobContext.Message.get -> Naravel.Queue.Drivers.QueuedMessage!
 Naravel.Queue.Jobs.JobContext.QueueName.get -> string!
+Naravel.Queue.Jobs.JobContext.Release(System.TimeSpan delay) -> void
 Naravel.Queue.Jobs.JobContext.Services.get -> System.IServiceProvider!
+Naravel.Queue.Jobs.JobContext.Skip() -> void
 Naravel.Queue.Jobs.JobContext.Then(Naravel.Queue.Jobs.IJob! job) -> void
+Naravel.Queue.Middleware.IHasJobMiddleware
+Naravel.Queue.Middleware.IHasJobMiddleware.Middleware(Naravel.Queue.Jobs.JobContext! context) -> System.Collections.Generic.IEnumerable<Naravel.Queue.Middleware.IJobMiddleware!>!
 Naravel.Queue.Middleware.IJobMiddleware
 Naravel.Queue.Middleware.IJobMiddleware.InvokeAsync(Naravel.Queue.Jobs.JobContext! context, System.Func<System.Threading.Tasks.Task!>! next) -> System.Threading.Tasks.Task!
 Naravel.Queue.Options.QueueOptions
@@ -226,12 +305,15 @@ Naravel.Queue.Serialization.JsonJobSerializer.GetTypeName(System.Type! type) -> 
 Naravel.Queue.Serialization.JsonJobSerializer.JsonJobSerializer(Naravel.Queue.Serialization.IJobTypeRegistry! registry, System.Text.Json.JsonSerializerOptions? options = null) -> void
 Naravel.Queue.Serialization.JsonJobSerializer.ResolveType(string! typeName) -> System.Type!
 Naravel.Queue.Serialization.JsonJobSerializer.Serialize(object! job) -> string!
+Naravel.Queue.Serialization.QueueEnvelopeJson
 Naravel.Queue.Serialization.UnknownJobTypeException
 Naravel.Queue.Serialization.UnknownJobTypeException.Name.get -> string!
 Naravel.Queue.Serialization.UnknownJobTypeException.UnknownJobTypeException(string! name) -> void
 Naravel.Queue.Testing.QueueFake
 Naravel.Queue.Testing.QueueFake.AssertChained<TJob>() -> System.Collections.Generic.IReadOnlyList<TJob!>!
 Naravel.Queue.Testing.QueueFake.AssertDispatched<TJob>() -> TJob!
+Naravel.Queue.Testing.QueueFake.AssertDispatchedCount<TJob>(int expected) -> void
+Naravel.Queue.Testing.QueueFake.AssertNotDispatched<TJob>() -> void
 Naravel.Queue.Testing.QueueFake.BatchAsync(System.Collections.Generic.IEnumerable<Naravel.Queue.Jobs.IJob!>! jobs, System.Action<Naravel.Queue.Dispatch.DispatchOptions!>? configure = null, System.Action<Naravel.Queue.Batching.BatchOptions!>? batchConfigure = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Naravel.Queue.Batching.QueueBatch!>!
 Naravel.Queue.Testing.QueueFake.Chain(params Naravel.Queue.Jobs.IJob![]! jobs) -> Naravel.Queue.Dispatch.JobChain!
 Naravel.Queue.Testing.QueueFake.DispatchAsync(Naravel.Queue.Jobs.IJob! job, System.Action<Naravel.Queue.Dispatch.DispatchOptions!>? configure = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string?>!
@@ -245,6 +327,8 @@ Naravel.Queue.Worker.QueueWorkerOptions.Connection.get -> string?
 Naravel.Queue.Worker.QueueWorkerOptions.Connection.set -> void
 Naravel.Queue.Worker.QueueWorkerOptions.JobTimeout.get -> System.TimeSpan?
 Naravel.Queue.Worker.QueueWorkerOptions.JobTimeout.set -> void
+Naravel.Queue.Worker.QueueWorkerOptions.MaxJobTimeout.get -> System.TimeSpan?
+Naravel.Queue.Worker.QueueWorkerOptions.MaxJobTimeout.set -> void
 Naravel.Queue.Worker.QueueWorkerOptions.MaxJobs.get -> int?
 Naravel.Queue.Worker.QueueWorkerOptions.MaxJobs.set -> void
 Naravel.Queue.Worker.QueueWorkerOptions.MaxRuntime.get -> System.TimeSpan?
@@ -258,11 +342,10 @@ Naravel.Queue.Worker.QueueWorkerOptions.SleepWhenEmpty.get -> System.TimeSpan
 Naravel.Queue.Worker.QueueWorkerOptions.SleepWhenEmpty.set -> void
 Naravel.Queue.Worker.QueueWorkerOptions.StopWhenEmpty.get -> bool
 Naravel.Queue.Worker.QueueWorkerOptions.StopWhenEmpty.set -> void
-Naravel.Queue.Worker.QueueWorkerOptions.MaxJobTimeout.get -> System.TimeSpan?
-Naravel.Queue.Worker.QueueWorkerOptions.MaxJobTimeout.set -> void
 Naravel.Queue.Worker.QueueWorkerOptions.VisibilityMargin.get -> System.TimeSpan
 Naravel.Queue.Worker.QueueWorkerOptions.VisibilityMargin.set -> void
 Naravel.Queue.Worker.QueueWorkerService
+Naravel.Queue.Worker.QueueWorkerService.QueueWorkerService(Naravel.Queue.Worker.QueueWorkerOptions! options, Naravel.Queue.QueueManager! manager, Naravel.Queue.Serialization.IJobSerializer! serializer, Naravel.Queue.Dispatch.IJobDispatcher! dispatcher, Naravel.Queue.Batching.IBatchRepository! batchRepository, Naravel.Queue.Failed.IFailedJobStore! failedJobStore, System.IServiceProvider! rootProvider, Microsoft.Extensions.Logging.ILogger<Naravel.Queue.Worker.QueueWorkerService!>! logger, System.TimeProvider? timeProvider = null) -> void
 abstract Naravel.Queue.Jobs.Job.HandleAsync(Naravel.Queue.Jobs.JobContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 override Naravel.Queue.Batching.BatchCallbackReference.Equals(object? obj) -> bool
 override Naravel.Queue.Batching.BatchCallbackReference.GetHashCode() -> int
@@ -286,9 +369,16 @@ static Naravel.Queue.Extensions.JobTypeRegistrationExtensions.AddJob<TJob>(this 
 static Naravel.Queue.Extensions.JobTypeRegistrationExtensions.AddJobsFromAssembly(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Reflection.Assembly! assembly) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Naravel.Queue.Extensions.QueueDriverRegistrationExtensions.AddQueueDriver(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, string! driverName, System.Func<System.IServiceProvider!, Microsoft.Extensions.Configuration.IConfigurationSection!, Naravel.Queue.Drivers.IQueueDriver!>! factory, string! sectionName = "NaravelQueue") -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Naravel.Queue.Extensions.ServiceCollectionExtensions.AddQueue(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, string! sectionName = "NaravelQueue") -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Naravel.Queue.Extensions.ServiceCollectionExtensions.AddQueueBatchReconciler(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Naravel.Queue.Batching.BatchReconcilerOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Naravel.Queue.Extensions.ServiceCollectionExtensions.AddQueueWorker(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Naravel.Queue.Worker.QueueWorkerOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Naravel.Queue.Failed.FailedJobRetryResult.operator !=(Naravel.Queue.Failed.FailedJobRetryResult? left, Naravel.Queue.Failed.FailedJobRetryResult? right) -> bool
 static Naravel.Queue.Failed.FailedJobRetryResult.operator ==(Naravel.Queue.Failed.FailedJobRetryResult? left, Naravel.Queue.Failed.FailedJobRetryResult? right) -> bool
+static Naravel.Queue.Serialization.QueueEnvelopeJson.Clone(Naravel.Queue.Drivers.QueuedMessage! message) -> Naravel.Queue.Drivers.QueuedMessage!
+static Naravel.Queue.Serialization.QueueEnvelopeJson.Deserialize(string! json) -> Naravel.Queue.Drivers.QueuedMessage?
+static Naravel.Queue.Serialization.QueueEnvelopeJson.DeserializeCallbacks(string! json) -> System.Collections.Generic.List<Naravel.Queue.Batching.BatchCallbackReference!>!
+static Naravel.Queue.Serialization.QueueEnvelopeJson.Serialize(Naravel.Queue.Drivers.QueuedMessage! message) -> string!
+static Naravel.Queue.Serialization.QueueEnvelopeJson.SerializeCallbacks(System.Collections.Generic.IReadOnlyList<Naravel.Queue.Batching.BatchCallbackReference!>! callbacks) -> string!
+static Naravel.Queue.Serialization.QueueEnvelopeJson.SerializeToUtf8Bytes(Naravel.Queue.Drivers.QueuedMessage! message) -> byte[]!
 virtual Naravel.Queue.Dispatch.ChainLink.<Clone>$() -> Naravel.Queue.Dispatch.ChainLink!
 virtual Naravel.Queue.Dispatch.ChainLink.EqualityContract.get -> System.Type!
 virtual Naravel.Queue.Dispatch.ChainLink.Equals(Naravel.Queue.Dispatch.ChainLink? other) -> bool
@@ -299,26 +389,3 @@ virtual Naravel.Queue.Jobs.Job.FailedAsync(Naravel.Queue.Jobs.JobContext! contex
 virtual Naravel.Queue.Jobs.Job.MaxAttempts.get -> int
 virtual Naravel.Queue.Jobs.Job.Queue.get -> string?
 virtual Naravel.Queue.Jobs.Job.Timeout.get -> System.TimeSpan?
-Naravel.Queue.Jobs.JobContext.Release(System.TimeSpan delay) -> void
-Naravel.Queue.Jobs.JobContext.Skip() -> void
-Naravel.Queue.Middleware.IHasJobMiddleware
-Naravel.Queue.Middleware.IHasJobMiddleware.Middleware(Naravel.Queue.Jobs.JobContext! context) -> System.Collections.Generic.IEnumerable<Naravel.Queue.Middleware.IJobMiddleware!>!
-Naravel.Queue.Dispatch.IUniqueJobGate
-Naravel.Queue.Jobs.IUniqueJob
-Naravel.Queue.Jobs.IUniqueJob.UniqueFor.get -> System.TimeSpan
-Naravel.Queue.Jobs.IUniqueJob.UniqueKey.get -> string!
-Naravel.Queue.Jobs.IUniqueJob.UniqueUntilProcessing.get -> bool
-Naravel.Queue.Testing.QueueFake.AssertDispatchedCount<TJob>(int expected) -> void
-Naravel.Queue.Testing.QueueFake.AssertNotDispatched<TJob>() -> void
-Naravel.Queue.Dispatch.IJobMessageFactory
-Naravel.Queue.Dispatch.IJobMessageFactory.CreateMessage(Naravel.Queue.Jobs.IJob! job, System.Action<Naravel.Queue.Dispatch.DispatchOptions!>? configure = null) -> Naravel.Queue.Drivers.QueuedMessage!
-Naravel.Queue.Dispatch.JobDispatcher.CreateMessage(Naravel.Queue.Jobs.IJob! job, System.Action<Naravel.Queue.Dispatch.DispatchOptions!>? configure = null) -> Naravel.Queue.Drivers.QueuedMessage!
-Naravel.Queue.Serialization.QueueEnvelopeJson
-static Naravel.Queue.Serialization.QueueEnvelopeJson.Clone(Naravel.Queue.Drivers.QueuedMessage! message) -> Naravel.Queue.Drivers.QueuedMessage!
-static Naravel.Queue.Serialization.QueueEnvelopeJson.Deserialize(string! json) -> Naravel.Queue.Drivers.QueuedMessage?
-static Naravel.Queue.Serialization.QueueEnvelopeJson.DeserializeCallbacks(string! json) -> System.Collections.Generic.List<Naravel.Queue.Batching.BatchCallbackReference!>!
-static Naravel.Queue.Serialization.QueueEnvelopeJson.Serialize(Naravel.Queue.Drivers.QueuedMessage! message) -> string!
-static Naravel.Queue.Serialization.QueueEnvelopeJson.SerializeCallbacks(System.Collections.Generic.IReadOnlyList<Naravel.Queue.Batching.BatchCallbackReference!>! callbacks) -> string!
-static Naravel.Queue.Serialization.QueueEnvelopeJson.SerializeToUtf8Bytes(Naravel.Queue.Drivers.QueuedMessage! message) -> byte[]!
-Naravel.Queue.Batching.IPrunableBatchRepository
-Naravel.Queue.Batching.IPrunableBatchRepository.PruneFinishedAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!

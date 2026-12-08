@@ -35,7 +35,10 @@ public sealed class TaggedCacheStore : ICacheStore
     /// <inheritdoc />
     public string Name => _inner.Name;
 
-    private async Task<string> BuildKeyAsync(string key, CancellationToken cancellationToken)
+    private Task<string> BuildKeyAsync(string key, CancellationToken cancellationToken) =>
+        BuildKeyAsync(key, refreshExistingVersions: false, cancellationToken);
+
+    private async Task<string> BuildKeyAsync(string key, bool refreshExistingVersions, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         var maxTaggedTtl = _options().MaxTaggedTtl;
@@ -44,6 +47,7 @@ public sealed class TaggedCacheStore : ICacheStore
             throw new InvalidOperationException("CacheOptions.MaxTaggedTtl must be positive.");
         }
 
+        var versionTtl = maxTaggedTtl + TimeSpan.FromDays(1);
         var builder = new StringBuilder();
         builder.Append('t').Append(_tags.Length.ToString(CultureInfo.InvariantCulture)).Append(':');
         for (var index = 0; index < _tags.Length; index++)
@@ -51,12 +55,13 @@ public sealed class TaggedCacheStore : ICacheStore
             var tag = _tags[index];
             var versionKey = TagVersionPrefix + tag;
             var (found, version) = await _inner.TryGetAsync<string>(versionKey, cancellationToken).ConfigureAwait(false);
-            var current = found && !string.IsNullOrWhiteSpace(version)
-                ? version
+            var hasVersion = found && !string.IsNullOrWhiteSpace(version);
+            var current = hasVersion
+                ? version!
                 : Guid.NewGuid().ToString("N");
-            if (!found)
+            if (!found || (refreshExistingVersions && hasVersion))
             {
-                await _inner.SetAsync(versionKey, current, maxTaggedTtl + TimeSpan.FromDays(1), cancellationToken).ConfigureAwait(false);
+                await _inner.SetAsync(versionKey, current, versionTtl, cancellationToken).ConfigureAwait(false);
             }
             builder
                 .Append(tag.Length.ToString(CultureInfo.InvariantCulture))
@@ -98,16 +103,7 @@ public sealed class TaggedCacheStore : ICacheStore
                 throw new ArgumentOutOfRangeException(nameof(ttl), lifetime, "The tagged TTL exceeds CacheOptions.MaxTaggedTtl.");
             }
         }
-        var builtKey = await BuildKeyAsync(key, cancellationToken).ConfigureAwait(false);
-        foreach (var tag in _tags)
-        {
-            var versionKey = TagVersionPrefix + tag;
-            var (found, version) = await _inner.TryGetAsync<string>(versionKey, cancellationToken).ConfigureAwait(false);
-            if (found && !string.IsNullOrWhiteSpace(version))
-            {
-                await _inner.SetAsync(versionKey, version, maxTaggedTtl + TimeSpan.FromDays(1), cancellationToken).ConfigureAwait(false);
-            }
-        }
+        var builtKey = await BuildKeyAsync(key, refreshExistingVersions: true, cancellationToken).ConfigureAwait(false);
         await _inner.SetAsync(builtKey, value, ttl ?? maxTaggedTtl, cancellationToken).ConfigureAwait(false);
     }
 

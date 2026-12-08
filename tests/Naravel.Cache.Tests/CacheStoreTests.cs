@@ -159,4 +159,16 @@ public sealed class CacheStoreTests
         (await store.TryGetAsync<long>("window:0")).Should().Be((true, 8L));
         (await store.TryGetAsync<long>($"window:{keys - 1}")).Should().Be((true, 8L));
     }
+
+    [Fact]
+    public async Task RememberAsync_rejects_null_factory_even_on_cache_hit()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var store = new MemoryCacheStore("memory", cache, "tests");
+        await store.SetAsync("answer", 42, TimeSpan.FromMinutes(1));
+
+        var act = () => store.RememberAsync<int>("answer", TimeSpan.FromMinutes(1), (Func<Task<int>>)null!);
+
+        await act.Should().ThrowAsync<ArgumentNullException>();
+    }
 }

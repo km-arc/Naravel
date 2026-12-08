@@ -157,6 +157,8 @@ public sealed class S3StorageDriver : IStorageDriver, IDisposable
             return Task.FromResult(_s3Client.GetPreSignedURL(request));
         }
 
-        return Task.FromResult($"{_serviceUrl.TrimEnd('/')}/{_bucketName}/{path}");
+        var normalized = path.Replace('\\', '/').TrimStart('/');
+        var escaped = string.Join('/', normalized.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
+        return Task.FromResult($"{_serviceUrl.TrimEnd('/')}/{_bucketName}/{escaped}");
     }
 }

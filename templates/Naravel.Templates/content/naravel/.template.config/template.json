@@ -23,7 +23,7 @@
       "type": "parameter",
       "datatype": "text",
       "description": "The version of the Naravel packages the application references. The default is the version of this template pack.",
-      "defaultValue": "0.3.0",
+      "defaultValue": "0.4.0",
       "replaces": "NARAVEL_VERSION"
     },
     "AppRootNamespace": {

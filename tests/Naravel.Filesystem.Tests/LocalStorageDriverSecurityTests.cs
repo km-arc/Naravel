@@ -118,4 +118,12 @@ public class LocalStorageDriverSecurityTests : IDisposable
         await _driver.PutAsync("/a/b.txt", "x"u8.ToArray());
         (await _driver.ExistsAsync("a/b.txt")).Should().BeTrue();
     }
+
+    [Fact]
+    public async Task Generated_urls_escape_special_path_characters()
+    {
+        var url = await _driver.GetUrlAsync("reports/q1 summary#1?v=2.txt");
+
+        url.Should().Be("/storage/reports/q1%20summary%231%3Fv%3D2.txt");
+    }
 }

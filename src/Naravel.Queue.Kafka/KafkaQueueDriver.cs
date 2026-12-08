@@ -150,7 +150,7 @@ public class KafkaQueueDriver : IQueueDriver, IDisposable
             {
                 ConsumeResult<string, string>? result;
                 try { result = await PollAsync(state.Consumer, PollWindow, cancellationToken); }
-                catch (ConsumeException) { return null; }
+                catch (ConsumeException ex) when (ex.Error.Code == ErrorCode.Local_PartitionEOF) { return null; }
                 if (result is null || result.IsPartitionEOF) return null;
 
                 if (!BufferIfReady(state, result))
@@ -162,7 +162,7 @@ public class KafkaQueueDriver : IQueueDriver, IDisposable
                 for (var index = 1; index < 256; index++)
                 {
                     try { result = state.Consumer.Consume(TimeSpan.Zero); }
-                    catch (ConsumeException) { break; }
+                    catch (ConsumeException ex) when (ex.Error.Code == ErrorCode.Local_PartitionEOF) { break; }
                     if (result is null || result.IsPartitionEOF) break;
                     if (!BufferIfReady(state, result))
                     {
