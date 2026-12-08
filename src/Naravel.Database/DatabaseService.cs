@@ -1,12 +1,12 @@
 namespace Naravel.Database;
 
-internal sealed class DatabaseService(DatabaseManager manager, IConnectionScope scope, string? connectionName, QueryObserver observer) : IDatabase
+internal sealed class DatabaseService(DatabaseManager manager, IConnectionScope scope, string? connectionName, QueryObserver observer) : IDatabase, IQueryObserverProvider
 {
     private readonly DatabaseExecutor _executor = new(scope, connectionName, manager, observer);
 
     public string? ConnectionName => connectionName;
 
-    internal QueryObserver Observer => observer;
+    public QueryObserver Observer => observer;
 
     internal IConnectionScope Scope => scope;
 
@@ -28,7 +28,11 @@ internal sealed class DatabaseService(DatabaseManager manager, IConnectionScope 
 
     public IDatabase Connection(string? name)
     {
-        if (scope is LeasedTransactionScope && !string.Equals(name, connectionName, StringComparison.Ordinal))
+        if (scope is LeasedTransactionScope &&
+            !string.Equals(
+                AmbientTransaction.NameOf(manager, name),
+                AmbientTransaction.NameOf(manager, connectionName),
+                StringComparison.Ordinal))
         {
             throw new InvalidOperationException("A transaction is bound to one connection; start a new transaction on the other connection instead.");
         }

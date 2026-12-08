@@ -107,6 +107,7 @@ public abstract class QueueDriverContractTests : IDisposable
         try
         {
             var emptyQueue = QueueName("empty");
+            await WarmUpQueueAsync(driver, emptyQueue);
             (await driver.PopAsync(emptyQueue)).Should().BeNull();
 
             var ackQueue = QueueName("ack");
@@ -281,6 +282,7 @@ public abstract class QueueDriverContractTests : IDisposable
             var isolatedQueue = QueueName("isolated");
             await WarmUpQueueAsync(driver, isolatedQueue);
             var otherQueue = QueueName("other");
+            await WarmUpQueueAsync(driver, otherQueue);
             await driver.PushAsync(Msg(isolatedQueue));
             (await driver.PopAsync(otherQueue)).Should().BeNull();
             (await PopEventuallyAsync(driver, isolatedQueue)).Should().NotBeNull();
@@ -444,6 +446,21 @@ public sealed class MemoryQueueTimeProviderTests
         timeProvider.Advance(TimeSpan.FromSeconds(5));
 
         (await driver.PopAsync(queue))!.Id.Should().Be(message.Id);
+    }
+
+    [Fact]
+    public async Task Cancelled_token_is_rejected_before_mutating_memory_queue()
+    {
+        var driver = new MemoryQueueDriver("cancel-" + Guid.NewGuid().ToString("N"));
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        var message = new QueuedMessage { Queue = "q", JobType = "test", Payload = "{}" };
+
+        await ((Func<Task>)(() => driver.PushAsync(message, cts.Token))).Should().ThrowAsync<OperationCanceledException>();
+        await ((Func<Task>)(() => driver.PopAsync("q", cts.Token))).Should().ThrowAsync<OperationCanceledException>();
+        await ((Func<Task>)(() => driver.TryAckAsync(message, cts.Token))).Should().ThrowAsync<OperationCanceledException>();
+        await ((Func<Task>)(() => driver.ReleaseAsync(message, TimeSpan.Zero, cts.Token))).Should().ThrowAsync<OperationCanceledException>();
+        await ((Func<Task>)(() => driver.TryFailAsync(message, cts.Token))).Should().ThrowAsync<OperationCanceledException>();
     }
 }
 

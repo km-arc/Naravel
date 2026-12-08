@@ -21,8 +21,14 @@ public sealed class SimplePaginated<T>
     /// <param name="perPage">The page size, at least 1.</param>
     /// <param name="hasMorePages">Whether a page after this one exists.</param>
     public SimplePaginated(IReadOnlyList<T> items, int currentPage, int perPage, bool hasMorePages)
-        : this(items, currentPage, perPage, hasMorePages, null, Array.Empty<KeyValuePair<string, string?>>(), "page")
+        : this(Snapshot(items), currentPage, perPage, hasMorePages, null, Array.Empty<KeyValuePair<string, string?>>(), "page")
     {
+    }
+
+    private static IReadOnlyList<T> Snapshot(IReadOnlyList<T> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        return Array.AsReadOnly(items.ToArray());
     }
 
     private SimplePaginated(IReadOnlyList<T> items, int currentPage, int perPage, bool hasMorePages, string? path, IReadOnlyList<KeyValuePair<string, string?>> query, string pageName)
@@ -99,7 +105,7 @@ public sealed class SimplePaginated<T>
         ArgumentNullException.ThrowIfNull(selector);
         var mapped = new TResult[Items.Count];
         for (var i = 0; i < mapped.Length; i++) mapped[i] = selector(Items[i]);
-        return new SimplePaginated<TResult>(mapped, CurrentPage, PerPage, HasMorePages, _path, _query, _pageName);
+        return new SimplePaginated<TResult>(Array.AsReadOnly(mapped), CurrentPage, PerPage, HasMorePages, _path, _query, _pageName);
     }
 
     private string? Url(int page) => PageUrl.Build(_path, _query, _pageName, page.ToString(CultureInfo.InvariantCulture));

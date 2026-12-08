@@ -246,10 +246,9 @@ public sealed class RedisBatchRepository : IPrunableBatchRepository
     {
         cancellationToken.ThrowIfCancellationRequested();
         var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
-        var batchIds = await database.SetMembersAsync(_index).ConfigureAwait(false);
         var cutoff = dispatchStartedBefore.UtcDateTime.Ticks;
         var candidates = new List<string>();
-        foreach (var value in batchIds)
+        foreach (var value in database.SetScan(_index))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var id = (string)value!;
@@ -413,8 +412,7 @@ public sealed class RedisBatchRepository : IPrunableBatchRepository
     {
         cancellationToken.ThrowIfCancellationRequested();
         var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
-        var batchIds = await database.SetMembersAsync(_index);
-        foreach (var batchId in batchIds)
+        foreach (var batchId in database.SetScan(_index))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var entries = await database.HashGetAllAsync(BatchKey((string)batchId!));
@@ -435,9 +433,8 @@ public sealed class RedisBatchRepository : IPrunableBatchRepository
     {
         cancellationToken.ThrowIfCancellationRequested();
         var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
-        var batchIds = await database.SetMembersAsync(_index);
         var deleted = 0;
-        foreach (var batchId in batchIds)
+        foreach (var batchId in database.SetScan(_index))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var result = (int)await database.ScriptEvaluateAsync(PruneScript, [BatchKey((string)batchId!)]);

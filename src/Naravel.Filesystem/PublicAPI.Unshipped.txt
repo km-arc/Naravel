@@ -1,2 +1,1 @@
 #nullable enable
-Naravel.Filesystem.Drivers.S3StorageDriver.S3StorageDriver(string! key, string! secret, string! bucket, string? endpoint, string? region = null, System.TimeProvider? timeProvider = null) -> void

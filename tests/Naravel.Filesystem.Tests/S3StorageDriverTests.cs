@@ -46,8 +46,10 @@ public sealed class S3StorageDriverTests
         var driver = new S3StorageDriver(client, "test-bucket", "https://s3.example.test");
 
         var url = await driver.GetUrlAsync("folder/file.txt");
+        var escaped = await driver.GetUrlAsync("folder/my report#1?v=2.txt");
 
         url.Should().Be("https://s3.example.test/test-bucket/folder/file.txt");
+        escaped.Should().Be("https://s3.example.test/test-bucket/folder/my%20report%231%3Fv%3D2.txt");
     }
 
     [Fact]

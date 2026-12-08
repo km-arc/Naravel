@@ -2,7 +2,7 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages share one version (monorepo, lock-step).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-08
 
 ### BREAKING CHANGES
 
@@ -31,6 +31,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 ### Fixed
 
 - **Memcached service integration:** create one Aerx client per service-provider root and close its socket pools when that provider is disposed. This avoids the VIEApps client's synchronous-completion socket-connect failure observed in provider CI.
+- **Memcached topology registry:** synchronize `MemcachedTopologyRegistry.GetOrCreate` and disposal under a single gate with an explicit disposed guard to avoid duplicate `IHost` construction races.
+- **Redis cache decrement TTL:** `RedisCacheStore.DecrementAsync` now preserves positive key TTL (`PTTL` + `SET PX`) instead of clearing expiration on decrement.
+- **Cache extensions and tagging:** `RememberAsync(Func<Task<T>>)` now validates `store`, `key`, and `factory` eagerly even on cache hits; `TaggedCacheStore.SetAsync` reuses the tag versions already read during key construction rather than re-reading every tag version key a second time.
+- **Queue drivers and batch scanning:** `MemoryQueueDriver` now honors `CancellationToken` across all queue operations; `KafkaQueueDriver.PopAsync` propagates broker/ACL/topic `ConsumeException` errors instead of treating them as empty queues; `RedisQueueDriver.PopScript` bounds delayed promotion and expired-reclaim per pop (`LIMIT 0 128`); `RedisBatchRepository` iterates its batch index via cursor-paginated `SSCAN` (`SetScan`) instead of unpaginated `SMEMBERS`.
+- **Storage URL escaping:** `LocalStorageDriver.GetUrlAsync` and non-expiring `S3StorageDriver.GetUrlAsync` now escape path segments with `Uri.EscapeDataString`.
+- **Database, EF Core, and pagination consistency:** `DatabaseService.Connection` normalizes connection aliases inside transactions; `DatabaseExecutor.NonQueryManyAsync` preserves the root failure via `AggregateException` if rollback also fails; `DatabaseFake` uses `ValueConverter.Convert<T>` and honors `CancellationToken` in `FakeTransaction`; `DbContextQueryExtensions.Using` preserves query observers across `IQueryObserverProvider` wrappers; `Paginated<T>`, `SimplePaginated<T>`, and `CursorPaginated<T>` snapshot caller-supplied item collections defensively.
 
 ## [0.3.0] - 2026-12-01
 

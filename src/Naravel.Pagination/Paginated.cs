@@ -22,8 +22,14 @@ public sealed class Paginated<T>
     /// <param name="currentPage">The page number, starting at 1.</param>
     /// <param name="perPage">The page size, at least 1.</param>
     public Paginated(IReadOnlyList<T> items, long total, int currentPage, int perPage)
-        : this(items, total, currentPage, perPage, null, Array.Empty<KeyValuePair<string, string?>>(), "page")
+        : this(Snapshot(items), total, currentPage, perPage, null, Array.Empty<KeyValuePair<string, string?>>(), "page")
     {
+    }
+
+    private static IReadOnlyList<T> Snapshot(IReadOnlyList<T> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        return Array.AsReadOnly(items.ToArray());
     }
 
     private Paginated(IReadOnlyList<T> items, long total, int currentPage, int perPage, string? path, IReadOnlyList<KeyValuePair<string, string?>> query, string pageName)
@@ -116,7 +122,7 @@ public sealed class Paginated<T>
         ArgumentNullException.ThrowIfNull(selector);
         var mapped = new TResult[Items.Count];
         for (var i = 0; i < mapped.Length; i++) mapped[i] = selector(Items[i]);
-        return new Paginated<TResult>(mapped, Total, CurrentPage, PerPage, _path, _query, _pageName);
+        return new Paginated<TResult>(Array.AsReadOnly(mapped), Total, CurrentPage, PerPage, _path, _query, _pageName);
     }
 
     private string? Url(int page) => PageUrl.Build(_path, _query, _pageName, page.ToString(CultureInfo.InvariantCulture));

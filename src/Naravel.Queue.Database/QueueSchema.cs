@@ -25,7 +25,7 @@ public static class QueueSchema
 
     private static readonly Lazy<string> Sqlite = new(LoadSqliteScript);
 
-    /// <summary>The SQLite DDL for <c>QueueJobs</c>, <c>QueueFailedJobs</c> and <c>QueueBatches</c> (idempotent).</summary>
+    /// <summary>The SQLite DDL for <c>QueueJobs</c>, <c>QueueFailedJobs</c>, <c>QueueBatches</c> and <c>QueueBatchesMembers</c> (idempotent).</summary>
     public static string SqliteScript => Sqlite.Value;
 
     /// <summary>

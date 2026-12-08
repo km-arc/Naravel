@@ -1,3 +1,1 @@
 #nullable enable
-*REMOVED* Naravel.Cache.Memcached.MemcachedCacheStore.MemcachedCacheStore(string! name, Enyim.Caching.IMemcachedClient! client, string! prefix) -> void
-Naravel.Cache.Memcached.MemcachedCacheStore.MemcachedCacheStore(string! name, Aer.Memcached.Client.Interfaces.IMemcachedClient! client, string! prefix) -> void

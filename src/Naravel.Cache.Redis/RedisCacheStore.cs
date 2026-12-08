@@ -23,7 +23,12 @@ public sealed class RedisCacheStore : ICacheStore, IPrefixFlushableCacheStore, I
         local current = value and tonumber(value) or 0
         local next = current - tonumber(ARGV[1])
         if next < 0 then next = 0 end
-        redis.call('SET', KEYS[1], next)
+        local pttl = redis.call('PTTL', KEYS[1])
+        if pttl > 0 then
+            redis.call('SET', KEYS[1], next, 'PX', pttl)
+        else
+            redis.call('SET', KEYS[1], next)
+        end
         return next
         """;
     private readonly Func<CancellationToken, Task<IConnectionMultiplexer>> _getMultiplexer;

@@ -23,7 +23,7 @@ public class MemoryQueueDriver : IQueueDriver
     private readonly string _connectionName;
     private readonly TimeProvider _timeProvider;
 
-    /// <summary>Creates an in-process driver whose state is private to this instance.</summary>
+    /// <summary>Creates an in-process driver bound to <paramref name="connectionName"/>; queue state is shared across instances in this process for the same store name.</summary>
     /// <param name="connectionName">The configured store name this driver serves.</param>
     /// <param name="timeProvider">The clock used for delayed jobs and reservation timestamps.</param>
     public MemoryQueueDriver(string connectionName, TimeProvider? timeProvider = null)
@@ -39,6 +39,7 @@ public class MemoryQueueDriver : IQueueDriver
     /// <inheritdoc />
     public Task PushAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var now = _timeProvider.GetUtcNow();
         if (message.CreatedAt == default) message.CreatedAt = now;
         if (message.AvailableAt == default) message.AvailableAt = now;
@@ -50,6 +51,7 @@ public class MemoryQueueDriver : IQueueDriver
     /// <inheritdoc />
     public Task<QueuedMessage?> PopAsync(string queue, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var now = _timeProvider.GetUtcNow();
         lock (GetLock(queue))
         {
@@ -74,6 +76,7 @@ public class MemoryQueueDriver : IQueueDriver
     /// <inheritdoc />
     public Task<bool> TryAckAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         lock (GetLock(message.Queue))
         {
             var queue = GetQueue(message.Queue);
@@ -87,6 +90,7 @@ public class MemoryQueueDriver : IQueueDriver
     /// <inheritdoc />
     public Task ReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         lock (GetLock(message.Queue))
         {
             var existing = GetQueue(message.Queue).FirstOrDefault(m => m.Id == message.Id);
@@ -107,6 +111,7 @@ public class MemoryQueueDriver : IQueueDriver
     /// <inheritdoc />
     public Task<bool> TryFailAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         lock (GetLock(message.Queue))
         {
             var queue = GetQueue(message.Queue);

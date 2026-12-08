@@ -19,8 +19,8 @@ namespace Naravel.Routing.Cache;
 /// </para>
 /// <para>
 /// <b>Key:</b> <c>throttle:{lowercase hex SHA-256 of the partition key}:{bucket}</c>. The partition key contains the endpoint name and
-/// the client address, so it is hashed: the key has a fixed length (at most 93 characters) and only characters that every provider
-/// accepts, including Memcached. The cache store adds its own prefix in front.
+/// the client address, so it is hashed: the key has a fixed length (at most 93 characters) and only characters that every
+/// counter-capable cache provider accepts (Memcached is cache-only and does not support counters). The cache store adds its own prefix in front.
 /// </para>
 /// <para>
 /// <b>Clock:</b> every instance computes the bucket from its own clock, so instances must keep their clocks within the usual NTP

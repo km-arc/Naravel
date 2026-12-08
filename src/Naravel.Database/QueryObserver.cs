@@ -3,6 +3,11 @@ using System.Runtime.CompilerServices;
 
 namespace Naravel.Database;
 
+internal interface IQueryObserverProvider
+{
+    QueryObserver Observer { get; }
+}
+
 /// <summary>Wraps one command with an activity, metrics and the registered <see cref="IQueryListener"/>s.</summary>
 internal sealed class QueryObserver(IEnumerable<IQueryListener> listeners, TimeProvider timeProvider)
 {

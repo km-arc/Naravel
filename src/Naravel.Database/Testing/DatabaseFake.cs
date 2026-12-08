@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace Naravel.Database.Testing;
@@ -236,7 +235,7 @@ public sealed class DatabaseFake : IDatabase, IQueryRunner
     {
         Record(QueryOperation.Scalar, sql, bindings, cancellationToken);
         var value = Find(QueryOperation.Scalar, sql, type: null)?.Items[0];
-        return Task.FromResult(Convert<T>(value));
+        return Task.FromResult(ValueConverter.Convert<T>(value));
     }
 
     Task<int> IQueryRunner.NonQueryAsync(string sql, IReadOnlyList<object?> bindings, CancellationToken cancellationToken)
@@ -257,14 +256,6 @@ public sealed class DatabaseFake : IDatabase, IQueryRunner
     {
         await ((IQueryRunner)this).NonQueryAsync(first.Sql, first.Bindings, cancellationToken).ConfigureAwait(false);
         return await ((IQueryRunner)this).FirstValueAsync<T>(scalarSql, Array.Empty<object?>(), cancellationToken).ConfigureAwait(false);
-    }
-
-    private static T Convert<T>(object? value)
-    {
-        if (value is null) return default!;
-        if (value is T typed) return typed;
-        var target = Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T);
-        return (T)System.Convert.ChangeType(value, target, CultureInfo.InvariantCulture);
     }
 
     private void Record(QueryOperation operation, string sql, IReadOnlyList<object?> bindings, CancellationToken cancellationToken)
@@ -295,6 +286,7 @@ public sealed class DatabaseFake : IDatabase, IQueryRunner
 
         public Task CommitAsync(CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Finish();
             Interlocked.Increment(ref fake._counts.Committed);
             return Task.CompletedTask;
@@ -302,6 +294,7 @@ public sealed class DatabaseFake : IDatabase, IQueryRunner
 
         public Task RollBackAsync(CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Finish();
             Interlocked.Increment(ref fake._counts.RolledBack);
             return Task.CompletedTask;

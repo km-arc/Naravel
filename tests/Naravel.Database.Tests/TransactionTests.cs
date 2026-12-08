@@ -460,6 +460,17 @@ public sealed class TransactionTests : IAsyncLifetime
         error.InnerExceptions.Should().Equal(primary, secondary);
     }
 
+    [Fact]
+    public async Task Transaction_allows_connection_alias_matching_active_default_connection()
+    {
+        await _db.TransactionAsync(async tx =>
+        {
+            await InsertAsync(tx.Connection("main"), 1);
+        });
+
+        (await CountAsync()).Should().Be(1);
+    }
+
     private sealed class FaultyLease(DbConnection connection, Exception? disposeError = null) : IConnectionLease
     {
         public int DisposeCount { get; private set; }
