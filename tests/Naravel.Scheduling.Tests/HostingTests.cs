@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Naravel.Cache.Abstractions;
 using Naravel.Cache.Locks;
 using static Naravel.Scheduling.Tests.Tm;
@@ -16,6 +17,26 @@ public class HostingTests
     private sealed class ScopedMarker
     {
         public Guid Id { get; } = Guid.NewGuid();
+    }
+
+
+    private sealed class CapturingLogger : ILogger<SchedulerHostedService>
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            lock (Entries) Entries.Add((logLevel, formatter(state, exception)));
+        }
     }
 
     [Fact]
@@ -176,8 +197,10 @@ public class HostingTests
         var time = new ManualTimeProvider(At("2026-10-26T12:00:30Z"));
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var forever = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var logger = new CapturingLogger();
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddSingleton<ILogger<SchedulerHostedService>>(logger);
         services.AddSingleton<TimeProvider>(time);
         services.AddNaravelScheduling(schedule => schedule.Call("stuck", async (_, _) =>
         {
@@ -193,6 +216,10 @@ public class HostingTests
 
         using var stopCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
         await hosted.StopAsync(stopCts.Token).WithTimeout();
+
+        var warnings = logger.Entries.Where(entry => entry.Level == LogLevel.Warning).ToArray();
+        warnings.Should().ContainSingle();
+        warnings[0].Message.Should().Be("The host stopped before 1 scheduled task(s) finished.");
 
         forever.SetResult();
     }
