@@ -267,6 +267,32 @@ public sealed class SchedulerOverlapLeaseTests
         log.Entries[0].Message.Should().Contain("Releasing the overlap lock of scheduled task t failed");
     }
 
+
+    [Fact]
+    public async Task A_completed_overlap_task_detaches_its_host_cancellation_registration()
+    {
+        using var hostCancellation = new CancellationTokenSource();
+        var cancellationCallbacks = 0;
+        var handlerRegistration = new TaskCompletionSource<CancellationTokenRegistration>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var cacheLock = new RefreshableLock();
+        var (scheduler, outcomes) = Build(schedule => schedule.Call("t", (_, cancellationToken) =>
+        {
+            handlerRegistration.TrySetResult(
+                cancellationToken.Register(() => Interlocked.Increment(ref cancellationCallbacks)));
+            return Task.CompletedTask;
+        }).WithoutOverlapping(), cacheLock, new ManualClock(), new LogSink());
+
+        await scheduler.RunDueAsync(Minute, hostCancellation.Token).WaitAsync(TimeSpan.FromSeconds(10));
+        outcomes.Should().Equal("succeeded");
+        using var registration = await handlerRegistration.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        hostCancellation.Cancel();
+
+        Volatile.Read(ref cancellationCallbacks).Should().Be(0,
+            "a completed task must no longer retain a linked registration on the host token");
+    }
+
     [Fact]
     public void An_overlap_time_too_short_for_a_lease_is_refused_when_the_scheduler_or_the_task_is_built_and_not_when_a_task_runs()
     {
