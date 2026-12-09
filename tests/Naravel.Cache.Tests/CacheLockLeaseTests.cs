@@ -10,6 +10,7 @@ public sealed class CacheLockLeaseTests
     private sealed class RenewalCountingLock(MemoryLock inner, TimeProvider timeProvider) : ICacheLock
     {
         private int _renewals;
+        private readonly SemaphoreSlim _renewalSignal = new(0);
 
         public int Renewals => Volatile.Read(ref _renewals);
 
@@ -48,8 +49,27 @@ public sealed class CacheLockLeaseTests
             TimeSpan ttl,
             CancellationToken cancellationToken = default)
         {
+            return RenewAndSignalAsync(name, ownerToken, ttl, cancellationToken);
+        }
+
+        public async Task WaitForRenewalAsync(int expected, CancellationToken cancellationToken)
+        {
+            while (Renewals < expected)
+            {
+                await _renewalSignal.WaitAsync(cancellationToken);
+            }
+        }
+
+        private async Task<bool> RenewAndSignalAsync(
+            string name,
+            string ownerToken,
+            TimeSpan ttl,
+            CancellationToken cancellationToken)
+        {
+            var renewed = await inner.RenewAsync(name, ownerToken, ttl, cancellationToken);
             Interlocked.Increment(ref _renewals);
-            return inner.RenewAsync(name, ownerToken, ttl, cancellationToken);
+            _renewalSignal.Release();
+            return renewed;
         }
     }
 
@@ -63,7 +83,8 @@ public sealed class CacheLockLeaseTests
         for (var renewal = 1; renewal <= 5; renewal++)
         {
             time.Advance(TimeSpan.FromSeconds(1));
-            await WaitUntilAsync(() => cacheLock.Renewals >= renewal);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await cacheLock.WaitForRenewalAsync(renewal, timeout.Token);
         }
 
         lease.IsLost.Should().BeFalse();
