@@ -374,3 +374,11 @@ Disposition only; each real adoption still needs its PDR. `Native` = .NET alread
 - Native baseline: persisted state, same-volume atomic moves and provider snapshots; no claim of cross-provider atomic publication or broker-wide atomic size.
 - Decision: [PDR-027](../docs/pdr/en/PDR-027-architecture-hardening.md).
 - Status: DONE — AD-009 durable batch recovery, AD-015 configured Database enqueue binding, FILE-005 atomic/quarantine File writes and RQM-002 ready/delayed size reporting are implemented and covered by PR CI.
+
+## R36.5 — Bounded in-process queue coordination state
+
+- Laravel surface: none; this is lifecycle hardening of the existing Memory and File queue drivers, not a new Laravel feature.
+- Naravel: Memory queue state and File queue coordination gates are held only while queued data or active operations/waiters require them, then safely reclaimed.
+- Value: long-running processes can use high-cardinality queue names without retaining empty per-queue lists, lock objects, or semaphore entries forever; live same-name sharing and per-queue serialization remain intact.
+- Native baseline: process-local registries, reference counting, lock and SemaphoreSlim; no hosted cleanup service or dependency is required.
+- Decision: [PDR-028](../docs/pdr/en/PDR-028-bounded-queue-state.md).
