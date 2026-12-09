@@ -7,39 +7,11 @@ namespace Naravel.Cache.Tests;
 
 public sealed class CacheLockLeaseTests
 {
-    private sealed class PausedTimerTimeProvider : TimeProvider
+    private sealed class ControlledTimeProvider : TimeProvider
     {
         private readonly FakeTimeProvider _inner = new();
-
-        public override DateTimeOffset GetUtcNow() => _inner.GetUtcNow();
-
-        public override long GetTimestamp() => _inner.GetTimestamp();
-
-        public override long TimestampFrequency => _inner.TimestampFrequency;
-
-        public void Advance(TimeSpan amount) => _inner.Advance(amount);
-
-        public override ITimer CreateTimer(
-            TimerCallback callback,
-            object? state,
-            TimeSpan dueTime,
-            TimeSpan period) => new PausedTimer();
-
-        private sealed class PausedTimer : ITimer
-        {
-            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
-
-            public void Dispose()
-            {
-            }
-
-            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-        }
-    }
-
-    private sealed class ObservingTimeProvider : TimeProvider
-    {
-        private readonly FakeTimeProvider _inner = new();
+        private readonly object _gate = new();
+        private readonly List<ControlledTimer> _timers = [];
         private TaskCompletionSource? _nextTimerCreated;
 
         public override DateTimeOffset GetUtcNow() => _inner.GetUtcNow();
@@ -49,6 +21,14 @@ public sealed class CacheLockLeaseTests
         public override long TimestampFrequency => _inner.TimestampFrequency;
 
         public void Advance(TimeSpan amount) => _inner.Advance(amount);
+
+        public void FireDueTimers()
+        {
+            var now = GetUtcNow();
+            ControlledTimer[] due;
+            lock (_gate) due = _timers.Where(timer => timer.IsDue(now)).ToArray();
+            foreach (var timer in due) timer.Fire(now);
+        }
 
         public void ObserveNextTimerCreation(TaskCompletionSource signal)
         {
@@ -62,9 +42,58 @@ public sealed class CacheLockLeaseTests
             TimeSpan dueTime,
             TimeSpan period)
         {
-            var timer = _inner.CreateTimer(callback, state, dueTime, period);
+            var timer = new ControlledTimer(this, callback, state);
+            lock (_gate) _timers.Add(timer);
+            timer.Change(dueTime, period);
             Interlocked.Exchange(ref _nextTimerCreated, null)?.TrySetResult();
             return timer;
+        }
+
+        private sealed class ControlledTimer(
+            ControlledTimeProvider owner,
+            TimerCallback callback,
+            object? state) : ITimer
+        {
+            private DateTimeOffset? _due;
+            private TimeSpan _period;
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                lock (owner._gate)
+                {
+                    _period = period;
+                    _due = dueTime == Timeout.InfiniteTimeSpan ? null : owner.GetUtcNow() + dueTime;
+                }
+
+                return true;
+            }
+
+            public bool IsDue(DateTimeOffset now)
+            {
+                lock (owner._gate) return _due is { } due && due <= now;
+            }
+
+            public void Fire(DateTimeOffset now)
+            {
+                lock (owner._gate)
+                {
+                    if (_due is not { } due || due > now) return;
+                    _due = _period > TimeSpan.Zero ? now + _period : null;
+                }
+
+                callback(state);
+            }
+
+            public void Dispose()
+            {
+                lock (owner._gate) _due = null;
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
         }
     }
 
@@ -232,7 +261,7 @@ public sealed class CacheLockLeaseTests
     [Fact]
     public async Task Active_lease_is_lost_at_its_exact_confirmed_deadline()
     {
-        var time = new PausedTimerTimeProvider();
+        var time = new ControlledTimeProvider();
         var cacheLock = new ScriptedLock(time, _ => Task.FromResult(true));
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
 
@@ -244,6 +273,30 @@ public sealed class CacheLockLeaseTests
             time.Advance(TimeSpan.FromTicks(1));
             lease.IsLost.Should().BeTrue();
             lease.CancellationToken.IsCancellationRequested.Should().BeTrue();
+        }
+        finally
+        {
+            await lease.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Renewal_is_not_attempted_when_the_scheduler_wakes_at_the_lease_deadline()
+    {
+        var time = new ControlledTimeProvider();
+        var cacheLock = new ScriptedLock(time, _ => Task.FromResult(true));
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lostRegistration = lease.CancellationToken.Register(() => lost.TrySetResult());
+
+        try
+        {
+            time.Advance(TimeSpan.FromSeconds(3));
+            time.FireDueTimers();
+            var outcome = await Task.WhenAny(lost.Task, cacheLock.RenewalStarted.Task).WaitAsync(TimeSpan.FromSeconds(5));
+
+            outcome.Should().BeSameAs(lost.Task);
+            lease.IsLost.Should().BeTrue();
         }
         finally
         {
@@ -359,9 +412,40 @@ public sealed class CacheLockLeaseTests
     }
 
     [Fact]
+    public async Task Renewal_completing_at_its_confirmed_deadline_does_not_restore_the_lease()
+    {
+        var time = new ControlledTimeProvider();
+        var renewalResult = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deadlineTimerCreated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cacheLock = new ScriptedLock(
+            time,
+            _ => renewalResult.Task,
+            () => time.ObserveNextTimerCreation(deadlineTimerCreated));
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+
+        try
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            time.FireDueTimers();
+            await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await deadlineTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            time.Advance(TimeSpan.FromSeconds(2));
+            renewalResult.TrySetResult(true);
+            await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
+
+            lease.IsLost.Should().BeTrue();
+        }
+        finally
+        {
+            renewalResult.TrySetResult(true);
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
     public async Task Renewal_deadline_waits_beyond_24_hours_for_a_long_lease()
     {
-        var time = new ObservingTimeProvider();
+        var time = new ControlledTimeProvider();
         var renewalResult = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var deadlineTimerCreated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cacheLock = new ScriptedLock(
@@ -373,6 +457,7 @@ public sealed class CacheLockLeaseTests
         try
         {
             time.Advance(TimeSpan.FromHours(24));
+            time.FireDueTimers();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await deadlineTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -381,6 +466,7 @@ public sealed class CacheLockLeaseTests
             time.ObserveNextTimerCreation(nextDelayCreated);
             using var lostRegistration = lease.CancellationToken.Register(() => lost.TrySetResult());
             time.Advance(TimeSpan.FromHours(24));
+            time.FireDueTimers();
             var outcome = await Task.WhenAny(nextDelayCreated.Task, lost.Task).WaitAsync(TimeSpan.FromSeconds(5));
 
             outcome.Should().BeSameAs(nextDelayCreated.Task);
