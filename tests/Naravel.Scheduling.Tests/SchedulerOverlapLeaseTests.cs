@@ -273,28 +273,24 @@ public sealed class SchedulerOverlapLeaseTests
     {
         using var hostCancellation = new CancellationTokenSource();
         var cancellationCallbacks = 0;
-        var handlerRegistration = default(CancellationTokenRegistration);
+        var handlerRegistration = new TaskCompletionSource<CancellationTokenRegistration>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
         var cacheLock = new RefreshableLock();
         var (scheduler, outcomes) = Build(schedule => schedule.Call("t", (_, cancellationToken) =>
         {
-            handlerRegistration = cancellationToken.Register(() => Interlocked.Increment(ref cancellationCallbacks));
+            handlerRegistration.TrySetResult(
+                cancellationToken.Register(() => Interlocked.Increment(ref cancellationCallbacks)));
             return Task.CompletedTask;
         }).WithoutOverlapping(), cacheLock, new ManualClock(), new LogSink());
 
-        try
-        {
-            await scheduler.RunDueAsync(Minute, hostCancellation.Token).WaitAsync(TimeSpan.FromSeconds(10));
-            outcomes.Should().Equal("succeeded");
+        await scheduler.RunDueAsync(Minute, hostCancellation.Token).WaitAsync(TimeSpan.FromSeconds(10));
+        outcomes.Should().Equal("succeeded");
+        using var registration = await handlerRegistration.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-            hostCancellation.Cancel();
+        hostCancellation.Cancel();
 
-            Volatile.Read(ref cancellationCallbacks).Should().Be(0,
-                "a completed task must no longer retain a linked registration on the host token");
-        }
-        finally
-        {
-            handlerRegistration.Dispose();
-        }
+        Volatile.Read(ref cancellationCallbacks).Should().Be(0,
+            "a completed task must no longer retain a linked registration on the host token");
     }
 
     [Fact]
