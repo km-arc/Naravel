@@ -7,6 +7,36 @@ namespace Naravel.Cache.Tests;
 
 public sealed class CacheLockLeaseTests
 {
+    private sealed class PausedTimerTimeProvider : TimeProvider
+    {
+        private readonly FakeTimeProvider _inner = new();
+
+        public override DateTimeOffset GetUtcNow() => _inner.GetUtcNow();
+
+        public override long GetTimestamp() => _inner.GetTimestamp();
+
+        public override long TimestampFrequency => _inner.TimestampFrequency;
+
+        public void Advance(TimeSpan amount) => _inner.Advance(amount);
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period) => new PausedTimer();
+
+        private sealed class PausedTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+
+            public void Dispose()
+            {
+            }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
     private sealed class ObservingTimeProvider : TimeProvider
     {
         private readonly FakeTimeProvider _inner = new();
@@ -200,6 +230,28 @@ public sealed class CacheLockLeaseTests
     }
 
     [Fact]
+    public async Task Active_lease_is_lost_at_its_exact_confirmed_deadline()
+    {
+        var time = new PausedTimerTimeProvider();
+        var cacheLock = new ScriptedLock(time, _ => Task.FromResult(true));
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+
+        try
+        {
+            time.Advance(TimeSpan.FromSeconds(3) - TimeSpan.FromTicks(1));
+            lease.IsLost.Should().BeFalse();
+
+            time.Advance(TimeSpan.FromTicks(1));
+            lease.IsLost.Should().BeTrue();
+            lease.CancellationToken.IsCancellationRequested.Should().BeTrue();
+        }
+        finally
+        {
+            await lease.DisposeAsync();
+        }
+    }
+
+    [Fact]
     public async Task Stopping_renewal_without_release_leaves_the_backend_lease_to_expire()
     {
         var time = new FakeTimeProvider();
@@ -212,6 +264,23 @@ public sealed class CacheLockLeaseTests
 
         next.Should().NotBeNull("a dispatch-time unique lock is only kept until its configured expiry unless a worker renews it");
         await next!.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Release_that_is_not_confirmed_marks_the_lease_lost()
+    {
+        var time = new FakeTimeProvider();
+        var cacheLock = new ScriptedLock(
+            time,
+            _ => Task.FromResult(true),
+            release: _ => Task.FromResult(false));
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+
+        await lease.DisposeAsync();
+
+        lease.IsLost.Should().BeTrue();
+        lease.CancellationToken.IsCancellationRequested.Should().BeTrue();
+        cacheLock.ReleaseCount.Should().Be(1);
     }
 
     [Fact]
