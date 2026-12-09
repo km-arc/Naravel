@@ -55,6 +55,29 @@ public sealed class DatabaseQueueProviderTests : QueueDriverContractTests
     }
 
     [Fact]
+    public async Task Legacy_reservation_without_token_or_expiry_is_reclaimed()
+    {
+        var driver = new DatabaseQueueDriver<SqliteQueueContext>(new SqliteQueueContextFactory(_options));
+        var message = new QueuedMessage { Queue = "legacy-reservation", JobType = "job", Payload = "{}" };
+        await driver.PushAsync(message);
+
+        await using (var db = new SqliteQueueContext(_options))
+        {
+            var row = await db.Set<JobRecord>().SingleAsync(job => job.Id == message.Id);
+            row.ReservedAt = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            row.ReservationId = null;
+            row.ReservationExpiresAtTicks = null;
+            await db.SaveChangesAsync();
+        }
+
+        var reclaimed = await driver.PopAsync("legacy-reservation");
+        reclaimed.Should().NotBeNull();
+        reclaimed!.Id.Should().Be(message.Id);
+        reclaimed.Attempts.Should().Be(1);
+        reclaimed.ReservationId.Should().NotBeNullOrEmpty();
+    }
+
+    [Fact]
     public async Task Stale_worker_cannot_ack_release_or_fail_a_reservation_that_another_worker_now_owns()
     {
         var driver = new DatabaseQueueDriver<SqliteQueueContext>(
@@ -76,7 +99,7 @@ public sealed class DatabaseQueueProviderTests : QueueDriverContractTests
         afterStaleAck.Reserved.Should().Be(1);
         (await driver.SizeAsync("fencing")).Should().Be(0);
 
-        await driver.ReleaseAsync(stale, TimeSpan.Zero);           // must NOT make it available to a third worker
+        (await driver.TryReleaseAsync(stale, TimeSpan.Zero)).Should().BeFalse(); // must NOT make it available to a third worker
         (await driver.PopAsync("fencing")).Should().BeNull();
 
         (await driver.TryFailAsync(stale)).Should().BeFalse();               // must NOT mark the live job as failed
@@ -359,7 +382,7 @@ public sealed class RedisQueueProviderTests : QueueDriverContractTests
             current.Attempts.Should().Be(1);
 
             await driver.AckAsync(stale);
-            await driver.ReleaseAsync(stale, TimeSpan.Zero);
+            (await driver.TryReleaseAsync(stale, TimeSpan.Zero)).Should().BeFalse();
             (await driver.TryFailAsync(stale)).Should().BeFalse();
             (await driver.PopAsync(queue)).Should().BeNull("the live reservation must survive a stale worker's Ack/Release/Fail");
 

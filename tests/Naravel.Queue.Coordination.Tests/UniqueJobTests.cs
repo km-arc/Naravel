@@ -1,7 +1,12 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Naravel.Cache;
+using Naravel.Cache.Abstractions;
+using Naravel.Cache.Locks;
 using Naravel.Cache.Redis;
 using Naravel.Queue.Batching;
+using Naravel.Queue.Dispatch;
 using Naravel.Queue.Extensions;
 using Naravel.Queue.Jobs;
 using Naravel.Queue.Testing;
@@ -180,6 +185,96 @@ public class UniqueJobTests
         fake.Reset();
         await fake.BatchAsync(new IJob[] { new UniqueJobUnderTest { Key = key } });
         (await fake.DispatchAsync(new UniqueJobUnderTest { Key = key })).Should().BeNull("the fake records a unique batch member as holding its key");
+    }
+
+    [Fact]
+    public async Task Stale_unique_owner_release_or_modify_cannot_change_a_new_owner()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2025, 1, 2, 0, 0, 0, TimeSpan.Zero));
+        var lockProvider = new MemoryLock("unique-stale-" + Guid.NewGuid().ToString("N"), time);
+        var services = new ServiceCollection();
+        services.AddSingleton<ICacheLock>(lockProvider);
+        services.AddQueueCoordination();
+        await using var provider = services.BuildServiceProvider();
+        var gate = provider.GetRequiredService<IUniqueJobGate>();
+
+        (await gate.TryAcquireAsync("invoice", "owner-a", TimeSpan.FromSeconds(2), renewWhileHeld: false, CancellationToken.None))
+            .Should().BeTrue();
+        time.Advance(TimeSpan.FromSeconds(2));
+        (await gate.TryAcquireAsync("invoice", "owner-b", TimeSpan.FromSeconds(30), renewWhileHeld: false, CancellationToken.None))
+            .Should().BeTrue();
+
+        (await gate.TryReleaseAsync("invoice", "owner-a", CancellationToken.None)).Should().BeFalse();
+        (await gate.TryAcquireAsync("invoice", "owner-c", TimeSpan.FromSeconds(30), renewWhileHeld: false, CancellationToken.None))
+            .Should().BeFalse("owner-b still owns the unique key");
+        (await gate.TryReleaseAsync("invoice", "owner-b", CancellationToken.None)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Barrier_held_stale_release_finishes_after_a_new_owner_acquires()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2025, 1, 2, 0, 0, 0, TimeSpan.Zero));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lockProvider = new BlockingReleaseLock(
+            new MemoryLock("unique-barrier-" + Guid.NewGuid().ToString("N"), time),
+            entered,
+            allowRelease.Task);
+        var services = new ServiceCollection();
+        services.AddSingleton<ICacheLock>(lockProvider);
+        services.AddQueueCoordination();
+        await using var provider = services.BuildServiceProvider();
+        var gate = provider.GetRequiredService<IUniqueJobGate>();
+
+        (await gate.TryAcquireAsync("job", "owner-a", TimeSpan.FromSeconds(1), renewWhileHeld: false, CancellationToken.None))
+            .Should().BeTrue();
+        time.Advance(TimeSpan.FromSeconds(1));
+        var staleRelease = gate.TryReleaseAsync("job", "owner-a", CancellationToken.None);
+        await entered.Task;
+
+        (await gate.TryAcquireAsync("job", "owner-b", TimeSpan.FromSeconds(30), renewWhileHeld: false, CancellationToken.None))
+            .Should().BeTrue();
+        allowRelease.TrySetResult();
+
+        (await staleRelease).Should().BeFalse();
+        (await gate.TryAcquireAsync("job", "owner-c", TimeSpan.FromSeconds(30), renewWhileHeld: false, CancellationToken.None))
+            .Should().BeFalse();
+        (await gate.TryReleaseAsync("job", "owner-b", CancellationToken.None)).Should().BeTrue();
+    }
+
+    private sealed class BlockingReleaseLock(
+        ICacheLock inner,
+        TaskCompletionSource entered,
+        Task allow) : ICacheLock
+    {
+        public bool IsShared => inner.IsShared;
+        public bool SupportsFencing => inner.SupportsFencing;
+        public FencingGuarantee FencingGuarantee => inner.FencingGuarantee;
+
+        public Task<CacheLockLease?> AcquireAsync(
+            string name,
+            TimeSpan ttl,
+            string? ownerToken = null,
+            bool requireFencing = false,
+            CancellationToken cancellationToken = default) =>
+            inner.AcquireAsync(name, ttl, ownerToken, requireFencing, cancellationToken);
+
+        public async Task<bool> ReleaseAsync(
+            string name,
+            string ownerToken,
+            CancellationToken cancellationToken = default)
+        {
+            entered.TrySetResult();
+            await allow.WaitAsync(cancellationToken);
+            return await inner.ReleaseAsync(name, ownerToken, cancellationToken);
+        }
+
+        public Task<bool> RenewAsync(
+            string name,
+            string ownerToken,
+            TimeSpan ttl,
+            CancellationToken cancellationToken = default) =>
+            inner.RenewAsync(name, ownerToken, ttl, cancellationToken);
     }
 
     private sealed class OtherJob : IJob

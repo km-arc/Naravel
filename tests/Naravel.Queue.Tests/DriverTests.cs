@@ -418,6 +418,104 @@ public sealed class MemoryQueueTimeProviderTests
     }
 
     [Fact]
+    public async Task Expired_reservation_is_reclaimed_with_a_new_token_and_stale_operations_are_noops()
+    {
+        var now = new DateTimeOffset(2025, 1, 2, 3, 4, 5, TimeSpan.Zero);
+        var timeProvider = new FakeTimeProvider(now);
+        var driver = new MemoryQueueDriver(
+            "memory-reclaim-" + Guid.NewGuid().ToString("N"),
+            TimeSpan.FromSeconds(5),
+            timeProvider);
+        var queue = "reclaim";
+        var message = new QueuedMessage { Queue = queue, JobType = "test", Payload = "{}" };
+        await driver.PushAsync(message);
+
+        var stale = (await driver.PopAsync(queue))!;
+        stale.ReservationId.Should().NotBeNullOrEmpty();
+        timeProvider.Advance(TimeSpan.FromSeconds(5));
+        var current = (await driver.PopAsync(queue))!;
+
+        current.Id.Should().Be(stale.Id);
+        current.ReservationId.Should().NotBe(stale.ReservationId);
+        current.Attempts.Should().Be(1);
+        (await driver.TryAckAsync(stale)).Should().BeFalse();
+        (await driver.TryReleaseAsync(stale, TimeSpan.Zero)).Should().BeFalse();
+        (await driver.TryFailAsync(stale)).Should().BeFalse();
+        (await driver.PopAsync(queue)).Should().BeNull();
+        (await driver.GetSizesAsync(queue)).Reserved.Should().Be(1);
+        (await driver.TryAckAsync(current)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Concurrent_memory_workers_reserve_and_reclaim_one_message_once()
+    {
+        var timeProvider = new FakeTimeProvider(new DateTimeOffset(2025, 1, 2, 3, 4, 5, TimeSpan.Zero));
+        var driver = new MemoryQueueDriver(
+            "memory-workers-" + Guid.NewGuid().ToString("N"),
+            TimeSpan.FromSeconds(5),
+            timeProvider);
+        var queue = "workers";
+        await driver.PushAsync(new QueuedMessage { Queue = queue, JobType = "test", Payload = "{}" });
+
+        async Task<QueuedMessage?> PopTogetherAsync(int count)
+        {
+            var readyCount = 0;
+            var allReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var workers = Enumerable.Range(0, count).Select(async _ =>
+            {
+                if (Interlocked.Increment(ref readyCount) == count) allReady.TrySetResult();
+                await start.Task;
+                return await driver.PopAsync(queue);
+            }).ToArray();
+            await allReady.Task;
+            start.TrySetResult();
+            var results = await Task.WhenAll(workers);
+            results.Where(result => result is not null).Should().HaveCount(1);
+            return results.SingleOrDefault(result => result is not null);
+        }
+
+        var first = await PopTogetherAsync(2);
+        first!.Attempts.Should().Be(0);
+        timeProvider.Advance(TimeSpan.FromSeconds(5));
+
+        var reclaimed = await PopTogetherAsync(16);
+        reclaimed!.Id.Should().Be(first.Id);
+        reclaimed.ReservationId.Should().NotBe(first.ReservationId);
+        reclaimed.Attempts.Should().Be(1);
+        (await driver.PopAsync(queue)).Should().BeNull();
+    }
+
+    [Fact]
+    public void Memory_visibility_timeout_must_be_positive()
+    {
+        var construct = () => new MemoryQueueDriver("invalid", TimeSpan.Zero);
+
+        construct.Should().Throw<ArgumentOutOfRangeException>().Which.ParamName.Should().Be("visibilityTimeout");
+    }
+
+    [Fact]
+    public void Memory_registration_rejects_a_non_positive_visibility_timeout()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["NaravelQueue:Default"] = "memory",
+                ["NaravelQueue:Stores:memory:Driver"] = "memory",
+                ["NaravelQueue:Stores:memory:VisibilityTimeoutSeconds"] = "0",
+            })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddQueue(configuration).AddMemoryDriver(configuration);
+        using var provider = services.BuildServiceProvider();
+
+        var resolve = () => provider.GetRequiredService<QueueManager>().Connection("memory");
+
+        var message = resolve.Should().Throw<InvalidOperationException>().Which.Message;
+        message.Should().Contain("'memory'").And.Contain("VisibilityTimeoutSeconds");
+    }
+
+    [Fact]
     public async Task Queue_registration_uses_a_host_supplied_time_provider()
     {
         var timeProvider = new FakeTimeProvider(DateTimeOffset.UtcNow);
@@ -492,20 +590,17 @@ public class FileDriverRecoveryTests : IDisposable
     [Fact]
     public async Task A_message_reserved_by_a_crashed_worker_is_reclaimed_after_the_visibility_timeout()
     {
-        var d = new FileQueueDriver(_dir, TimeSpan.FromMilliseconds(150));
+        var now = new DateTimeOffset(2025, 1, 2, 3, 4, 5, TimeSpan.Zero);
+        var timeProvider = new FakeTimeProvider(now);
+        var d = new FileQueueDriver(_dir, TimeSpan.FromSeconds(5), timeProvider);
         var m = new QueuedMessage { Queue = "q", JobType = "x", Payload = "{}" };
         await d.PushAsync(m);
 
         (await d.PopAsync("q"))!.Id.Should().Be(m.Id);   // worker takes it and "crashes" (never acks)
         (await d.PopAsync("q")).Should().BeNull();        // still within the timeout
+        timeProvider.Advance(TimeSpan.FromSeconds(5));
 
-        QueuedMessage? reclaimed = null;
-        (await Wait.UntilAsync(async () =>
-        {
-            reclaimed = await d.PopAsync("q");
-            return reclaimed is not null;
-        }, timeoutMs: 5000)).Should().BeTrue("the expired reservation should be reclaimed");
-        var reclaimedMessage = reclaimed!;
+        var reclaimedMessage = (await d.PopAsync("q"))!;
         reclaimedMessage.Id.Should().Be(m.Id);
         reclaimedMessage.Attempts.Should().Be(1);
     }
@@ -513,27 +608,23 @@ public class FileDriverRecoveryTests : IDisposable
     [Fact]
     public async Task Stale_worker_cannot_ack_release_or_fail_a_reservation_that_another_worker_now_owns()
     {
-        var d = new FileQueueDriver(_dir, TimeSpan.FromMilliseconds(600));
+        var timeProvider = new FakeTimeProvider(new DateTimeOffset(2025, 1, 2, 3, 4, 5, TimeSpan.Zero));
+        var d = new FileQueueDriver(_dir, TimeSpan.FromSeconds(5), timeProvider);
         var m = new QueuedMessage { Queue = "fence", JobType = "x", Payload = "{}" };
         await d.PushAsync(m);
 
         var stale = (await d.PopAsync("fence"))!;
         stale.ReservationId.Should().NotBeNullOrEmpty();
+        timeProvider.Advance(TimeSpan.FromSeconds(5));
 
-        QueuedMessage? current = null;
-        (await Wait.UntilAsync(async () =>
-        {
-            current = await d.PopAsync("fence");
-            return current is not null;
-        }, timeoutMs: 5000)).Should().BeTrue("the expired reservation should be reclaimed");
-        var currentReservation = current!;
+        var currentReservation = (await d.PopAsync("fence"))!;
         currentReservation.Id.Should().Be(m.Id);
         currentReservation.ReservationId.Should().NotBe(stale.ReservationId);
 
         await d.AckAsync(stale);                               // must not delete the second worker's reserved file
         Directory.EnumerateFiles(Path.Combine(_dir, "fence", "reserved"), "*.json").Should().HaveCount(1);
 
-        await d.ReleaseAsync(stale, TimeSpan.Zero);            // must not create a duplicate pending copy
+        (await d.TryReleaseAsync(stale, TimeSpan.Zero)).Should().BeFalse(); // must not create a duplicate pending copy
         Directory.EnumerateFiles(Path.Combine(_dir, "fence", "pending"), "*.json").Should().BeEmpty();
 
         (await d.TryFailAsync(stale)).Should().BeFalse();                // must not move the live job to failed
@@ -544,7 +635,7 @@ public class FileDriverRecoveryTests : IDisposable
     }
 
     [Fact]
-    public async Task Envelope_without_reservation_id_deserializes_and_stays_unfenced()
+    public async Task Envelope_without_reservation_id_deserializes_but_cannot_settle_a_reserved_message()
     {
         const string legacyEnvelope = "{\"Id\":\"legacy1\",\"Queue\":\"q\",\"JobType\":\"x\",\"Payload\":\"{}\"}";
         var message = System.Text.Json.JsonSerializer.Deserialize<QueuedMessage>(legacyEnvelope)!;
@@ -555,7 +646,9 @@ public class FileDriverRecoveryTests : IDisposable
         var popped = (await d.PopAsync("q"))!;
         popped.ReservationId.Should().NotBeNullOrEmpty();
 
-        await d.AckAsync(new QueuedMessage { Id = "legacy1", Queue = "q", JobType = "x", Payload = "{}" });
+        (await d.TryAckAsync(new QueuedMessage { Id = "legacy1", Queue = "q", JobType = "x", Payload = "{}" })).Should().BeFalse();
+        Directory.EnumerateFiles(Path.Combine(_dir, "q", "reserved"), "*.json").Should().HaveCount(1);
+        await d.AckAsync(popped);
         Directory.EnumerateFiles(Path.Combine(_dir, "q", "reserved"), "*.json").Should().BeEmpty();
     }
 

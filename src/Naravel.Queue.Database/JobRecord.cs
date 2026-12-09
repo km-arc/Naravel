@@ -27,6 +27,9 @@ public class JobRecord
     /// <summary>Gets or sets when a worker reserved the job, or null if it is not reserved.</summary>
     public DateTimeOffset? ReservedAt { get; set; }
 
+    /// <summary>UTC ticks at which the current reservation expires, or null when the job is not reserved.</summary>
+    public long? ReservationExpiresAtTicks { get; set; }
+
     /// <summary>Token of the current reservation; Ack/Release/Fail only affect the row while it still matches.</summary>
     public string? ReservationId { get; set; }
     /// <summary>Opaque owner token for the unique-job cache lock.</summary>

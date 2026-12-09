@@ -14,7 +14,7 @@ ROADMAP = ROOT / "ROADMAP.md"
 MATRIX = ROOT / "roadmap" / "PARITY-MATRIX.md"
 STAGES = ROOT / "roadmap" / "stages"
 STAGE_ID = r"R\d{2}(?:\.\d+)?"
-EXPECTED_IDS = {f"R{i:02}" for i in range(36)} | {f"R36.{i}" for i in range(1, 5)}
+EXPECTED_IDS = ({f"R{i:02}" for i in range(36)} | {f"R36.{i}" for i in range(1, 5)} | {"R37"})
 
 def fail(errors: list[str]) -> int:
     for error in errors:

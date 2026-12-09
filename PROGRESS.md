@@ -2,6 +2,15 @@
 
 > Historical note (2026-11-26): this file preserves the original port plan and implementation history. Its references to `MemcachedLock` are superseded by owner-approved PDR-026 / AD-023: the public type and registration are removed; Memcached remains cache-only. No lock fallback is supplied. See [PR #343](https://github.com/km-arc/Naravel/pull/343) and `CHANGELOG.md`.
 
+## 2026-12-09 — R37 lease, fencing and reservation hardening
+
+- Added `FencingGuarantee` and exposed it on cache locks and leases while retaining `SupportsFencing`.
+- Memory, Redis and Memcached now report process-local, counter-persistent and unsupported guarantees respectively.
+- Redis acquire/renew/release remain Lua-atomic; tests cover counter rollback and lease-key deletion only when Redis live services are configured.
+- Memory/File/Database/Redis queue reclaim and terminal operations use reservation fencing; SQLite stores reclaim expiry as UTC ticks.
+- Added new audit entries AV-020 through AV-024. Existing AV-002, AV-003, AV-012 and AV-013 retain their register definitions and statuses.
+- Persian documentation is intentionally unchanged.
+
 Historical record of approved decisions and completed work. The authoritative current status and sole
 `NEXT` pointer are now in [ROADMAP.md](ROADMAP.md); this file preserves the prior stage history and
 decisions. Begin new roadmap work there. Statuses and test counts below are dated snapshots from the time of each entry,

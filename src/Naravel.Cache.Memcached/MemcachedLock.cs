@@ -8,7 +8,9 @@ internal sealed class MemcachedLock : ICacheLock
 {
     public bool IsShared => true;
 
-    public bool SupportsFencing => false;
+    public FencingGuarantee FencingGuarantee => FencingGuarantee.None;
+
+    public bool SupportsFencing => FencingGuarantee != FencingGuarantee.None;
 
     public Task<CacheLockLease?> AcquireAsync(
         string name,

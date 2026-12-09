@@ -7,15 +7,15 @@ namespace Naravel.Cache.Tests;
 
 public sealed class RedisLockCapabilityServerTests
 {
-    private static async Task WithLockAsync(Func<RedisLock, Task> scenario)
+    private static async Task WithLockAsync(Func<RedisLock, IConnectionMultiplexer, Task> scenario)
     {
         using var multiplexer = ConnectionMultiplexer.Connect(Environment.GetEnvironmentVariable("NARAVEL_TEST_REDIS")!);
         using var locks = new RedisLock(multiplexer, "naravel-test:" + Guid.NewGuid().ToString("N"), ownsConnection: false);
-        await scenario(locks);
+        await scenario(locks, multiplexer);
     }
 
     [ServiceFact("NARAVEL_TEST_REDIS")]
-    public Task Same_owner_reacquire_keeps_the_fence_and_different_owner_is_rejected() => WithLockAsync(async locks =>
+    public Task Same_owner_reacquire_keeps_the_fence_and_different_owner_is_rejected() => WithLockAsync(async (locks, _) =>
     {
         var first = (await locks.AcquireAsync("job", TimeSpan.FromSeconds(30), "owner-1"))!;
         var repeated = (await locks.AcquireAsync("job", TimeSpan.FromSeconds(30), "owner-1"))!;
@@ -29,7 +29,7 @@ public sealed class RedisLockCapabilityServerTests
     });
 
     [ServiceFact("NARAVEL_TEST_REDIS")]
-    public Task Fencing_token_increases_after_release() => WithLockAsync(async locks =>
+    public Task Fencing_token_increases_after_release() => WithLockAsync(async (locks, _) =>
     {
         var first = (await locks.AcquireAsync("job", TimeSpan.FromSeconds(30)))!;
         var firstFence = first.FencingToken;
@@ -41,7 +41,45 @@ public sealed class RedisLockCapabilityServerTests
     });
 
     [ServiceFact("NARAVEL_TEST_REDIS")]
-    public Task Automatic_renewal_keeps_the_lock_past_the_original_ttl() => WithLockAsync(async locks =>
+    public Task Same_owner_reacquire_after_lease_deletion_uses_a_higher_persistent_fence() => WithLockAsync(async (locks, multiplexer) =>
+    {
+        var first = (await locks.AcquireAsync("expire-delete", TimeSpan.FromMinutes(5), "stable-owner"))!;
+        var keys = locks.GetKeys("expire-delete");
+        var database = multiplexer.GetDatabase();
+        await database.KeyDeleteAsync(keys.Lease);
+
+        var repeated = (await locks.AcquireAsync("expire-delete", TimeSpan.FromMinutes(5), "stable-owner"))!;
+
+        repeated.OwnerToken.Should().Be(first.OwnerToken);
+        repeated.FencingToken.Should().BeGreaterThan(first.FencingToken!.Value);
+        repeated.FencingGuarantee.Should().Be(Naravel.Cache.Abstractions.FencingGuarantee.MonotonicWhileCounterPersists);
+        repeated.SupportsFencing.Should().BeTrue();
+        await repeated.DisposeAsync();
+    });
+
+    [ServiceFact("NARAVEL_TEST_REDIS")]
+    public Task Deleted_or_lowered_fence_can_repeat_or_decrease_and_remains_not_failover_safe() => WithLockAsync(async (locks, multiplexer) =>
+    {
+        var name = "rollback-" + Guid.NewGuid().ToString("N");
+        var first = (await locks.AcquireAsync(name, TimeSpan.FromMinutes(5), "first"))!;
+        var keys = locks.GetKeys(name);
+        var database = multiplexer.GetDatabase();
+        await database.StringSetAsync(keys.Counter, 1L);
+
+        var lowered = (await locks.AcquireAsync(name, TimeSpan.FromMinutes(5), "second"))!;
+        lowered.FencingToken!.Value.Should().Be(2);
+        await first.DisposeAsync();
+        await lowered.DisposeAsync();
+
+        await database.KeyDeleteAsync(keys.Counter);
+        var reset = (await locks.AcquireAsync(name, TimeSpan.FromMinutes(5), "third"))!;
+        reset.FencingToken.Should().Be(1);
+        reset.FencingGuarantee.Should().Be(Naravel.Cache.Abstractions.FencingGuarantee.MonotonicWhileCounterPersists);
+        await reset.DisposeAsync();
+    });
+
+    [ServiceFact("NARAVEL_TEST_REDIS")]
+    public Task Automatic_renewal_keeps_the_lock_past_the_original_ttl() => WithLockAsync(async (locks, _) =>
     {
         var lease = (await locks.AcquireAsync("job", TimeSpan.FromSeconds(1)))!;
         var elapsed = Stopwatch.StartNew();
@@ -56,7 +94,7 @@ public sealed class RedisLockCapabilityServerTests
     });
 
     [ServiceFact("NARAVEL_TEST_REDIS")]
-    public Task Old_owner_cannot_renew_or_release_the_replacement_lease() => WithLockAsync(async locks =>
+    public Task Old_owner_cannot_renew_or_release_the_replacement_lease() => WithLockAsync(async (locks, _) =>
     {
         var stale = (await locks.AcquireAsync("job", TimeSpan.FromMilliseconds(150), "stale"))!;
         await stale.StopRenewingWithoutReleaseAsync();

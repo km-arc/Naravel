@@ -67,6 +67,9 @@ internal sealed class CacheUniqueJobGate(ICacheLock locks) : IUniqueJobGate
     }
 
     public async Task ReleaseAsync(string key, string ownerToken, CancellationToken cancellationToken)
+        => _ = await TryReleaseAsync(key, ownerToken, cancellationToken).ConfigureAwait(false);
+
+    public async Task<bool> TryReleaseAsync(string key, string ownerToken, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerToken);
@@ -78,9 +81,9 @@ internal sealed class CacheUniqueJobGate(ICacheLock locks) : IUniqueJobGate
             && _leases.TryRemove(new KeyValuePair<string, LeaseEntry>(ownerToken, entry)))
         {
             await entry.Lease.DisposeAsync().ConfigureAwait(false);
-            return;
+            return !entry.Lease.IsLost;
         }
 
-        await locks.ReleaseAsync(lockName, ownerToken, cancellationToken).ConfigureAwait(false);
+        return await locks.ReleaseAsync(lockName, ownerToken, cancellationToken).ConfigureAwait(false);
     }
 }

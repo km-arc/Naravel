@@ -114,6 +114,7 @@ public sealed class CacheLockLeaseTests
         public bool IsShared => false;
 
         public bool SupportsFencing => false;
+        public FencingGuarantee FencingGuarantee => FencingGuarantee.None;
 
         public Task<CacheLockLease?> AcquireAsync(
             string name,
@@ -164,6 +165,7 @@ public sealed class CacheLockLeaseTests
         public bool IsShared => false;
 
         public bool SupportsFencing => true;
+        public FencingGuarantee FencingGuarantee => FencingGuarantee.MonotonicWithinProcess;
 
         public async Task<CacheLockLease?> AcquireAsync(
             string name,
@@ -259,6 +261,54 @@ public sealed class CacheLockLeaseTests
         replacement.FencingToken!.Value.Should().BeGreaterThan(lease.FencingToken!.Value);
         await lease.DisposeAsync();
         await replacement.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Block_async_surfaces_lease_loss_after_renewal_fails()
+    {
+        var time = new FakeTimeProvider();
+        var cacheLock = new ScriptedLock(time, _ => Task.FromResult(false));
+        var callbackStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var operation = cacheLock.BlockAsync(
+            "job",
+            TimeSpan.FromSeconds(3),
+            TimeSpan.Zero,
+            cancellationToken =>
+            {
+                callbackStarted.TrySetResult();
+                return Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            },
+            timeProvider: time);
+
+        await callbackStarted.Task;
+        time.Advance(TimeSpan.FromSeconds(1));
+        await cacheLock.RenewalStarted.Task;
+
+        Func<Task> act = async () => await operation;
+        await act.Should().ThrowAsync<CacheLockLostException>();
+    }
+
+    [Fact]
+    public async Task Try_run_surfaces_lease_loss_after_renewal_fails()
+    {
+        var time = new FakeTimeProvider();
+        var cacheLock = new ScriptedLock(time, _ => Task.FromResult(false));
+        var callbackStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var operation = cacheLock.TryRunAsync(
+            "job",
+            TimeSpan.FromSeconds(3),
+            cancellationToken =>
+            {
+                callbackStarted.TrySetResult();
+                return Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            });
+
+        await callbackStarted.Task;
+        time.Advance(TimeSpan.FromSeconds(1));
+        await cacheLock.RenewalStarted.Task;
+
+        Func<Task> act = async () => await operation;
+        await act.Should().ThrowAsync<CacheLockLostException>();
     }
 
     [Fact]
@@ -360,6 +410,30 @@ public sealed class CacheLockLeaseTests
         {
             await lease.DisposeAsync();
         }
+    }
+
+    [Fact]
+    public async Task Renewal_failure_stops_the_loop_and_disposal_releases_once()
+    {
+        var time = new FakeTimeProvider();
+        var renewals = 0;
+        var cacheLock = new ScriptedLock(time, _ =>
+        {
+            Interlocked.Increment(ref renewals);
+            return Task.FromException<bool>(new IOException("renewal failed"));
+        });
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lostRegistration = lease.CancellationToken.Register(() => lost.TrySetResult());
+
+        time.Advance(TimeSpan.FromSeconds(1));
+        await cacheLock.RenewalStarted.Task;
+        await lost.Task;
+        time.Advance(TimeSpan.FromSeconds(10));
+
+        renewals.Should().Be(1);
+        await lease.DisposeAsync();
+        cacheLock.ReleaseCount.Should().Be(1);
     }
 
     [Fact]

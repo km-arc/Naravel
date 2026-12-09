@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 
 ## [Unreleased]
 
+### Capability changes
+
+- **Cache and queue hardening:** `ICacheLock`/`CacheLockLease` now expose `FencingGuarantee` (`None`, `MonotonicWithinProcess`, or `MonotonicWhileCounterPersists`); Redis retains monotonicity only while its counter persists and is not failover-safe, Memory is process-local, and Memcached remains unsupported. Redis fencing counters have no TTL and require bounded lock names. Queue reservation terminal operations now use reservation tokens on Memory, File, Database and Redis; stale Ack/Complete/Release/Fail operations are no-ops. SQLite stores reservation expiry as UTC ticks. RabbitMQ and Kafka remain broker-owned redelivery and are not counted by Naravel reclaim. The corresponding Redis, File, Database and Memory hardening is documented in English; Persian pages are unchanged and may now be out of date.
+
 ### Fixed
 
 - **Cache lock leases:** renewal failures racing with disposal no longer mark a successfully released lease lost, and leases longer than 24 hours wait for their actual confirmed deadline.

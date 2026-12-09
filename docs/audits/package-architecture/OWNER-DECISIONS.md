@@ -4,7 +4,7 @@ Date: 2026-12-09
 Branch: `docs/package-audit-reconciliation`
 Baseline: `main` at `eeae0c074e7f1638fb7be8d7e60b14b4216e6275` (CI run [#48256044063](https://github.com/km-arc/Naravel/actions/runs/48256044063) passed)
 
-This register separates **architectural recommendations** from **owner-approved decisions**. Nothing is approved by implication. The statuses below are reconciled against current main: AV-001, AV-004, AV-005, AV-007, AV-009 and AV-017 are verified closed; AV-002, AV-010, AV-014 through AV-016 and AV-018 through AV-019 remain open. AV-003, AV-008, AV-012 and AV-013 retain implementation or partial-verification notes in [ARCHITECTURE-VETOES.md](ARCHITECTURE-VETOES.md); AV-006 was superseded by D-84.
+This register separates **architectural recommendations** from **owner-approved decisions**. Nothing is approved by implication. The statuses below are reconciled against current main: AV-001, AV-004, AV-005, AV-007, AV-009, AV-013 and AV-017 are verified closed; AV-002, AV-010, AV-014 through AV-016 and AV-018 through AV-019 remain open. AV-003, AV-008 and AV-012 retain implementation or partial-verification notes in [ARCHITECTURE-VETOES.md](ARCHITECTURE-VETOES.md); AV-006 was superseded by D-84.
 
 ## AD-001 — Explicit zero TTL for `ICacheStore.SetAsync`
 
@@ -270,7 +270,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A or B. Prefer B if it can be implemented consistently by Memory, Redis and Memcached without exposing backend-specific behavior. Otherwise use A and make unsupported providers fail explicitly rather than silently weakening uniqueness. Do not select C for production correctness.
 
-**Status:** On 2026-12-01, remediation was deferred for 0.3.0; that release disposition is historical. On 2026-12-02, the owner approved the unified lock design in PDR-027: token is `messageId + deliveryAttempt` or a unique nonce, and ownership/fencing metadata is atomic in the lock operation. PR #363 implements this for Redis and Memory and removes the separate owner key; current main CI [run](https://github.com/km-arc/Naravel/actions/runs/48256044063) is green. A deterministic stale-owner interleaving regression test is not recorded, so AV-013 remains open pending that proof.
+**Status:** On 2026-12-01, remediation was deferred for 0.3.0; that release disposition is historical. On 2026-12-02, the owner approved the unified lock design in PDR-027: token is `messageId + deliveryAttempt` or a unique nonce, and ownership/fencing metadata is atomic in the lock operation. PR #363 implements this for Redis and Memory and removes the separate owner key; R37 adds deterministic stale-owner and barrier-held-release tests, so AV-013 is verified closed.
 
 
 ## AD-022 — Lifetime of ambient transaction state captured by detached tasks

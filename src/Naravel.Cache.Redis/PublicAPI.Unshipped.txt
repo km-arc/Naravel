@@ -1,1 +1,2 @@
 #nullable enable
+Naravel.Cache.Redis.RedisLock.FencingGuarantee.get -> Naravel.Cache.Abstractions.FencingGuarantee

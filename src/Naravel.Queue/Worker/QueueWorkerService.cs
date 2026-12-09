@@ -137,7 +137,11 @@ public class QueueWorkerService : BackgroundService
             {
                 // CancellationToken.None, not stoppingToken: this branch is reached exactly when the worker is winding down, and a
                 // driver that honours its token (EF Core, a network client) would throw here and leave the message reserved.
-                try { await driver.ReleaseAsync(message, TimeSpan.Zero, CancellationToken.None); }
+                try
+                {
+                    if (!await driver.TryReleaseAsync(message, TimeSpan.Zero, CancellationToken.None))
+                        RecordStaleTerminal(message, "shutdown release");
+                }
                 catch (Exception releaseEx)
                 {
                     _logger.LogError(releaseEx, "Naravel.Queue: could not release job {JobId} after worker controls stopped polling.", message.Id);
@@ -314,8 +318,13 @@ public class QueueWorkerService : BackgroundService
                     if (context.Outcome == JobOutcome.Released)
                     {
                         var delay = context.ReleaseDelay > TimeSpan.Zero && !driver.SupportsDelayedDelivery ? TimeSpan.Zero : context.ReleaseDelay;
-                        await driver.ReleaseAsync(message, delay, stoppingToken);
+                        var released = await driver.TryReleaseAsync(message, delay, stoppingToken);
                         reservation.Settle();
+                        if (!released)
+                        {
+                            RecordStaleTerminal(message, "middleware release");
+                            return;
+                        }
                         QueueTelemetry.Outcome.Add(1, new KeyValuePair<string, object?>("outcome", "released"));
                         return;
                     }
@@ -404,7 +413,11 @@ public class QueueWorkerService : BackgroundService
         var delay = shuttingDown || !driver.SupportsDelayedDelivery ? TimeSpan.Zero : _options.Rest;
         try
         {
-            await driver.ReleaseAsync(message, delay, CancellationToken.None);
+            if (!await driver.TryReleaseAsync(message, delay, CancellationToken.None))
+            {
+                RecordStaleTerminal(message, "processing hand-back");
+                return;
+            }
             if (!shuttingDown)
             {
                 _logger.LogWarning(cause,
@@ -558,8 +571,13 @@ public class QueueWorkerService : BackgroundService
                 }
                 delay = TimeSpan.Zero;
             }
-            await driver.ReleaseAsync(message, delay, stoppingToken);
+            var released = await driver.TryReleaseAsync(message, delay, stoppingToken);
             reservation.Settle();
+            if (!released)
+            {
+                RecordStaleTerminal(message, "retry release");
+                return;
+            }
             QueueTelemetry.Retried.Add(1);
             _logger.LogWarning(ex, "Naravel.Queue: job {JobId} on queue '{Queue}' failed (attempt {Attempt}/{Max}), retrying in {Delay}.",
                 message.Id, message.Queue, message.Attempts, message.MaxAttempts, delay);

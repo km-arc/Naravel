@@ -92,8 +92,11 @@ public sealed class RedisLock : ICacheLock, IDisposable
     /// <summary>Always <see langword="true"/> because Redis coordinates clients that share the same database.</summary>
     public bool IsShared => true;
 
-    /// <summary>Always <see langword="true"/> because Redis stores a persistent per-name counter.</summary>
-    public bool SupportsFencing => true;
+    /// <summary>Tokens are monotonic while the Redis counter persists; failover or rollback can regress it.</summary>
+    public FencingGuarantee FencingGuarantee => FencingGuarantee.MonotonicWhileCounterPersists;
+
+    /// <inheritdoc />
+    public bool SupportsFencing => FencingGuarantee != FencingGuarantee.None;
 
     /// <inheritdoc />
     public async Task<CacheLockLease?> AcquireAsync(

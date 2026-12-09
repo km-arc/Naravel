@@ -18,7 +18,7 @@ A prior PDR approval is not a waiver from this architecture review. Items in the
 
 ## Architecture vetoes
 
-The following are vetoed as target architecture. Current evidence is reconciled against `main` at `0a88c401c9dbe4ef453ea620fc13633670d288f7`. AV-001, AV-004, AV-005, AV-007, AV-009, AV-014, AV-015, AV-016, AV-017 and AV-018 are VERIFIED CLOSED. AV-003, AV-008, AV-012 and AV-013 have implementation evidence, but their stated architecture-level proof remains incomplete; AV-011 retains the owner-accepted case-folding limitation. AV-002 remains a P1 target-architecture risk because Redis failover can move fencing state backwards and protected resources must enforce fencing. AV-010 and AV-019 remain open. AV-006 was superseded by owner decision D-84.
+The following are vetoed as target architecture. Current evidence is reconciled against `main` at `0a88c401c9dbe4ef453ea620fc13633670d288f7`. AV-001, AV-004, AV-005, AV-007, AV-009, AV-013, AV-014, AV-015, AV-016, AV-017 and AV-018 are VERIFIED CLOSED. AV-003, AV-008 and AV-012 have implementation evidence, but their stated architecture-level proof remains incomplete; AV-011 retains the owner-accepted case-folding limitation. AV-002 remains a P1 target-architecture risk because Redis failover can move fencing state backwards and protected resources must enforce fencing. AV-010 and AV-019 remain open. AV-006 was superseded by owner decision D-84.
 
 | Veto ID | Severity | Required architectural outcome | Current status | Related findings |
 |---|---:|---|---|---|
@@ -34,13 +34,18 @@ The following are vetoed as target architecture. Current evidence is reconciled 
 | AV-010 | P2 | Process-local queue coordination state has a bounded lifecycle without removing active gates. | OPEN — Memory dictionaries and File queue gates remain process-lifetime state. | MEM-001, FILE-002 |
 | AV-011 | P1 | File queue names map beneath the configured root without traversal or logical aliasing. | PARTIALLY RESOLVED — traversal/reserved names are rejected; case-only aliasing remains ACCEPTED RISK (D-96). | FILE-001, FILE-007 |
 | AV-012 | P2 | Reclaim-capable queue drivers reject non-positive visibility timeouts. | IMPLEMENTED; two-worker and required independent verification evidence remains open. | DBQ-001, FILE-004, RQR-001 |
-| AV-013 | P2 | Unique-job owner metadata is bound to the lock lease; stale owners cannot affect newer metadata. | IMPLEMENTED; deterministic stale-owner interleaving regression proof remains open. | QCO-001 |
+| AV-013 | P2 | Unique-job owner metadata is bound to the lock lease; stale owners cannot affect newer metadata. | VERIFIED CLOSED — R37 deterministic fake-clock/barrier stale-owner tests cite AV-013. | QCO-001 |
 | AV-014 | P2 | JSON-path updates encode JSON null as `null` on SQLite, MySQL and PostgreSQL. | VERIFIED CLOSED — `JsonText(null)`, four-dialect compile coverage, SQLite execution regression and main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654). | DBC-001 |
 | AV-015 | P2 | Every insert path enforces dialect parameter limits after expansion. | VERIFIED CLOSED — final expanded binding-count guard and four-dialect limit/limit+1 regression coverage; main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654). | DBC-002 |
 | AV-016 | P2 | Direct raw SQL rejects the reserved generated `@pN` marker namespace. | VERIFIED CLOSED — `DatabaseExecutor.Prepare` rejects reserved markers; direct `IDatabase` regression coverage and main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654). | DBC-003 |
 | AV-017 | P2 | Ambient transaction scopes are invalidated at owner completion. | VERIFIED CLOSED — PR #328 and main database CI. | DBC-004 |
 | AV-018 | P2 | Transaction cleanup always releases the owned connection lease. | VERIFIED CLOSED — fault-injection tests prove lease release and preservation of both cleanup failures; main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654). | DBC-005 |
 | AV-019 | P2 | Every SQLite in-memory connection is uniquely named and shared with its keeper, or rejected. | OPEN. | SQL-001 |
+| AV-020 | P2 | Lock lease lifecycle is deterministic and leak-free. | IMPLEMENTED; STRESS PROOF OPEN. | New R37 lease lifecycle |
+| AV-021 | P2 | Reclaim and terminal queue operations are reservation-atomic across reclaim-capable drivers. | IMPLEMENTED; MULTI-WORKER PROOF OPEN. | New R37 queue reservation/reclaim |
+| AV-022 | P2 | Lock and reclaim timing use injected clocks and SQLite stores expiry as UTC ticks. | IMPLEMENTED. | New R37 timing |
+| AV-023 | P2 | Memcached exposes no lock, fencing, unique-job or reservation capability. | VERIFIED CLOSED. | New R37 Memcached capability removal |
+| AV-024 | P2 | Kafka and RabbitMQ broker redelivery are not misrepresented as Naravel reclaim. | NOT APPLICABLE. | New R37 broker disposition |
 
 Veto status is separate from finding lifecycle status: a linked finding can be closed while a broader veto remains open for its outstanding proof or residual risk. A veto is cleared only after its required design is implemented, regression tests and relevant CI pass, and verification evidence is recorded. Historical PDR approvals remain design history, not a waiver from the target architecture.
 
@@ -155,7 +160,7 @@ Owner decisions AD-015 and AD-016 are recorded in [OWNER-DECISIONS.md](OWNER-DEC
 Owner decisions AD-018 through AD-020 are recorded in [OWNER-DECISIONS.md](OWNER-DECISIONS.md).
 
 
-| QCO-001 | Naravel.Queue.Coordination | P2 | Unique-job owner metadata can overwrite/delete a newer lock owner's record (AV-013) | FIXED — WAITING VERIFICATION — PR #363 removes the separate owner key and binds ownership to the lock lease; current main CI [run](https://github.com/km-arc/Naravel/actions/runs/48256044063) is green. A deterministic stale-owner interleaving regression test is not recorded; keep AV-013 open pending that proof. | [Report](reports/13-Naravel.Queue.Coordination.md) |
+| QCO-001 | Naravel.Queue.Coordination | P2 | Unique-job owner metadata can overwrite/delete a newer lock owner's record (AV-013) | VERIFIED CLOSED — PR #363 removes the separate owner key and binds ownership to the lock lease; R37 adds deterministic stale-owner and barrier-held-release tests. | [Report](reports/13-Naravel.Queue.Coordination.md) |
 
 Owner decision AD-021 is recorded in [OWNER-DECISIONS.md](OWNER-DECISIONS.md). No Cache API or runtime implementation change is implied.
 

@@ -41,6 +41,16 @@ public interface IQueueDriver
     /// <summary>Return a reserved message back to the queue after a failed attempt, to be retried after the given delay.</summary>
     Task ReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Releases the exact reservation and reports whether the operation changed the live delivery.
+    /// Reclaim-capable drivers return <see langword="false"/> for stale reservations.
+    /// </summary>
+    async Task<bool> TryReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken = default)
+    {
+        await ReleaseAsync(message, delay, cancellationToken);
+        return true;
+    }
+
     /// <summary>Move a message to the "failed" store after it has exhausted all attempts.</summary>
     Task FailAsync(QueuedMessage message, CancellationToken cancellationToken = default);
 

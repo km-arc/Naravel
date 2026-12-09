@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS "QueueJobs" (
     "CreatedAt"         INTEGER NOT NULL,
     "AvailableAt"       INTEGER NOT NULL,
     "ReservedAt"        INTEGER NULL,
+    "ReservationExpiresAtTicks" INTEGER NULL,
     "ReservationId"     TEXT    NULL,
     "UniqueOwnerToken"  TEXT    NULL,
     "FailedAt"          INTEGER NULL,
@@ -27,7 +28,7 @@ CREATE TABLE IF NOT EXISTS "QueueJobs" (
     "TraceState"        TEXT    NULL
 );
 
-CREATE INDEX IF NOT EXISTS "IX_QueueJobs_Polling" ON "QueueJobs" ("Queue", "ReservedAt", "FailedAt", "AvailableAt");
+CREATE INDEX IF NOT EXISTS "IX_QueueJobs_Polling" ON "QueueJobs" ("Queue", "ReservationExpiresAtTicks", "FailedAt", "AvailableAt");
 
 CREATE TABLE IF NOT EXISTS "QueueFailedJobs" (
     "Id"       TEXT NOT NULL CONSTRAINT "PK_QueueFailedJobs" PRIMARY KEY,

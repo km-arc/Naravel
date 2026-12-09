@@ -250,14 +250,26 @@ public sealed class OrderProcessor(LockManager locks)
 `ICacheLock.AcquireAsync` returns a renewable `CacheLockLease`, or `null` when another owner holds the lock. A null
 `ownerToken` generates a random token; supplying an existing token makes acquisition idempotent while that owner still
 holds the lock, refreshes the TTL, and returns the same fencing token. A different token cannot take a held lock.
-`ReleaseAsync` and `RenewAsync` compare the owner token, so a stale owner cannot change a newer owner's lock.
+After expiry, reacquiring with the same owner token receives a new, higher fencing token. `ReleaseAsync`, `RenewAsync`
+and stale terminal work compare the owner or reservation token, so stale actors return `false` or no-op without
+changing a newer owner's state.
 
 Redis stores one lease hash and one persistent counter per lock name. For example, with the configured prefix, the
 keys are `<Prefix>:lock:v2:{<sha256-name>}:lease` and `<Prefix>:lock:v2:{<sha256-name>}:fence`. The lease hash contains `owner` and
 `fence` fields and expires with `PEXPIRE`; the counter uses `INCR` and has no TTL. The shared `{<sha256-name>}` hash
 tag keeps both keys in one Redis Cluster slot. Redis scripts acquire, idempotently refresh, renew, and release with
 owner comparison. Memory uses an atomic in-process lock and a per-name counter that is not reset while the process
-lives. Both providers report `SupportsFencing == true`.
+lives.
+
+The public `FencingGuarantee` has three values:
+
+| Provider | Guarantee | Meaning |
+|---|---|---|
+| Memory | `MonotonicWithinProcess` | Tokens increase while this process and its counter state remain alive. |
+| Redis | `MonotonicWhileCounterPersists` | Tokens increase while the Redis counter persists. Redis failover or rollback can move the counter backwards. |
+| Memcached | `None` | No fencing tokens or safe lock compare-and-delete operation is provided. |
+
+`SupportsFencing` remains as a compatibility property and is true whenever `FencingGuarantee != None`.
 
 Memcached reports `SupportsFencing == false`. Its provider is registered with `LockManager` so capability checks are
 explicit, but acquisition, renewal and release throw `NotSupportedException`: Aerx does not expose a safe CAS-based
@@ -272,9 +284,29 @@ leases, not a guarantee of mutual exclusion if work outlives lease loss: cancell
 For correctness-sensitive writes, pass `requireFencing: true` to `AcquireAsync` and make the protected resource
 atomically reject any fencing token that is not greater than its last accepted token. Tokens alone do not fence a
 resource that does not validate them. Redis replication is asynchronous, so failover can move its counter backwards;
-use a database sequence or equivalent when hard monotonicity is required. Redis counters have no TTL, so unbounded
+use a database sequence or equivalent when hard monotonicity is required. The Redis `requireFencing: true` overload
+means `MonotonicWhileCounterPersists`; it does not mean fencing remains safe across failover or counter rollback.
+Redis counters have no TTL, so unbounded
 dynamic lock names grow the key set permanently; use a bounded, stable lock-name space or a deliberate cleanup
 procedure. Never log the lock name when it contains user data, the owner token, or the fencing token.
+
+Ownership, lease expiry, cooperative cancellation and fencing are separate concepts:
+
+- **Ownership** means the current holder has the matching owner token.
+- **Lease expiry** means Redis/Memory no longer proves that holder owns the lease.
+- **Cooperative cancellation** means the lease's `CancellationToken` is cancelled; code that ignores it can continue.
+- **Fencing** means the protected resource rejects stale tokens atomically.
+
+`CancellationToken` is cancellation, not fencing. A write that has already started is not stopped by cancellation. The
+resource must enforce the fence. For example:
+
+```sql
+UPDATE protected_rows
+SET value = @value,
+    accepted_fence = @fence
+WHERE id = @id
+  AND accepted_fence < @fence;
+```
 
 How `BlockAsync` behaves, so you can size the two durations:
 

@@ -49,6 +49,8 @@ public class FileQueueDriver : IQueueDriver
     private static readonly TimeSpan DefaultQuarantineRetention = TimeSpan.FromDays(30);
     private const int QuarantineLockRetries = 150;
     private static readonly TimeSpan QuarantineLockRetryDelay = TimeSpan.FromMilliseconds(20);
+    private const int QueueLockRetries = 300;
+    private static readonly TimeSpan QueueLockRetryDelay = TimeSpan.FromMilliseconds(10);
 
     /// <summary>Gets how long a reserved job stays invisible before another worker may reclaim it.</summary>
     public TimeSpan? VisibilityTimeout => _visibilityTimeout;
@@ -532,11 +534,40 @@ public class FileQueueDriver : IQueueDriver
     private SemaphoreSlim GateFor(string queue)
         => QueueGates.GetOrAdd(Path.GetFullPath(Path.Combine(_basePath, QueueFolder(queue))), _ => new SemaphoreSlim(1, 1));
 
+    private async Task<FileStream> AcquireQueueFileLockAsync(string queue, CancellationToken cancellationToken)
+    {
+        var queueRoot = Path.Combine(_basePath, QueueFolder(queue));
+        Directory.CreateDirectory(queueRoot);
+        var lockPath = Path.Combine(queueRoot, ".naravel-queue.lock");
+        for (var attempt = 0; ; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                return new FileStream(
+                    lockPath,
+                    FileMode.OpenOrCreate,
+                    FileAccess.ReadWrite,
+                    FileShare.None,
+                    bufferSize: 1,
+                    FileOptions.Asynchronous);
+            }
+            catch (IOException) when (attempt < QueueLockRetries)
+            {
+                await Task.Delay(QueueLockRetryDelay, _timeProvider, cancellationToken);
+            }
+        }
+    }
+
     private async Task<T> WithGateAsync<T>(string queue, Func<Task<T>> action, CancellationToken cancellationToken)
     {
         var gate = GateFor(queue);
         await gate.WaitAsync(cancellationToken);
-        try { return await action(); }
+        try
+        {
+            await using var fileLock = await AcquireQueueFileLockAsync(queue, cancellationToken);
+            return await action();
+        }
         finally { gate.Release(); }
     }
 
@@ -601,16 +632,8 @@ public class FileQueueDriver : IQueueDriver
         return null;
     }
 
-    // File.GetLastWriteTimeUtc returns 1601-01-01 instead of throwing when the file is missing or momentarily
-    // unreadable (another worker is replacing/deleting it). That must never look like an expired reservation.
-    private bool IsExpired(string file, DateTimeOffset now)
-    {
-        var lastWrite = System.IO.File.GetLastWriteTimeUtc(file);
-        return lastWrite.Year > 1601 && now - lastWrite >= _visibilityTimeout;
-    }
-
-    // A reserved file whose last write is older than the visibility timeout belongs to a worker that most likely
-    // crashed: move it back to pending so it is retried instead of being stuck forever.
+    // A reserved file whose stored ReservedAt plus the visibility timeout is at or before the injected clock
+    // belongs to a worker that most likely crashed: move it back to pending so it is retried instead of being stuck forever.
     private async Task ReclaimStaleReservationsAsync(
         string queue,
         string pendingDir,
@@ -620,8 +643,6 @@ public class FileQueueDriver : IQueueDriver
     {
         foreach (var file in Directory.EnumerateFiles(reservedDir, "*.json"))
         {
-            if (!IsExpired(file, now)) continue;
-
             FileStream stream;
             try
             {
@@ -633,7 +654,6 @@ public class FileQueueDriver : IQueueDriver
             string? invalidReason = null;
             await using (stream)
             {
-                if (!IsExpired(file, now)) continue;
                 using (var reader = new StreamReader(stream, leaveOpen: true))
                 {
                     var json = await reader.ReadToEndAsync(cancellationToken);
@@ -642,6 +662,12 @@ public class FileQueueDriver : IQueueDriver
                 }
 
                 invalidReason ??= GetInvalidEnvelopeReason(message, queue, file);
+                if (invalidReason is null
+                    && (message!.ReservedAt is not { } reservedAt
+                        || reservedAt + _visibilityTimeout > now))
+                {
+                    continue;
+                }
                 if (invalidReason is null)
                 {
                     message!.Attempts++;
@@ -672,6 +698,7 @@ public class FileQueueDriver : IQueueDriver
 
     private async Task<bool> AckCoreAsync(QueuedMessage message, CancellationToken cancellationToken)
     {
+        if (string.IsNullOrEmpty(message.ReservationId)) return false;
         var file = await FindOwnedReservedFileAsync(message, cancellationToken);
         if (file is null) return false;
         await DeleteWithRetryAsync(file, cancellationToken);
@@ -680,13 +707,17 @@ public class FileQueueDriver : IQueueDriver
 
     /// <inheritdoc />
     public Task ReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken = default)
-        => WithGateAsync(message.Queue, async () => { await ReleaseCoreAsync(message, delay, cancellationToken); return 0; }, cancellationToken);
+        => _ = TryReleaseAsync(message, delay, cancellationToken);
 
-    private async Task ReleaseCoreAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken)
+    /// <inheritdoc />
+    public Task<bool> TryReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken = default)
+        => WithGateAsync(message.Queue, () => ReleaseCoreAsync(message, delay, cancellationToken), cancellationToken);
+
+    private async Task<bool> ReleaseCoreAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken)
     {
-        var fenced = message.ReservationId is not null;
+        if (string.IsNullOrEmpty(message.ReservationId)) return false;
         var reservedFile = await FindOwnedReservedFileAsync(message, cancellationToken);
-        if (fenced && reservedFile is null) return; // reservation was reclaimed or taken over: nothing of ours to hand back
+        if (reservedFile is null) return false;
 
         message.ReservedAt = null;
         message.AvailableAt = _timeProvider.GetUtcNow() + delay;
@@ -694,6 +725,7 @@ public class FileQueueDriver : IQueueDriver
         var newPath = Path.Combine(Dir(message.Queue, "pending"), PendingFileName(message));
         await WriteAtomicAsync(newPath, SerializeWithoutReservation(message), cancellationToken);
         if (reservedFile != null) await DeleteWithRetryAsync(reservedFile, cancellationToken);
+        return true;
     }
 
     /// <inheritdoc />
@@ -706,9 +738,9 @@ public class FileQueueDriver : IQueueDriver
 
     private async Task<bool> FailCoreAsync(QueuedMessage message, CancellationToken cancellationToken)
     {
-        var fenced = message.ReservationId is not null;
+        if (string.IsNullOrEmpty(message.ReservationId)) return false;
         var reservedFile = await FindOwnedReservedFileAsync(message, cancellationToken);
-        if (fenced && reservedFile is null) return false; // reservation was reclaimed or taken over
+        if (reservedFile is null) return false; // expired or replaced reservation
 
         var failedPath = Path.Combine(Dir(message.Queue, "failed"), $"{message.Id}.json");
         await WriteAtomicAsync(failedPath, SerializeWithoutReservation(message), cancellationToken);
@@ -778,18 +810,21 @@ public class FileQueueDriver : IQueueDriver
         finally { message.ReservationId = reservationId; }
     }
 
-    // Returns the reserved file only if this caller still owns the reservation. A message without a ReservationId
-    // (legacy envelope) is not fenced and gets the file as before.
+    // The cross-process queue lock makes this token check and its following file operation one critical section.
     private async Task<string?> FindOwnedReservedFileAsync(QueuedMessage message, CancellationToken cancellationToken)
     {
         var file = FindReservedFile(message);
-        if (file is null || message.ReservationId is null) return file;
+        if (file is null || string.IsNullOrEmpty(message.ReservationId)) return null;
 
         try
         {
             var json = await System.IO.File.ReadAllTextAsync(file, cancellationToken);
             var stored = QueueEnvelopeJson.Deserialize(json);
-            return string.Equals(stored?.ReservationId, message.ReservationId, StringComparison.Ordinal) ? file : null;
+            return stored?.ReservedAt is { } reservedAt
+                && reservedAt + _visibilityTimeout > _timeProvider.GetUtcNow()
+                && string.Equals(stored.ReservationId, message.ReservationId, StringComparison.Ordinal)
+                ? file
+                : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; } // being reclaimed or replaced right now: not ours
         catch (JsonException) { return null; }
