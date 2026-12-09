@@ -73,6 +73,7 @@ needs the English PDR.
 | R36.2 | Architecture hardening: cache semantics (PDR-027) | R36.1 | PDR | DONE (2026-12-06; T01-T04 complete. PR #361 head `a92450e` CI [run 47627703717](https://github.com/km-arc/Naravel/actions/runs/47627703717) passed every required job including Provider integration and `ci-ok`; Ubuntu/macOS/Windows build-and-test, Lease mutation tests, Template smoke and Service image pins passed. The Provider integration Cache suite passed with 445 executed and 0 failed. Local restore/build, focused Cache tests and serialized Release checks passed. No version bump, tag, publish or R36.3 work.) |
 | R36.3 | Architecture hardening: locks (PDR-027) | R36.2 | PDR | DONE (2026-12-07; T01-T02 complete. PR #363, CI [run 47776304960](https://github.com/km-arc/Naravel/actions/runs/47776304960), passed the Ubuntu/macOS/Windows build-and-test jobs, Provider integration tests, Lease mutation tests, Template smoke, Service image pins, and `ci-ok`. The conflict with `main` was resolved with a merge commit; no history rewrite, version bump, tag or publish was performed. Local restore/build and the full Release solution test suite passed; the provider-backed Redis scheduling renewal test and the heartbeat timer root fix were verified in CI. Lock ownership, fencing, Memcached unsupported behavior, stable unique-job owner tokens and reservation-confirmed terminal queue operations are implemented and documented. R36.4 remains the next stage.) |
 | R36.4 | Architecture hardening: queue reliability (PDR-027) | R36.1 | PDR | DONE (2026-12-08; T01-T04 complete. PR #368 draft final head `a4e1093f2cebedde0b7f57d6015e18fa7b9526ff`, CI [run 48000154989](https://github.com/km-arc/Naravel/actions/runs/48000154989), passed every CI job including `ci-ok` and all service-backed suites. Local Release restore/build/full solution test, roadmap check, doc-name check and diff check passed. R36.4 implements AD-009 batch recovery, AD-015 Database enqueuer binding, FILE-005 atomic/quarantine File queue behavior and RQM-002 queue sizes. No merge, version bump, tag or publish was performed.) |
+| R36.5 | Bounded in-process queue coordination state (PDR-028) | R36.4 | PDR | BLOCKED (awaiting PDR approval) |
 R17 lists every stage in release scope; the owner may mark an out-of-scope stage `DECLINED`/`BLOCKED` to release without it.
 R02 was completed before this roadmap existed; its R00 dependency is nominal and does not invalidate it.
 ## Single source of truth (D-18)
@@ -91,7 +92,7 @@ then the most Laravel-feeling features (middleware, events, mail); thin or likel
 Never run two stages that edit the same project in parallel. Parallel-safe: R15, R16, R06 touch no other module.
 PDR numbers are fixed: 007a RateLimiter · 008 Filesystem · 009 Routing (done) · 010 Redis · 011 Events · 012 Queue II ·
 013 Mail · 014 Notifications · 015 Session · 016 Auth · 017 Console · 018 Broadcasting · 019 Hashing · 020 Pagination ·
-021 Encryption · 022 Database query builder · 024 Shared throttle store · 025 Project starter · 026 Distributed lock and lease hardening · 027 Architecture hardening.
+021 Encryption · 022 Database query builder · 024 Shared throttle store · 025 Project starter · 026 Distributed lock and lease hardening · 027 Architecture hardening. · 028 Bounded in-process queue coordination state.
 
 ## Owner decisions (binding; recorded 2026-10-05)
 | ID | Decision |
@@ -115,6 +116,7 @@ and stop. The owner approves the wave in one review; afterwards the stages run w
 - **Wave C:** PDR-010 (R03), PDR-019, 020, 015, 016, 017, 018.
 - **Wave D:** PDR-022 (R19-R26, query builder; owner pre-decisions 2026-10-16).
 - **Wave E:** PDR-027 (R36.1–R36.4; owner-approved 2026-12-02, implementation proceeds in default order).
+- **Wave F:** PDR-028 (R36.5; bounded process-local Memory/File Queue coordination state).
 Every PDR opens with a **native-first verdict** (can plain .NET do this in ≤ 3 lines?) and may conclude `DECLINED`.
 
 ## Definition of done (every stage)
