@@ -1,10 +1,10 @@
 # Owner Architecture Decisions — Package Revalidation
 
-Date: 2026-11-08  
-Branch: `audit/package-architecture-revalidation`  
-Baseline: `main` at `198b36f9e2753ccfb68354a02480cdc25e7eabc7`
+Date: 2026-12-09
+Branch: `docs/package-audit-reconciliation`
+Baseline: `main` at `eeae0c074e7f1638fb7be8d7e60b14b4216e6275` (CI run [#48256044063](https://github.com/km-arc/Naravel/actions/runs/48256044063) passed)
 
-This register separates **architectural recommendations** from **owner-approved decisions**. Nothing in this file is approved by implication. The principal-architect vetoes AV-001 through AV-019 remain active, except AV-006, which the owner superseded on 2026-11-10 (D-84); the questions below are not silently resolved by this review.
+This register separates **architectural recommendations** from **owner-approved decisions**. Nothing is approved by implication. The statuses below are reconciled against current main: AV-001, AV-004, AV-005, AV-007, AV-009 and AV-017 are verified closed; AV-002, AV-010, AV-014 through AV-016 and AV-018 through AV-019 remain open. AV-003, AV-008, AV-012 and AV-013 retain implementation or partial-verification notes in [ARCHITECTURE-VETOES.md](ARCHITECTURE-VETOES.md); AV-006 was superseded by D-84.
 
 ## AD-001 — Explicit zero TTL for `ICacheStore.SetAsync`
 
@@ -42,9 +42,9 @@ Limits that come with this plan. Without a token that the protected resource che
 
 Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #338 and #341; their approved API and merge evidence is recorded above. AD-023 superseded only the Memcached-lock portion: PR #343 (merge `6f56591`) removed that provider, and main CI run `45874555721` verified the cache-only/no-fallback regression. PRs #345 and #346 added R35 cleanup and lease-wait tests; PR #347 added targeted mutation testing. Main CI run `46415126843` on commit `3107dfb751ede678dabefaf89153c02da1c98dd8` passed, including `Lease mutation tests`. That job runs Stryker against both the CacheLockLease and scheduler overlap/shutdown scopes and uploads both reports; it provides targeted mutation evidence, not a fresh-session review. R35.T06 was later closed after the fresh-session review and final-tree CI; see the R35 status and stage evidence in `ROADMAP.md`.
 
-**Owner release disposition (2026-12-01):** AV-002 Option A is APPROVED for 0.3.0. Cooperative lease-loss cancellation and the absence of resource-side fencing are documented in the core guides and all four affected NuGet pages, and must be highlighted in the 0.3.0 release notes. AV-002 does not block the 0.3.0 tag under this disposition. AD-002 step 5, resource-side fencing, remains a post-0.3.0 milestone. This release disposition does not claim that stale work is fenced or that AV-002's target-architecture requirement is implemented.
+**Historical owner release disposition (2026-12-01):** AV-002 Option A was approved for 0.3.0. That release's cooperative lease-loss limitation and the absence of resource-side enforcement were documented in its guides and release notes; the disposition did not claim stale work was fenced. It predates the 0.4.0 lock redesign below and is not the current implementation status.
 
-**Owner decision amendment (2026-12-02):** the owner approves a direct `ICacheLock` redesign for 0.4.0, superseding the earlier optional `IFencedCacheLock` approach. The lease exposes owner token, fencing token and cooperative loss cancellation. Redis atomically updates lock state and a non-expiring per-name counter through hash-tagged Lua keys; Memory uses an internal lock. The protected resource must atomically reject tokens not greater than its last accepted token. Redis async replication/failover can move the counter backwards; hard guarantees require a database sequence. Dynamic lock names can cause permanent counter-key growth. Memcached fencing is unsupported and must fail explicitly. PDR-027 records the approved design; implementation remains future work.
+**Owner decision amendment (2026-12-02):** the owner approved a direct `ICacheLock` redesign for 0.4.0, superseding the earlier optional `IFencedCacheLock` approach. The lease exposes owner token, fencing token and cooperative loss cancellation. Redis atomically updates lock state and a non-expiring per-name counter through hash-tagged Lua keys; Memory uses an internal lock. The protected resource must atomically reject tokens not greater than its last accepted token. Redis async replication/failover can move the counter backwards; hard guarantees require a database sequence. Dynamic lock names can cause permanent counter-key growth. Memcached fencing is unsupported and must fail explicitly. R36.3 implemented the approved API in PR #363; CI [run #47776304960](https://github.com/km-arc/Naravel/actions/runs/47776304960) and current main CI [run #48256044063](https://github.com/km-arc/Naravel/actions/runs/48256044063) passed. This does not close AV-002: Redis failover can regress fences and protected resources must enforce them.
 
 ## AD-003 — Scope/store flush semantics and Memcached administration
 
@@ -68,7 +68,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A as the smallest safe migration compatible with the current synchronous consumer surface, provided startup failure/cancellation and reload behavior are explicitly defined. B is cleaner if async store resolution is acceptable across the framework.
 
-**Status:** DECIDED on 2026-12-02: each Redis-backed store/driver uses an internal `Lazy<Task<IConnectionMultiplexer>>` and awaits it in async operations. Preserve the manager-owned, shared multiplexer per named connection; do not synchronously connect on any path. Faulted tasks are discarded so the next call retries. No new public async store-resolution API is authorized. The existing sync `CacheManager.Store()` path returns the lazy store, while Foundation's async registry factory and `Manager.DriverAsync` provide the internal async path. If implementation proves this impossible, stop and report rather than adding public API. R36.1 owns connection establishment, warm-up and failure behavior.
+**Status:** DECIDED on 2026-12-02: each Redis-backed store/driver uses an internal `Lazy<Task<IConnectionMultiplexer>>` and awaits it in async operations. Preserve the manager-owned, shared multiplexer per named connection; do not synchronously connect on any path. Faulted tasks are discarded so the next call retries. No new public async store-resolution API is authorized. The existing sync `CacheManager.Store()` path returns the lazy store, while Foundation's async registry factory and `Manager.DriverAsync` provide the internal async path. Implemented in R36.1 PR #359; lifecycle/cold-start tests passed in CI [run #47517596518](https://github.com/km-arc/Naravel/actions/runs/47517596518) and current main CI [run #48256044063](https://github.com/km-arc/Naravel/actions/runs/48256044063).
 
 ## AD-005 — Bounded lifecycle for tag-version metadata
 
@@ -81,7 +81,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A if the owner accepts a documented maximum lifetime for tagged entries; otherwise B requires a durable control plane and more operational complexity. A plain TTL on version keys is not acceptable.
 
-**Status:** DECIDED on 2026-12-02: add `CacheOptions.MaxTaggedTtl` as an additive `TimeSpan` setting, default 30 days, validated positive. A tagged write without a TTL uses this cap; a TTL above the cap throws `ArgumentOutOfRangeException`. Use a random GUID/ULID token, never a counter. The version-key TTL is the current cap plus one day, refreshed on each tagged write and read from current options so reload applies to the next write. Drivers that cannot safely support this lifecycle reject tags. This is R36.2; current code still uses non-expiring counters and is unchanged.
+**Status:** DECIDED on 2026-12-02: `CacheOptions.MaxTaggedTtl` is an additive `TimeSpan` setting, defaults to 30 days and must be positive. Tagged writes without a TTL use this cap; a TTL above it throws `ArgumentOutOfRangeException`. Random GUID tokens replace counters. Version-key TTL is the current cap plus one day, refreshed on tagged writes and read from current options so reload applies to subsequent writes. Drivers that cannot safely support this lifecycle reject tags. Implemented in R36.2 PR #361; cap, random-token and reload tests passed in CI [run #47627703717](https://github.com/km-arc/Naravel/actions/runs/47627703717) and current main CI [run #48256044063](https://github.com/km-arc/Naravel/actions/runs/48256044063). AV-003 remains open for its broader lifecycle/stress proof.
 
 ## AD-006 — TimeProvider injection surface for Cache
 
@@ -91,7 +91,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** one package-level `TimeProvider` registration with `TimeProvider.System` as the default, injected into time-dependent implementations; add public overloads only where direct construction is supported and needs deterministic tests. Distinguish wall-clock timestamps from monotonic elapsed-time measurement.
 
-**Status:** DECIDED on 2026-12-02: register one shared `TimeProvider` in Cache DI, defaulting to `TimeProvider.System`, and inject it into time-dependent Cache runtime paths. Preserve existing public constructors; direct-construction test seams, if needed, must be additive and approved. Distinguish wall-clock timestamps from monotonic elapsed-time measurement. The work is assigned to R36.1; no production clock behavior has changed yet.
+**Status:** DECIDED on 2026-12-02: register one shared `TimeProvider` in Cache DI, defaulting to `TimeProvider.System`, and inject it into time-dependent Cache runtime paths. Preserve existing public constructors; direct-construction test seams, if needed, must be additive and approved. Distinguish wall-clock timestamps from monotonic elapsed-time measurement. Implemented by R36.1 PR #359; the Cache, lock and rate-limiter test suites passed in current main CI [run #48256044063](https://github.com/km-arc/Naravel/actions/runs/48256044063).
 
 ## AD-007 — Retention of implicit Redis connection strings
 
@@ -101,17 +101,17 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** stop retaining the raw string after successful creation while preserving a retry path before success; document the actual in-memory secret lifetime. Do not claim the string is never stored.
 
-**Status:** DECIDED on 2026-12-02: low-priority remediation resolves the connection from `IOptionsMonitor` at connect/reconnect time, builds `ConfigurationOptions`, and keeps no separate raw connection string in the registry closure. Document that the multiplexer and configuration providers necessarily retain credentials in process memory. Attempt this in R36.1 only if trivial; otherwise record the residual as **ACCEPTED RISK** and do not expand scope. Current source still captures the raw string.
+**Status:** DECIDED on 2026-12-02: resolve the connection from `IOptionsMonitor` at connect/reconnect time, build `ConfigurationOptions`, and keep no separate raw connection string in the registry closure. The multiplexer and configuration providers necessarily retain credentials in process memory. Implemented in R36.1 PR #359; connection lifecycle and parsed-options regression tests passed in current main CI [run #48256044063](https://github.com/km-arc/Naravel/actions/runs/48256044063).
 
 ## AD-008 — Scheduling the remediation work
 
-**Observed repository state:** current `ROADMAP.md` says `NEXT: R35`, the distributed-lock and lease-hardening stage for AV-002. No dedicated remediation stages are listed for the remaining AV-001 and AV-003 through AV-008 findings.
+**Observed repository state (when this decision was recorded):** `ROADMAP.md` pointed to R35, with no dedicated architecture-hardening stage for the reviewed findings.
 
 **Decision required:** approve a new architecture-remediation stage, or direct these findings into separately named stages. The audit branch must remain separate until the decision register and review are complete.
 
 **Architect recommendation:** a dedicated, dependency-ordered architecture hardening stage, with AV-001 first, AV-002 second, then the P2 items. Do not start runtime fixes until AD-001 through AD-008 are decided where they affect their scope.
 
-**Status:** DECIDED on 2026-12-02: R36 is the official architecture-hardening stage, tracked through ordered work packages R36.1 Foundations, R36.2 Cache semantics, R36.3 Locks, and R36.4 Queue. PDR-027 is owner-approved. Set `NEXT` to R36.1. This schedules work and does not mark any finding implemented.
+**Status:** DECIDED on 2026-12-02: the owner approved the architecture-hardening work and PDR-027. The stages and their status are recorded only in [ROADMAP.md](../../../ROADMAP.md), which currently records `NEXT: none`. Completion does not imply that every architecture veto is closed.
 
 
 ## AD-009 — Partial batch enqueue failure semantics
@@ -125,7 +125,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A is more general because the current API allows per-job connection selection. Use idempotent publication/reconciliation and a typed exception/result that exposes the batch ID. Do not claim atomic publication across arbitrary brokers.
 
-**Status:** DECIDED on 2026-11-22: the owner chose option A. **Final amendment on 2026-12-02:** persist batch/member `Dispatching` state before dispatch, use deterministic member IDs, mark dispatched after publication, and throw `PartialBatchDispatchException` on partial failure with batch identity and member states. An idempotent reconciler exposes `ReconcileAsync(batchId)` and publishes or terminally accounts for every member. No atomic publication across arbitrary brokers is claimed. PDR-027 approves the API and behavior for R36.4; no additional PDR gate remains.
+**Status:** DECIDED on 2026-11-22: the owner chose option A. **Final amendment on 2026-12-02:** persist batch/member `Dispatching` state before dispatch, use deterministic member IDs, mark dispatched after publication, and throw `PartialBatchDispatchException` on partial failure with batch identity and member states. An idempotent reconciler exposes `ReconcileAsync(batchId)` and publishes or terminally accounts for every member. No atomic publication across arbitrary brokers is claimed. Implemented by PR #368; its CI [run](https://github.com/km-arc/Naravel/actions/runs/47845163310) and current main CI [run](https://github.com/km-arc/Naravel/actions/runs/48256044063) are green.
 
 ## AD-010 — Retrying a failed job that belonged to a terminal batch
 
@@ -137,7 +137,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A. It preserves an immutable terminal batch record and makes explicit operator retry requests actually execute. A new batch can be created when the caller wants new batch-level accounting.
 
-**Status:** DECIDED on 2026-11-21: the owner chose the architect recommendation. A retry of a failed job is independent work: the retried message does not rejoin its original batch, so `BatchId` is cleared and the terminal batch keeps its historical counts. Implementation is in a separate pull request.
+**Status:** DECIDED on 2026-11-21: the owner chose the architect recommendation. A retry of a failed job is independent work: the retried message does not rejoin its original batch, so `BatchId` is cleared and the terminal batch keeps its historical counts. Implemented by PR #369; retry regression coverage is included in current main CI [run](https://github.com/km-arc/Naravel/actions/runs/48256044063), which is green.
 
 ## AD-011 — Empty batch behavior
 
@@ -147,7 +147,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** reject empty batches with `ArgumentException` before registering any repository record.
 
-**Status:** DECIDED on 2026-11-21: the owner chose to reject an empty batch. `BatchAsync` throws `ArgumentException` before any repository record is registered. Implementation is in a separate pull request.
+**Status:** DECIDED on 2026-11-21: the owner chose to reject an empty batch. `BatchAsync` throws `ArgumentException` before any repository record is registered. `EmptyBatchTests` is included in current main CI [run](https://github.com/km-arc/Naravel/actions/runs/48256044063), which is green.
 
 ## AD-012 — TimeProvider injection for Queue and provider drivers
 
@@ -157,7 +157,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** register a shared `TimeProvider` through `AddQueue` with `TimeProvider.System` default and inject it into dispatcher/worker/failed-job manager/provider clock-dependent code. Prefer explicit message creation timestamps over system-clock initializers where compatibility permits. Use monotonic timestamps for elapsed-time measurement.
 
-**Status:** DECIDED on 2026-12-02: register one shared `TimeProvider` through `AddQueue`, using `TimeProvider.System` only when the host has not supplied one, and use it in Queue runtime and provider paths that need wall-clock time, elapsed-time measurement or delays. Preserve existing public constructors; any test seam must be additive. Use monotonic timestamps for elapsed durations and `GetUtcNow()` for UTC timestamps. Assigned to R36.1; runtime behavior remains unchanged until implementation.
+**Status:** DECIDED on 2026-12-02: register one shared `TimeProvider` through `AddQueue`, using `TimeProvider.System` only when the host has not supplied one, and use it in Queue runtime and provider paths that need wall-clock time, elapsed-time measurement or delays. Preserve existing public constructors; any test seam must be additive. Use monotonic timestamps for elapsed durations and `GetUtcNow()` for UTC timestamps. Implemented by PR #359; Queue runtime and provider suites are green in current main CI [run](https://github.com/km-arc/Naravel/actions/runs/48256044063).
 
 
 ## AD-013 — Atomic registry snapshot for synchronous Manager.Driver
@@ -270,7 +270,7 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Architect recommendation:** A or B. Prefer B if it can be implemented consistently by Memory, Redis and Memcached without exposing backend-specific behavior. Otherwise use A and make unsupported providers fail explicitly rather than silently weakening uniqueness. Do not select C for production correctness.
 
-**Status:** On 2026-12-01, remediation was deferred until after 0.3.0; QCO-001 was recorded as DECIDED, NOT IMPLEMENTED and non-blocking for that tag. On 2026-12-02, the owner approved the unified R36.3 lock design in PDR-027: token is `messageId + deliveryAttempt` or a unique nonce, and ownership/fencing metadata is atomic in the lock operation. The gate removes its second owner key. Redis uses hash-tagged Lua keys; Memory uses an internal lock. The previous separate owner-metadata race remains until implementation; the 0.3.0 release-note limitation remains historical.
+**Status:** On 2026-12-01, remediation was deferred for 0.3.0; that release disposition is historical. On 2026-12-02, the owner approved the unified lock design in PDR-027: token is `messageId + deliveryAttempt` or a unique nonce, and ownership/fencing metadata is atomic in the lock operation. PR #363 implements this for Redis and Memory and removes the separate owner key; current main CI [run](https://github.com/km-arc/Naravel/actions/runs/48256044063) is green. A deterministic stale-owner interleaving regression test is not recorded, so AV-013 remains open pending that proof.
 
 
 ## AD-022 — Lifetime of ambient transaction state captured by detached tasks
@@ -292,28 +292,28 @@ Progress: AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #33
 
 **Decision:** DECIDED on 2026-11-26: the owner chose option A, remove the `MemcachedLock` public API and registration entirely. Memcached remains a cache provider only. Do not substitute Memory, a fixed lease, or any other lock provider when Memcached is selected; lock resolution must fail explicitly. This supersedes only the Memcached-lock portion of AD-002; the historical decision and its completed Redis/Memory lease work remain intact. The removal is an intentional pre-1.0 breaking change under OD-09 and must be listed in `CHANGELOG.md` and `roadmap/AUDIT.md`.
 
-**Fencing limitation:** the existing lease cancellation signal is cooperative. A stale holder that ignores cancellation can continue operating after lease loss. No fencing token is claimed or implemented; any future token must be atomically checked by the protected resource and requires a separate PDR.
+**Fencing limitation:** the later 0.4.0 Cache lock design provides fencing tokens for Redis and Memory, but lease-loss cancellation remains cooperative and protected resources must enforce tokens. Redis failover can regress counters. Memcached fencing is unsupported; the provider is cache-only.
 
 **Implementation:** R35, tracked by [ROADMAP.md](../../../ROADMAP.md) and [PDR-026](../../pdr/en/PDR-026-distributed-lock-lease-hardening.md).
 
 ## MCD-003 — Signed Cache counters on Memcached (owner decision, 2026-12-02)
 
-Redefine the `ICacheStore` counter contract for all drivers: counters are non-negative, decrement floors at zero, and increment beyond `long.MaxValue` throws an explicit overflow exception. Memory and Redis must match (Redis decrement uses atomic Lua); Memcached reports non-numeric or out-of-range stored values explicitly. Use a shared contract test base class inherited by every driver. Reject signed-value bias encoding because wrap detection is not atomic and breaks interop. R36.2 owns implementation.
+The original decision defined non-negative counters, decrement flooring at zero, explicit overflow handling, and rejected signed-value bias encoding. The 2026-12-07 amendment below supersedes its Memcached implementation; Memory and Redis retain the shared counter contract.
 
-**Owner amendment (2026-12-07):** for release 0.4.0, disable Memcached counter operations rather than weakening the Add-only, TTL-bounded creation requirement. Both `ICacheStore.IncrementAsync` overloads and `DecrementAsync` throw `NotSupportedException` on Memcached; `TryGetAsync`/`ExistsAsync` treat legacy untyped counter entries as missing and never invoke a native increment. Numeric values written through `SetAsync` remain supported. Move counter-dependent work, including Cache-backed rate limiting, to Memory or Redis. Existing native counters are not automatically deleted. This release-specific restriction supersedes the Memcached implementation portion above; the Memory/Redis counter contract remains.
+**Owner amendment (2026-12-07):** for release 0.4.0, disable Memcached counter operations rather than weakening the Add-only, TTL-bounded creation requirement. Both `ICacheStore.IncrementAsync` overloads and `DecrementAsync` throw `NotSupportedException` on Memcached; `TryGetAsync`/`ExistsAsync` treat legacy untyped counter entries as missing and never invoke a native increment. Numeric values written through `SetAsync` remain supported. Move counter-dependent work, including Cache-backed rate limiting, to Memory or Redis. Existing native counters are not automatically deleted. This release-specific restriction supersedes the Memcached implementation portion above; the Memory/Redis counter contract remains. The counter and provider suites are green in current main CI [run](https://github.com/km-arc/Naravel/actions/runs/48256044063); the exact public limitations are recorded in PDR-027 and release docs.
 
 ## MCD-008 — Independent Memcached topologies (owner decision, 2026-12-02)
 
-Allow one Memcached client per normalized topology, keyed by the sorted normalized server list plus authentication/protocol options. Equivalent topologies share; different ones remain isolated. Use ref-counted ownership, exactly-once disposal and hot-reload-safe retirement. Remove the single-cluster restriction. R36.2 owns implementation and lifecycle tests.
+Allow one Memcached client per normalized topology, keyed by the sorted normalized server list plus authentication/protocol options. Equivalent topologies share; different ones remain isolated. Use ref-counted ownership, exactly-once disposal and hot-reload-safe retirement. Remove the single-cluster restriction. Implemented by PR #361; topology sharing/isolation coverage is green in current main CI [run](https://github.com/km-arc/Naravel/actions/runs/48256044063).
 
 ## FILE-005 — Corrupt File queue records (owner decision, 2026-12-02)
 
-First make producer writes atomic with a same-volume temporary file plus `File.Move`. Then move corrupt/null pending or reserved files to `{queue}/quarantine/` with unique collision suffixes. A partially written file must not be quarantined, and one corrupt reserved file must not stop reclaim. Add safe warning logs, a counter metric, configurable size cap and retention, no rescanning, and operator list/requeue/purge APIs. Never expose payloads or secrets. R36.4 owns implementation and tests.
+First make producer writes atomic with a same-volume temporary file plus `File.Move`. Then move corrupt/null pending or reserved files to `{queue}/quarantine/` with unique collision suffixes. A partially written file must not be quarantined, and one corrupt reserved file must not stop reclaim. Add safe warning logs, a counter metric, configurable size cap and retention, no rescanning, and operator list/requeue/purge APIs. Never expose payloads or secrets. Implemented by PR #368; PR CI [run](https://github.com/km-arc/Naravel/actions/runs/47845163310) and current main CI [run](https://github.com/km-arc/Naravel/actions/runs/48256044063) are green.
 
 ## RQM-002 — RabbitMQ pending size (owner decision, 2026-12-02)
 
-Add `GetSizesAsync(queue)` to `IQueueDriver`, returning ready, delayed, and nullable reserved counts where the broker cannot report them. `SizeAsync` means ready plus delayed for every driver; RabbitMQ is an approximate non-atomic snapshot. R36.4 owns implementation and shared contract tests.
+Add `GetSizesAsync(queue)` to `IQueueDriver`, returning ready, delayed, and nullable reserved counts where the broker cannot report them. `SizeAsync` means ready plus delayed for every driver; RabbitMQ is an approximate non-atomic snapshot. Implemented by PR #368; shared size-contract and provider coverage are green in PR CI [run](https://github.com/km-arc/Naravel/actions/runs/47845163310) and current main CI [run](https://github.com/km-arc/Naravel/actions/runs/48256044063).
 
 ## AV-007 / CCH-007 — Bounded Cache and Lock telemetry (owner decision, 2026-12-02)
 
-Provide one Meter and one ActivitySource for `ICacheStore` and `ICacheLock` operations. Tags are only store name, operation and result; never emit keys, values, subjects, tokens or secrets. Rate-limiter telemetry uses registered policy names and maps every other string to the constant `unregistered`. R36.2 owns implementation and tests, including 1,000 distinct unregistered names producing one series.
+Provide one Meter and one ActivitySource for `ICacheStore` and `ICacheLock` operations. Tags are only store name, operation and result; never emit keys, values, subjects, tokens or secrets. Rate-limiter telemetry uses registered policy names and maps every other string to the constant `unregistered`. Implemented by PR #361; the distinct-name cardinality regression is green in current main CI [run](https://github.com/km-arc/Naravel/actions/runs/48256044063).

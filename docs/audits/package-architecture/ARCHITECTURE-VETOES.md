@@ -1,16 +1,42 @@
 # Architecture Vetoes — target production architecture
 
-Date: 2026-11-08  
-Current main baseline: 198b36f9e2753ccfb68354a02480cdc25e7eabc7
+Date: 2026-12-09
+Current main baseline: `eeae0c074e7f1638fb7be8d7e60b14b4216e6275` (CI run [#48256044063](https://github.com/km-arc/Naravel/actions/runs/48256044063) passed)
 Scope: the twenty reviewed packages Naravel.Foundation, Naravel.Cache, Naravel.Redis, Naravel.Cache.Redis, Naravel.Cache.Memcached, Naravel.Queue, Naravel.Queue.Memory, Naravel.Queue.File, Naravel.Queue.Database, Naravel.Queue.Redis, Naravel.Queue.Coordination, Naravel.Queue.Encryption, Naravel.Events, Naravel.Events.Queue, Naravel.Database, Naravel.Database.Sqlite, Naravel.Database.MySql, Naravel.Database.Postgres, Naravel.Database.SqlServer and Naravel.Database.EntityFrameworkCore.
 
 ## Disposition
 
 This is a principal-architect decision, not a suggestion list. Some of the designs below were explicitly approved in earlier PDRs and documented as intentional limitations. That historical approval explains the implementation; it does not make the trade-off safe or acceptable as the target architecture for a reliable, isolated and scalable platform.
 
-**AV-002 remains a P1 target-architecture veto, but the owner approved Option A as a non-blocking 0.3.0 release disposition on 2026-12-01, contingent on the cooperative/non-fencing limitation being highlighted in the release notes; AD-002 step 5 is post-0.3.0.** AV-001 was a P1 release blocker and was fixed on 2026-11-17 and 2026-11-18 (see its section). AV-011 was a P1 release blocker; it was fixed on 2026-11-15 and 2026-11-19 (see its section). AV-003 through AV-005, AV-007 through AV-010, AV-013 through AV-016 and AV-018 through AV-019 remain mandatory P2 architecture work, but the owner has explicitly deferred AD-005, AD-007, AD-008 and AD-021 remediation until after 0.3.0 without blocking that tag. AV-012 was one and was fixed on 2026-11-20 (see its section). AV-017 was also fixed by PR #328 and verified by main CI run `46415126843` (see its section). AV-006 was superseded by an owner decision on 2026-11-10 (see its section). Other target-architecture findings remain OPEN until their design is corrected, exact regression tests pass, and required CI evidence is recorded.
+**Current disposition:** Statuses below are reconciled against main at `eeae0c0`; the older release-specific discussions later in this file are historical unless restated in the current-status register. AV-001, AV-004, AV-005, AV-007, AV-009 and AV-017 are verified closed. AV-006 is superseded by D-84. AV-002, AV-010, AV-014 through AV-016 and AV-018 through AV-019 remain open. AV-003, AV-008, AV-012 and AV-013 have implementation evidence but retain architecture-level proof gaps. AV-011's traversal and reserved-name cases are fixed; the owner accepted the case-folding limitation in D-96, so the veto is not fully closed.
 
 A veto does not authorize an uncontrolled runtime/API/dependency change. Remediation must be a separate, scoped task with an updated PDR where required. An old PDR approval alone is not a valid reason to move a veto to ACCEPTED RISK.
+
+## Current status register — 2026-12-09
+
+This register is authoritative for current veto status; older "Why this is vetoed" and "Required proof" text preserves the original review and is not a claim that the original defect still exists.
+
+| Veto | Current status | Evidence / remaining work |
+|---|---|---|
+| AV-001 | VERIFIED CLOSED | Flush behavior fixes are recorded under CCH-001, CRD-002 and MCD-006 in [FINDINGS.md](FINDINGS.md). Optional Memcached epoch/admin flush questions are outside this veto. |
+| AV-002 | OPEN — residual fencing risk | R36.3 implements lease fencing, but Redis failover can regress counters and the protected resource must enforce tokens; see CCH-004 and MCD-007 in [FINDINGS.md](FINDINGS.md). |
+| AV-003 | IMPLEMENTED; PROOF OPEN | CCH-008 has bounded tag metadata; broader lifecycle/stress proof remains outstanding. |
+| AV-004 | VERIFIED CLOSED | Async Redis acquisition and removal of Memcached counters as unsupported operations; RED-002 and MCD-009 in [FINDINGS.md](FINDINGS.md). |
+| AV-005 | VERIFIED CLOSED | Per-topology client registry and isolation/sharing tests; MCD-008 in [FINDINGS.md](FINDINGS.md). |
+| AV-006 | SUPERSEDED | Owner decision D-84; FND-004 in [FINDINGS.md](FINDINGS.md). |
+| AV-007 | VERIFIED CLOSED | Bounded cache/lock telemetry and cardinality regression coverage; CCH-007 in [FINDINGS.md](FINDINGS.md). |
+| AV-008 | IMPLEMENTED; REAL-SERVER PROOF OPEN | Positive sub-second TTLs round up; real-server expiry-boundary proof remains outstanding; MCD-010 in [FINDINGS.md](FINDINGS.md). |
+| AV-009 | VERIFIED CLOSED | R36.4 durable dispatch state and reconciliation; QUE-001 and RQR-004 in [FINDINGS.md](FINDINGS.md). |
+| AV-010 | OPEN | Memory queue dictionaries and File queue gates remain process-lifetime state; MEM-001 and FILE-002 in [FINDINGS.md](FINDINGS.md). |
+| AV-011 | PARTIALLY RESOLVED | Traversal and reserved names are rejected; case-only aliases remain accepted risk D-96; FILE-001 and FILE-007 in [FINDINGS.md](FINDINGS.md). |
+| AV-012 | IMPLEMENTED; MULTI-WORKER PROOF OPEN | Invalid timeouts are rejected; two-worker/reclaim evidence and independent verification remain outstanding; DBQ-001, FILE-004 and RQR-001 in [FINDINGS.md](FINDINGS.md). |
+| AV-013 | IMPLEMENTED; REGRESSION PROOF OPEN | R36.3 binds ownership to the lock lease; a deterministic stale-owner interleaving test remains outstanding; QCO-001 in [FINDINGS.md](FINDINGS.md). |
+| AV-014 | OPEN | DBC-001 in [FINDINGS.md](FINDINGS.md). |
+| AV-015 | OPEN | DBC-002 in [FINDINGS.md](FINDINGS.md). |
+| AV-016 | OPEN | DBC-003 in [FINDINGS.md](FINDINGS.md). |
+| AV-017 | VERIFIED CLOSED | PR #328 and database matrix CI; DBC-004 in [FINDINGS.md](FINDINGS.md). |
+| AV-018 | OPEN | DBC-005 in [FINDINGS.md](FINDINGS.md). |
+| AV-019 | OPEN | SQL-001 in [FINDINGS.md](FINDINGS.md). |
 
 ## Veto register
 
@@ -28,7 +54,7 @@ A veto does not authorize an uncontrolled runtime/API/dependency change. Remedia
 
 ### AV-002 — P1: Distributed lock and rate-limiter mutual exclusion must be real
 
-**Affected findings:** CCH-004 (verified closed) and MCD-007 (VERIFIED CLOSED by provider removal under AD-023 in PR #343, merge `6f56591`; main CI run #45874555721 was green). AV-002 remains open as a target-architecture risk for stale holders, but does not block 0.3.0 under the owner's approved Option A release disposition; the limitation must appear in the release notes.
+**Affected findings:** CCH-004 (verified closed) and MCD-007 (VERIFIED CLOSED by provider removal under AD-023 in PR #343, merge `6f56591`; main CI run #45874555721 was green). AV-002 remains open for Redis failover and protected-resource fencing limitations; the 0.3.0 release disposition below is historical.
 
 **Why this is vetoed:** Memcached release performs GET-token, local compare, then unconditional DELETE. A lease can expire after the read and a new owner can acquire before the old owner's DELETE, allowing the stale owner to delete the new owner's lock. Separately, CacheRateLimiter uses a fixed 30-second lock TTL without renewal/fencing or a proven upper bound for its multi-await critical section. Both undermine the mutual-exclusion guarantee callers reasonably infer from ICacheLock.
 
@@ -36,11 +62,13 @@ A veto does not authorize an uncontrolled runtime/API/dependency change. Remedia
 
 **Required proof:** a deterministic stale-owner interleaving test (A acquires; A's lease expires; B acquires; A resumes; the protected resource rejects A's stale mutation; B remains valid); two-limiter-instance test that stalls the first operation beyond its lease and proves the limit is never exceeded; expiry, cancellation and backend-timeout tests.
 
-**Owner decision (2026-11-22); evidence and release-disposition update (2026-12-01):** AD-002 steps 1 through 4b are implemented by PRs #324, #330, #334, #338 and #341. On 2026-11-26 the owner approved AD-023 / PDR-026, removing the Memcached lock provider under PR #343; main CI run `45874555721` verified that removal. PRs #345 and #346 added R35 cleanup and lease-wait tests; PR #347 added focused mutation testing. Main CI run `46415126843` on commit `3107dfb751ede678dabefaf89153c02da1c98dd8` passed. Its `Lease mutation tests` job runs Stryker for both CacheLockLease and scheduler overlap/shutdown paths and uploads both reports, so targeted scheduler mutation testing is established. This automated job is not a fresh-session review. No fresh-session review by a different run is verified; R35.T06 remains open. On 2026-12-01 the owner approved AV-002 Option A for 0.3.0: it does not block the tag if the cooperative/non-fencing risk is highlighted in release notes. Step 5, resource-side fencing, is deferred post-0.3.0. AV-002 remains a target-architecture risk because lease-loss cancellation is cooperative and the protected resource does not enforce fencing.
+**Owner decision and implementation history:** AD-002 steps 1 through 4b and AD-023 were implemented by PRs #324, #330, #334, #338, #341 and #343. The 0.3.0 release disposition on 2026-12-01 was limited to that release and is historical. The 0.4.0 direct `ICacheLock` redesign was implemented by R36.3 PR #363; current main CI [run #48256044063](https://github.com/km-arc/Naravel/actions/runs/48256044063) passed. This does not close AV-002: Redis failover can regress fencing counters, resource-side token enforcement is required, and fencing does not remove all risks from cooperative lease-loss cancellation. See AD-002 and CCH-004 in the current status register.
 
 ### AV-003 — P2: Tag-version metadata needs a safe bounded lifecycle
 
 **Affected finding:** CCH-008.
+
+**Current status:** R36.2 PR #361 implements a finite tagged-value TTL cap, expiring random version tokens and options-reload behavior. Focused cap/reload tests and current main CI passed; the broader lifecycle/stress proof required by this veto remains open (CCH-008).
 
 **Why this is vetoed:** every distinct tag ever flushed leaves a no-TTL version key. High-cardinality tags make backing-store metadata grow monotonically in long-running installations. A blind TTL is unsafe: after a version key expires or is evicted, treating its version as zero can make an old unexpired tagged value reachable again.
 
@@ -52,6 +80,8 @@ A veto does not authorize an uncontrolled runtime/API/dependency change. Remedia
 
 **Affected findings:** RED-002, MCD-009.
 
+**Current status:** R36.1 PR #359 uses async Redis acquisition. Memcached counter operations are unsupported and fail explicitly, so they no longer perform synchronous network I/O; current main CI passed. RED-002 and MCD-009 are closed, while AD-005 in [OWNER-DECISIONS.md](OWNER-DECISIONS.md) records the Memcached counter scope decision.
+
 **Why this is vetoed:** first Redis use invokes synchronous ConnectionMultiplexer.Connect; Memcached counters wrap synchronous socket operations in Task.Run. The latter occupies shared ThreadPool workers while waiting on network I/O; moving blocking I/O to a worker is not an asynchronous implementation. Under cold-start concurrency or slow backend conditions this can increase worker pressure and tail latency.
 
 **Required target design:** create/pre-warm Redis connections through an async initialization path before synchronous Cache/Queue consumers use them; synchronous access may return only an already initialized connection. Provide genuinely asynchronous Memcached counter operations through a supported client/API or maintained adapter. Do not hide synchronous I/O behind Task.Run.
@@ -61,6 +91,8 @@ A veto does not authorize an uncontrolled runtime/API/dependency change. Remedia
 ### AV-005 — P2: Named Memcached stores need independently scalable server pools
 
 **Affected finding:** MCD-008.
+
+**Current status:** R36.2 PR #361 registers one client per normalized topology. Same-topology sharing and different-pool isolation tests passed in current main CI; MCD-008 is verified closed.
 
 **Why this is vetoed:** current registration rejects any named Memcached stores whose normalized server lists differ and registers one global Enyim client. Named stores therefore cannot isolate workloads, capacity, regions or failure domains across clusters.
 
@@ -84,6 +116,8 @@ A veto does not authorize an uncontrolled runtime/API/dependency change. Remedia
 
 **Affected finding:** CCH-007.
 
+**Current status:** R36.2 PR #361 adds bounded Cache/Lock telemetry and maps unregistered limiter names to a constant tag. The 1,000-name cardinality regression test and current main CI passed; CCH-007 is verified closed.
+
 **Why this is vetoed:** the Naravel.Cache meter currently instruments the rate limiter but not the store and lock contracts. Operators cannot compare Memory, Redis, Memcached and custom providers through one consistent surface or detect latency, miss-rate and failure changes at the abstraction boundary.
 
 **Required target design:** bounded metrics and activities for cache hit/miss, write/remove, operation latency/failure, and lock acquisition/contended/failure. Never emit keys, values, subject identifiers, tokens, credentials or connection strings; avoid unbounded tag dimensions.
@@ -96,6 +130,8 @@ A veto does not authorize an uncontrolled runtime/API/dependency change. Remedia
 
 **Affected finding:** MCD-010.
 
+**Current status:** positive TTLs are rounded up to at least one second, and 1/500/999 ms regression cases passed in current main CI. The required real-server expiry-boundary evidence remains open; see MCD-010.
+
 **Why this is vetoed:** EnyimMemcachedCore 3.5.2 converts a positive TimeSpan to integer seconds by truncation for relative expirations up to 30 days. A positive duration below one second becomes zero; Memcached interprets zero as no expiry. A short-lived key or rate-limit bucket can therefore become permanent.
 
 **Required target design:** round a positive TTL up to the provider's minimum representable expiration or reject unsupported durations explicitly. Never silently map a positive TTL to no-expiry.
@@ -106,9 +142,11 @@ A veto does not authorize an uncontrolled runtime/API/dependency change. Remedia
 
 **Affected findings:** QUE-001, RQR-004.
 
+**Current status:** R36.4 persists batch/member dispatch state, exposes partial-dispatch recovery and reconciles stale members. PR #368 and current main CI passed; QUE-001 and RQR-004 are verified closed. Atomic publication across arbitrary brokers is not claimed.
+
 **Why this is vetoed:** `IJobDispatcher.BatchAsync` registers the entire planned job count before publishing messages one by one. A failure after one or more successful publishes leaves a batch whose un-published members can never reach a terminal state; the API throws before returning the batch identity. Persistent batch state can remain pending indefinitely, without an observable recovery handle.
 
-**Required target design:** a partial batch dispatch must be explicit, discoverable and recoverable. Every planned member must have a durable state (pending publication, published, completed, failed, or deliberately cancelled), and a failure must not strand an unreachable batch. Do not assume heterogeneous queue connections and brokers share one transaction. The owner decided the contract in AD-009; it is not implemented, and the exact public API shape still needs owner approval.
+**Required target design (implemented):** a partial batch dispatch must be explicit, discoverable and recoverable. Every planned member has durable dispatch state, and a failure does not strand an unreachable batch. Heterogeneous queue connections and brokers do not share an assumed transaction. The owner-approved contract is recorded in AD-009; see the current-status register above for the verification state.
 
 **Required proof:** inject failure on the Nth publish, during message construction and during cancellation; prove the batch identity and every member's final/recoverable state remain observable after repository recreation, without silently losing already-published jobs.
 
@@ -156,30 +194,31 @@ The PDRs retain their original approval text as historical context and append th
 
 ## Verification status
 
-- Runtime code changes: none.
-- Test changes or tests run: none.
-- Build/CI: NOT RUN.
-- Vetoes cleared: none by this audit commit. Follow-up of 2026-11-16: the traversal and aliasing part of AV-011 was fixed by PR #293 (see its section), and AV-006 was superseded by D-84. Follow-up of 2026-11-17: the Redis and scope parts of AV-001 were fixed by PR #298 and PR #299 (see its section); the raw Memcached store flush (MCD-006) was fixed on 2026-11-18 by PR #305. Follow-up of 2026-11-19: the residual device-name case of AV-011 (FILE-007) was fixed by PR #308, and its letter-case case was accepted by the owner (D-96). Follow-up of 2026-11-20: AV-012 was fixed for the File driver by PR #311 and for the Database and Redis drivers by PR #313, with owner decision AD-017.
-- Next gate: obtain owner decisions AD-001 through AD-022, then create a prioritized remediation stage for AV-001 and AV-002 first (AV-011 and AV-001 are fixed) and schedule AV-003 through AV-005, AV-007 through AV-010 and AV-013 through AV-019 (AV-006 is superseded, and AV-012 is fixed). Do not mark the architecture accepted for production until the required verification evidence is present.
+- This reconciliation changes documentation only; it does not modify runtime code or tests.
+- Baseline validation: current main CI run [#48256044063](https://github.com/km-arc/Naravel/actions/runs/48256044063) passed.
+- Current closures and remaining proof are listed in the current status register above and [FINDINGS.md](FINDINGS.md). Older follow-up notes in the original review are retained as history.
+- Next gate: complete the proof gaps and unresolved work in the current-status register. R36 and owner decisions AD-001 through AD-023 are complete; completion of those stages does not itself close every veto.
 
 
-## Owner decisions pending — not architecture vetoes
+## Owner decisions and contract observations
 
-The following items are source-confirmed observations or contract ambiguities. They are deliberately **not** represented as vetoes until the owner chooses the intended public contract. See [OWNER-DECISIONS.md](OWNER-DECISIONS.md).
+The following item is a resolved owner decision, not an open veto. Other decisions and their implementation status are in [OWNER-DECISIONS.md](OWNER-DECISIONS.md).
 
-- **AD-001 / MCD-011 — explicit zero TTL:** Memcached currently maps an explicit `TimeSpan.Zero` to the same Enyim expiration value as `null` (no expiry), while `CacheFake` rejects explicit zero. The `ICacheStore.SetAsync` contract does not currently define zero-TTL semantics clearly enough to declare one provider behavior incorrect. Owner decision required. Update of 2026-11-21: the owner chose option A (an explicit zero or negative TTL means already expired and removes the key) and PR #319 implemented it; no veto was involved.
-- Other API and lifecycle decisions that affect remediation sequencing are listed in the owner decision register. No answer is inferred from historical PDR wording.
+- **AD-001 / MCD-011 — explicit zero TTL:** the owner chose option A on 2026-11-21: zero or negative TTL means already expired and removes the key, while `null` means no expiry. PR #319 implemented the decision; MCD-011 is verified closed in [FINDINGS.md](FINDINGS.md).
+- Other owner decisions that affect remaining proof are recorded in [OWNER-DECISIONS.md](OWNER-DECISIONS.md); historical PDR wording is not treated as a current decision.
 
 
 ### AV-013 — P2: Unique-job owner metadata must be fenced with the lock lease
 
 **Affected finding:** QCO-001.
 
-**Release disposition (2026-12-01):** the owner deferred AD-021 remediation until after 0.3.0. QCO-001 remains DECIDED, NOT IMPLEMENTED and does not block that tag; the release notes must disclose that an owner-metadata race can strand a unique-job key until TTL expiry. This does not close AV-013 or select a technical remedy.
+**Historical release disposition (2026-12-01):** remediation was deferred for 0.3.0; this is superseded by the 0.4.0 implementation below.
+
+**Current status:** R36.3 PR #363 removes the separate owner key and binds ownership to the lock lease. Main CI [run #48256044063](https://github.com/km-arc/Naravel/actions/runs/48256044063) passed, but no deterministic stale-owner interleaving regression test is recorded. Keep AV-013 open pending that proof.
 
 **Why this is vetoed:** `CacheUniqueJobGate` stores message ownership separately from the Cache lock. The release path validates an owner record, releases the token-owned lock, then unconditionally removes the owner key. A newer dispatch can acquire the released lock and write its owner record before that remove runs; the stale releaser then deletes the newer record. A delayed owner write can also overwrite a newer lease's metadata after the earlier lock expires. Token-fencing the lock does not fence the separate metadata mutation.
 
-**Required target design:** atomically bind the message owner to the lock lease, or use a backend-guaranteed compare-and-set/delete operation that checks both the current owner and token. A stale owner must never overwrite or remove metadata belonging to a newer lease. Preserve the optional Queue/Cache package boundary and make unsupported backends fail explicitly rather than silently weakening the guarantee. The exact abstraction is owner decision AD-021.
+**Required target design (implemented):** atomically bind the message owner to the lock lease so a stale owner cannot overwrite or remove metadata belonging to a newer lease. Preserve the optional Queue/Cache package boundary and fail explicitly where the backend cannot support the guarantee. The implementation is specified by owner decision AD-021; its deterministic regression proof remains outstanding.
 
 
 
@@ -237,4 +276,4 @@ The following items are source-confirmed observations or contract ambiguities. T
 
 ## Scope note — remaining package reviews (2026-11-09)
 
-The reports for packages 11, 12 and 23–36 were completed after this veto register's original twenty-package scope. Their findings are tracked in `FINDINGS.md` and their package reports. They are not silently added as architecture vetoes: a new veto requires a separate principal-architect disposition and, where appropriate, an owner decision. Existing AV-001 through AV-019 remain unchanged and open until their stated proof requirements are met, except AV-006, which the owner decision of 2026-11-10 superseded.
+The reports for packages 11, 12 and 23–36 were completed after this veto register's original twenty-package scope. Their findings are tracked in `FINDINGS.md` and their package reports. They are not silently added as architecture vetoes: a new veto requires a separate principal-architect disposition and, where appropriate, an owner decision. Current status for AV-001 through AV-019 is in the register above; it supersedes the initial 2026-11-09 scope note.
