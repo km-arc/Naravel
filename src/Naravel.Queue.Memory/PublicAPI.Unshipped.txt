@@ -1,1 +1,4 @@
 #nullable enable
+Naravel.Queue.Memory.MemoryQueueDriver.MemoryQueueDriver(string! connectionName, System.TimeSpan visibilityTimeout, System.TimeProvider? timeProvider = null) -> void
+Naravel.Queue.Memory.MemoryQueueDriver.VisibilityTimeout.get -> System.TimeSpan?
+Naravel.Queue.Memory.MemoryQueueDriver.TryReleaseAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.TimeSpan delay, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!

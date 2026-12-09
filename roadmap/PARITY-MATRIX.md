@@ -4,6 +4,14 @@ This is a stage-scoped map, not a commitment to reproduce PHP APIs mechanically.
 it is sufficient; each stage's PDR makes the feature-by-feature adoption decision. Member-level inventories should be
 checked against the referenced Laravel 13 API page when implementing, not duplicated here.
 
+## R37 — Lease, fencing and reservation hardening
+
+- Laravel surface: atomic lock leases, stale-worker terminal operations and queue reclaim.
+- Naravel: `FencingGuarantee`, owner-checked lock scripts, fake-clock lease lifecycle, reservation tokens, reclaimable queue state and explicit Memcached/broker capabilities.
+- Value: stale owners are no-ops and Redis fencing limitations are explicit; resource-side enforcement remains required.
+- Native baseline: .NET `TimeProvider`, async cancellation and database/Lua/file atomic primitives; RabbitMQ/Kafka own redelivery.
+- API reference: stage-specific audit AV-002/AV-020 through AV-024; no additional Laravel API is claimed.
+
 ## R00 — Queue correctness and project verification
 
 - Laravel surface: `Illuminate\Contracts\Queue\ShouldQueue`, `Illuminate\Bus\PendingChain`, chain continuation and job

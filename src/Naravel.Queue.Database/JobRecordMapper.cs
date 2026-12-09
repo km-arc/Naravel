@@ -18,6 +18,7 @@ internal static class JobRecordMapper
         CreatedAt = m.CreatedAt,
         AvailableAt = m.AvailableAt,
         ReservedAt = m.ReservedAt,
+        ReservationExpiresAtTicks = null,
         ReservationId = m.ReservationId,
         UniqueOwnerToken = m.UniqueOwnerToken,
         Error = m.Error,

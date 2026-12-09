@@ -36,8 +36,11 @@ public sealed class MemoryLock : ICacheLock
     /// <summary>Always <see langword="false"/>: the lock lives in this process only.</summary>
     public bool IsShared => false;
 
-    /// <summary>Always <see langword="true"/> because this provider issues per-name increasing fencing tokens.</summary>
-    public bool SupportsFencing => true;
+    /// <summary>Tokens are monotonic while this process and its counter state remain alive.</summary>
+    public FencingGuarantee FencingGuarantee => FencingGuarantee.MonotonicWithinProcess;
+
+    /// <inheritdoc />
+    public bool SupportsFencing => FencingGuarantee != FencingGuarantee.None;
 
     /// <summary>Number of lock states kept for names that start with <paramref name="prefix"/> (tests).</summary>
     internal static int TrackedCount(string prefix)

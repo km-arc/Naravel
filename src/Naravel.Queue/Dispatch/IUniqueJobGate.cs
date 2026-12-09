@@ -15,4 +15,12 @@ public interface IUniqueJobGate
 
     /// <summary>Releases <paramref name="key"/> only if <paramref name="ownerToken"/> still holds it; a stale owner is a no-op.</summary>
     Task ReleaseAsync(string key, string ownerToken, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Releases the key only when the owner still holds it and reports whether the release took effect.
+    /// Custom gates that do not implement this optional confirmation fail explicitly.
+    /// </summary>
+    Task<bool> TryReleaseAsync(string key, string ownerToken, CancellationToken cancellationToken)
+        => Task.FromException<bool>(new NotSupportedException(
+            "This unique-job gate does not report whether an owner-checked release succeeded."));
 }

@@ -81,18 +81,22 @@ public class DatabaseQueueDriver<[DynamicallyAccessedMembers(DynamicallyAccessed
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var now = _timeProvider.GetUtcNow();
 
-        // Jobs reserved by a worker that most likely crashed become available again after the visibility timeout.
-        var staleBefore = now - _visibilityTimeout;
+        // Expiry is stored and compared as UTC ticks so SQLite performs a numeric comparison.
+        var nowTicks = now.UtcTicks;
         await db.Set<JobRecord>()
-            .Where(j => j.Queue == queue && j.FailedAt == null && j.ReservedAt != null && j.ReservedAt < staleBefore)
+            .Where(j => j.Queue == queue && j.FailedAt == null
+                && ((j.ReservationExpiresAtTicks != null && j.ReservationExpiresAtTicks <= nowTicks)
+                    || (j.ReservationExpiresAtTicks == null && j.ReservedAt != null)))
             .ExecuteUpdateAsync(s => s
                 .SetProperty(j => j.ReservedAt, (DateTimeOffset?)null)
+                .SetProperty(j => j.ReservationExpiresAtTicks, (long?)null)
                 .SetProperty(j => j.ReservationId, (string?)null)
                 .SetProperty(j => j.Attempts, j => j.Attempts + 1), cancellationToken);
 
         // Grab a batch of candidates in priority/availability order, then try to claim them one by one.
         var candidates = await db.Set<JobRecord>()
-            .Where(j => j.Queue == queue && j.ReservedAt == null && j.FailedAt == null && j.AvailableAt <= now)
+            .Where(j => j.Queue == queue && j.ReservedAt == null && j.ReservationId == null
+                && j.ReservationExpiresAtTicks == null && j.FailedAt == null && j.AvailableAt <= now)
             .OrderByDescending(j => j.Priority)
             .ThenBy(j => j.AvailableAt)
             .Take(20)
@@ -101,16 +105,20 @@ public class DatabaseQueueDriver<[DynamicallyAccessedMembers(DynamicallyAccessed
         foreach (var candidate in candidates)
         {
             var reservationId = Guid.NewGuid().ToString("N");
+            var expiresAtTicks = (now + _visibilityTimeout).UtcTicks;
             var affected = await db.Set<JobRecord>()
-                .Where(j => j.Id == candidate.Id && j.ReservedAt == null)
+                .Where(j => j.Id == candidate.Id && j.ReservedAt == null
+                    && j.ReservationId == null && j.ReservationExpiresAtTicks == null)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(j => j.ReservedAt, now)
-                    .SetProperty(j => j.ReservationId, reservationId), cancellationToken);
+                    .SetProperty(j => j.ReservationId, reservationId)
+                    .SetProperty(j => j.ReservationExpiresAtTicks, expiresAtTicks), cancellationToken);
 
             if (affected == 1)
             {
                 candidate.ReservedAt = now;
                 candidate.ReservationId = reservationId;
+                candidate.ReservationExpiresAtTicks = expiresAtTicks;
                 return ToMessage(candidate);
             }
             // affected == 0 means another worker claimed it between our SELECT and UPDATE - try the next candidate.
@@ -132,16 +140,22 @@ public class DatabaseQueueDriver<[DynamicallyAccessedMembers(DynamicallyAccessed
 
     /// <inheritdoc />
     public async Task ReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken = default)
+        => await TryReleaseAsync(message, delay, cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<bool> TryReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken = default)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var availableAt = _timeProvider.GetUtcNow() + delay;
-        await Owned(db, message)
+        var rows = await Owned(db, message)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(j => j.ReservedAt, (DateTimeOffset?)null)
+                .SetProperty(j => j.ReservationExpiresAtTicks, (long?)null)
                 .SetProperty(j => j.ReservationId, (string?)null)
                 .SetProperty(j => j.AvailableAt, availableAt)
                 .SetProperty(j => j.Attempts, message.Attempts)
                 .SetProperty(j => j.Error, message.Error), cancellationToken);
+        return rows > 0;
     }
 
     /// <inheritdoc />
@@ -155,22 +169,27 @@ public class DatabaseQueueDriver<[DynamicallyAccessedMembers(DynamicallyAccessed
         var rows = await Owned(db, message)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(j => j.FailedAt, _timeProvider.GetUtcNow())
+                .SetProperty(j => j.ReservationExpiresAtTicks, (long?)null)
                 .SetProperty(j => j.ReservationId, (string?)null)
                 .SetProperty(j => j.Attempts, message.Attempts)
                 .SetProperty(j => j.Error, message.Error), cancellationToken);
         return rows > 0;
     }
 
-    // Fencing: a message that carries a ReservationId only affects the row while that reservation is still current.
-    // After the visibility timeout reclaimed the row (token cleared) or another worker re-reserved it (new token), a
-    // late Ack/Release/Fail from the original worker matches zero rows instead of deleting or re-queuing the new copy.
-    // Messages without a token (envelopes created before this field existed) keep the previous unfenced behaviour.
-    private static IQueryable<JobRecord> Owned(TContext db, QueuedMessage message)
+    // The token and unexpired deadline are included in the terminal UPDATE/DELETE predicate, so a stale delivery has no effect.
+    private IQueryable<JobRecord> Owned(TContext db, QueuedMessage message)
     {
         var id = message.Id;
-        var query = db.Set<JobRecord>().Where(j => j.Id == id);
         var reservationId = message.ReservationId;
-        return reservationId is null ? query : query.Where(j => j.ReservationId == reservationId);
+        if (string.IsNullOrEmpty(reservationId))
+            return db.Set<JobRecord>().Where(_ => false);
+
+        var nowTicks = _timeProvider.GetUtcNow().UtcTicks;
+        return db.Set<JobRecord>().Where(j =>
+            j.Id == id
+            && j.ReservationId == reservationId
+            && j.ReservationExpiresAtTicks != null
+            && j.ReservationExpiresAtTicks > nowTicks);
     }
 
     /// <inheritdoc />

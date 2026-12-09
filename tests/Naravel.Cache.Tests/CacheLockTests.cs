@@ -30,6 +30,41 @@ public sealed class CacheLockTests
     }
 
     [Fact]
+    public async Task Memory_fencing_counter_does_not_reset_when_the_provider_is_recreated()
+    {
+        var time = new FakeTimeProvider();
+        var prefix = "persistent-counter-" + Guid.NewGuid().ToString("N");
+        var firstLock = new MemoryLock(prefix, time);
+        var first = (await firstLock.AcquireAsync("resource", TimeSpan.FromSeconds(5)))!;
+        await first.DisposeAsync();
+
+        var secondLock = new MemoryLock(prefix, time);
+        var second = (await secondLock.AcquireAsync("resource", TimeSpan.FromSeconds(5)))!;
+
+        second.FencingToken.Should().BeGreaterThan(first.FencingToken!.Value);
+        first.FencingGuarantee.Should().Be(FencingGuarantee.MonotonicWithinProcess);
+        second.FencingGuarantee.Should().Be(FencingGuarantee.MonotonicWithinProcess);
+        await second.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Same_owner_reacquire_after_expiry_uses_a_higher_fencing_token()
+    {
+        var time = new FakeTimeProvider();
+        var cacheLock = new MemoryLock("expired-same-owner-" + Guid.NewGuid().ToString("N"), time);
+        var original = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(2), "stable-owner"))!;
+        await original.StopRenewingWithoutReleaseAsync();
+
+        time.Advance(TimeSpan.FromSeconds(2));
+        var reacquired = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(5), "stable-owner"))!;
+
+        reacquired.OwnerToken.Should().Be(original.OwnerToken);
+        reacquired.FencingToken.Should().BeGreaterThan(original.FencingToken!.Value);
+        await original.DisposeAsync();
+        await reacquired.DisposeAsync();
+    }
+
+    [Fact]
     public async Task A_same_owner_reacquire_is_idempotent_and_a_different_owner_is_rejected()
     {
         var cacheLock = new MemoryLock("idempotent-" + Guid.NewGuid().ToString("N"));
@@ -78,6 +113,74 @@ public sealed class CacheLockTests
         resource.TryWrite(second.FencingToken!.Value).Should().BeTrue();
         resource.TryWrite(first.FencingToken.Value).Should().BeFalse();
         await second.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Cancellation_does_not_fence_an_already_started_write()
+    {
+        var time = new FakeTimeProvider();
+        var cacheLock = new MemoryLock("cancel-is-not-fencing-" + Guid.NewGuid().ToString("N"), time);
+        var resource = new FencedResource();
+        var stale = (await cacheLock.AcquireAsync("invoice", TimeSpan.FromSeconds(3), "owner-a"))!;
+        var writeStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowWrite = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var staleWrite = Task.Run(async () =>
+        {
+            writeStarted.TrySetResult();
+            await allowWrite.Task;
+            return resource.TryWrite(stale.FencingToken!.Value);
+        });
+        await writeStarted.Task;
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lostRegistration = stale.CancellationToken.Register(() => lost.TrySetResult());
+
+        (await cacheLock.ReleaseAsync("invoice", stale.OwnerToken)).Should().BeTrue();
+        time.Advance(TimeSpan.FromSeconds(1));
+        await lost.Task;
+        stale.CancellationToken.IsCancellationRequested.Should().BeTrue();
+        var current = (await cacheLock.AcquireAsync("invoice", TimeSpan.FromSeconds(3), "owner-b"))!;
+        resource.TryWrite(current.FencingToken!.Value).Should().BeTrue();
+
+        allowWrite.TrySetResult();
+        (await staleWrite).Should().BeFalse("the protected resource, not cancellation, rejects stale work");
+        await stale.DisposeAsync();
+        await current.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task One_hundred_contending_callbacks_never_overlap()
+    {
+        var cacheLock = new MemoryLock("contention-" + Guid.NewGuid().ToString("N"));
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = 100;
+        var active = 0;
+        var maximum = 0;
+
+        var attempts = Enumerable.Range(0, 100).Select(async _ =>
+        {
+            if (Interlocked.Decrement(ref waiting) == 0) ready.TrySetResult();
+            await start.Task;
+            return await cacheLock.TryRunAsync("hot", TimeSpan.FromMinutes(1), async _ =>
+            {
+                var nowActive = Interlocked.Increment(ref active);
+                Interlocked.Exchange(ref maximum, Math.Max(maximum, nowActive));
+                entered.TrySetResult();
+                await release.Task;
+                Interlocked.Decrement(ref active);
+            });
+        }).ToArray();
+
+        await ready.Task;
+        start.TrySetResult();
+        await entered.Task;
+        release.TrySetResult();
+        var outcomes = await Task.WhenAll(attempts);
+
+        outcomes.Count(result => result).Should().Be(1);
+        maximum.Should().Be(1);
     }
 
     [Fact]

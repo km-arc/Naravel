@@ -31,7 +31,13 @@ public interface ICacheLock
     /// <summary>Renews a lock only when <paramref name="ownerToken"/> still owns it.</summary>
     Task<bool> RenewAsync(string name, string ownerToken, TimeSpan ttl, CancellationToken cancellationToken = default);
 
-    /// <summary>Whether this provider issues monotonically increasing fencing tokens.</summary>
+    /// <summary>The strongest fencing guarantee this provider can make.</summary>
+    FencingGuarantee FencingGuarantee =>
+        SupportsFencing
+            ? global::Naravel.Cache.Abstractions.FencingGuarantee.MonotonicWithinProcess
+            : global::Naravel.Cache.Abstractions.FencingGuarantee.None;
+
+    /// <summary>Compatibility capability indicating whether this provider issues fencing tokens.</summary>
     bool SupportsFencing { get; }
 
     /// <summary>

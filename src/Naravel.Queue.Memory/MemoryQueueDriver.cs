@@ -22,14 +22,32 @@ public class MemoryQueueDriver : IQueueDriver
 
     private readonly string _connectionName;
     private readonly TimeProvider _timeProvider;
+    private readonly TimeSpan _visibilityTimeout;
+
+    /// <inheritdoc />
+    public TimeSpan? VisibilityTimeout => _visibilityTimeout;
 
     /// <summary>Creates an in-process driver bound to <paramref name="connectionName"/>; queue state is shared across instances in this process for the same store name.</summary>
     /// <param name="connectionName">The configured store name this driver serves.</param>
-    /// <param name="timeProvider">The clock used for delayed jobs and reservation timestamps.</param>
+    /// <param name="timeProvider">The clock used for delayed jobs and reservation expiry.</param>
     public MemoryQueueDriver(string connectionName, TimeProvider? timeProvider = null)
+        : this(connectionName, TimeSpan.FromMinutes(5), timeProvider)
     {
+    }
+
+    /// <summary>Creates an in-process driver with an explicit reservation visibility timeout.</summary>
+    /// <param name="connectionName">The configured store name this driver serves.</param>
+    /// <param name="visibilityTimeout">How long a reservation remains active; it must be greater than zero.</param>
+    /// <param name="timeProvider">The clock used for delayed jobs and reservation expiry.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="visibilityTimeout"/> is zero or negative.</exception>
+    public MemoryQueueDriver(string connectionName, TimeSpan visibilityTimeout, TimeProvider? timeProvider = null)
+    {
+        if (visibilityTimeout <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(
+                nameof(visibilityTimeout), visibilityTimeout, "The visibility timeout must be greater than zero.");
         _connectionName = connectionName;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _visibilityTimeout = visibilityTimeout;
     }
 
     private string Key(string queue) => $"{_connectionName}::{queue}";
@@ -55,7 +73,16 @@ public class MemoryQueueDriver : IQueueDriver
         var now = _timeProvider.GetUtcNow();
         lock (GetLock(queue))
         {
-            var candidate = GetQueue(queue)
+            var messages = GetQueue(queue);
+            foreach (var expired in messages.Where(message =>
+                         message.ReservedAt is { } reservedAt && reservedAt + _visibilityTimeout <= now))
+            {
+                expired.ReservedAt = null;
+                expired.ReservationId = null;
+                expired.Attempts++;
+            }
+
+            var candidate = messages
                 .Where(m => m.ReservedAt == null && m.AvailableAt <= now)
                 .OrderByDescending(m => m.Priority)
                 .ThenBy(m => m.AvailableAt)
@@ -81,7 +108,7 @@ public class MemoryQueueDriver : IQueueDriver
         {
             var queue = GetQueue(message.Queue);
             var existing = queue.FirstOrDefault(m => m.Id == message.Id);
-            if (existing is null || !OwnsReservation(existing, message)) return Task.FromResult(false);
+            if (existing is null || !OwnsReservation(existing, message, _timeProvider.GetUtcNow())) return Task.FromResult(false);
             queue.Remove(existing);
             return Task.FromResult(true);
         }
@@ -89,19 +116,23 @@ public class MemoryQueueDriver : IQueueDriver
 
     /// <inheritdoc />
     public Task ReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken = default)
+        => _ = TryReleaseAsync(message, delay, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<bool> TryReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (GetLock(message.Queue))
         {
             var existing = GetQueue(message.Queue).FirstOrDefault(m => m.Id == message.Id);
-            if (existing == null || !OwnsReservation(existing, message)) return Task.CompletedTask;
+            if (existing == null || !OwnsReservation(existing, message, _timeProvider.GetUtcNow())) return Task.FromResult(false);
             existing.Attempts = message.Attempts;
             existing.Error = message.Error;
             existing.ReservedAt = null;
             existing.ReservationId = null;
             existing.AvailableAt = _timeProvider.GetUtcNow() + delay;
         }
-        return Task.CompletedTask;
+        return Task.FromResult(true);
     }
 
     /// <inheritdoc />
@@ -116,15 +147,18 @@ public class MemoryQueueDriver : IQueueDriver
         {
             var queue = GetQueue(message.Queue);
             var existing = queue.FirstOrDefault(m => m.Id == message.Id);
-            if (existing is null || !OwnsReservation(existing, message)) return Task.FromResult(false);
+            if (existing is null || !OwnsReservation(existing, message, _timeProvider.GetUtcNow())) return Task.FromResult(false);
             queue.Remove(existing);
             Failed[message.Id] = QueueEnvelopeJson.Clone(message);
             return Task.FromResult(true);
         }
     }
 
-    private static bool OwnsReservation(QueuedMessage stored, QueuedMessage requested)
-        => requested.ReservationId is null || string.Equals(stored.ReservationId, requested.ReservationId, StringComparison.Ordinal);
+    private bool OwnsReservation(QueuedMessage stored, QueuedMessage requested, DateTimeOffset now)
+        => requested.ReservationId is { Length: > 0 }
+            && string.Equals(stored.ReservationId, requested.ReservationId, StringComparison.Ordinal)
+            && stored.ReservedAt is { } reservedAt
+            && reservedAt + _visibilityTimeout > now;
 
     /// <inheritdoc />
     public Task<QueueSizes> GetSizesAsync(string queue, CancellationToken cancellationToken = default)
@@ -157,5 +191,17 @@ public static class ServiceCollectionExtensions
     /// No settings are read beyond the store's own name (used to keep each store's state separate).
     /// </summary>
     public static IServiceCollection AddMemoryDriver(this IServiceCollection services, IConfiguration configuration, string sectionName = "NaravelQueue")
-        => services.AddQueueDriver(configuration, "memory", (provider, store) => new MemoryQueueDriver(store.Key, provider.GetRequiredService<TimeProvider>()), sectionName);
+        => services.AddQueueDriver(configuration, "memory", (provider, store) =>
+        {
+            var configured = store.GetOrDefault("VisibilityTimeoutSeconds", "300");
+            var visibilitySeconds = double.Parse(configured);
+            if (!(visibilitySeconds > 0))
+                throw new InvalidOperationException(
+                    $"The Memory queue store '{store.Key}' has VisibilityTimeoutSeconds '{configured}', which is not greater than zero. " +
+                    "Set it above the longest job; the default is 300.");
+            return new MemoryQueueDriver(
+                store.Key,
+                TimeSpan.FromSeconds(visibilitySeconds),
+                provider.GetRequiredService<TimeProvider>());
+        }, sectionName);
 }

@@ -1,1 +1,9 @@
 #nullable enable
+Naravel.Cache.Abstractions.FencingGuarantee
+Naravel.Cache.Abstractions.FencingGuarantee.MonotonicWithinProcess = 1 -> Naravel.Cache.Abstractions.FencingGuarantee
+Naravel.Cache.Abstractions.FencingGuarantee.MonotonicWhileCounterPersists = 2 -> Naravel.Cache.Abstractions.FencingGuarantee
+Naravel.Cache.Abstractions.FencingGuarantee.None = 0 -> Naravel.Cache.Abstractions.FencingGuarantee
+Naravel.Cache.Abstractions.ICacheLock.FencingGuarantee.get -> Naravel.Cache.Abstractions.FencingGuarantee
+Naravel.Cache.CacheLockLease.FencingGuarantee.get -> Naravel.Cache.Abstractions.FencingGuarantee
+Naravel.Cache.CacheLockLease.SupportsFencing.get -> bool
+Naravel.Cache.Locks.MemoryLock.FencingGuarantee.get -> Naravel.Cache.Abstractions.FencingGuarantee

@@ -48,6 +48,7 @@ public sealed class CacheLockLease : IAsyncDisposable
         _name = name;
         OwnerToken = ownerToken;
         FencingToken = fencingToken;
+        FencingGuarantee = cacheLock.FencingGuarantee;
         _ttl = ttl;
         _time = timeProvider;
         _origin = acquisitionTimestamp;
@@ -60,6 +61,12 @@ public sealed class CacheLockLease : IAsyncDisposable
 
     /// <summary>The fencing token issued by a fencing-capable provider; otherwise null.</summary>
     public long? FencingToken { get; }
+
+    /// <summary>The provider's guarantee for the monotonicity of <see cref="FencingToken"/>.</summary>
+    public FencingGuarantee FencingGuarantee { get; }
+
+    /// <summary>Compatibility capability true when this lease has a non-<see cref="FencingGuarantee.None"/> guarantee.</summary>
+    public bool SupportsFencing => FencingGuarantee != FencingGuarantee.None;
 
     /// <summary>A cooperative token cancelled when renewal fails or ownership is lost.</summary>
     public CancellationToken CancellationToken => _lostSource.Token;

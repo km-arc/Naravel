@@ -473,16 +473,20 @@ clear the stored token when an expired reservation is reclaimed. Legacy envelope
 driver-specific legacy behavior. Delivery remains at-least-once.
 
 Unique jobs also carry an opaque `UniqueOwnerToken` in the same envelope. It is generated once at dispatch and
-preserved through retries; `ReservationId` changes on each delivery. Upgrading the **Database** driver requires both
-nullable columns, `ReservationId varchar(64)` and `UniqueOwnerToken varchar(64)`, on the jobs table. Apply an EF
-migration (for the default table, run each statement separately):
+preserved through retries; `ReservationId` changes on each delivery. Upgrading the **Database** driver requires
+`ReservationId`, `UniqueOwnerToken` and `ReservationExpiresAtTicks` on the jobs table. Apply an EF migration (for the
+default table, run each statement separately):
 
 ```sql
 ALTER TABLE QueueJobs ADD ReservationId varchar(64) NULL;
 ALTER TABLE QueueJobs ADD UniqueOwnerToken varchar(64) NULL;
+ALTER TABLE QueueJobs ADD ReservationExpiresAtTicks bigint NULL;
 ```
 
 Apply the migration **before** deploying the new package, otherwise queue operations fail with an unknown-column error.
+Existing reserved rows without an expiry (including rows without a reservation token) are treated as stale and reclaimed
+on the first poll after upgrade; they may therefore be delivered again. For SQLite, use `INTEGER` instead of `bigint`
+for `ReservationExpiresAtTicks`.
 Fencing does not make a long job safe: it still runs twice if it exceeds the visibility timeout, so keep
 `VisibilityTimeoutSeconds` above your longest job.
 

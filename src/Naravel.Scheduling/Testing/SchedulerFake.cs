@@ -97,6 +97,7 @@ public sealed class SchedulerFake
         public bool IsShared => true;
 
         public bool SupportsFencing => _inner.SupportsFencing;
+        public FencingGuarantee FencingGuarantee => _inner.FencingGuarantee;
 
         public Task<Naravel.Cache.CacheLockLease?> AcquireAsync(
             string name,

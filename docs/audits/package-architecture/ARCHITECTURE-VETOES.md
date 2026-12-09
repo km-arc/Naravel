@@ -8,7 +8,7 @@ Scope: the twenty reviewed packages Naravel.Foundation, Naravel.Cache, Naravel.R
 
 This is a principal-architect decision, not a suggestion list. Some of the designs below were explicitly approved in earlier PDRs and documented as intentional limitations. That historical approval explains the implementation; it does not make the trade-off safe or acceptable as the target architecture for a reliable, isolated and scalable platform.
 
-**Current disposition:** Database statuses below are revalidated against `main` at `0a88c401c9dbe4ef453ea620fc13633670d288f7`; the older release-specific discussions later in this file are historical unless restated in the current-status register. AV-001, AV-004, AV-005, AV-007, AV-009, AV-014, AV-015, AV-016, AV-017 and AV-018 are VERIFIED CLOSED. AV-006 is superseded by D-84. AV-002, AV-010 and AV-019 remain open. AV-003, AV-008, AV-012 and AV-013 have implementation evidence but retain architecture-level proof gaps. AV-011's traversal and reserved-name cases are fixed; the owner accepted the case-folding limitation in D-96, so the veto is not fully closed.
+**Current disposition:** Database statuses below are revalidated against `main` at `0a88c401c9dbe4ef453ea620fc13633670d288f7`; the older release-specific discussions later in this file are historical unless restated in the current-status register. AV-001, AV-004, AV-005, AV-007, AV-009, AV-013 through AV-018 are VERIFIED CLOSED. AV-006 is superseded by D-84. AV-002, AV-010 and AV-019 remain open. AV-003, AV-008 and AV-012 have implementation evidence but retain architecture-level proof gaps. AV-011's traversal and reserved-name cases are fixed; the owner accepted the case-folding limitation in D-96, so the veto is not fully closed.
 
 A veto does not authorize an uncontrolled runtime/API/dependency change. Remediation must be a separate, scoped task with an updated PDR where required. An old PDR approval alone is not a valid reason to move a veto to ACCEPTED RISK.
 
@@ -30,13 +30,18 @@ This register is authoritative for current veto status; older "Why this is vetoe
 | AV-010 | OPEN | Memory queue dictionaries and File queue gates remain process-lifetime state; MEM-001 and FILE-002 in [FINDINGS.md](FINDINGS.md). |
 | AV-011 | PARTIALLY RESOLVED | Traversal and reserved names are rejected; case-only aliases remain accepted risk D-96; FILE-001 and FILE-007 in [FINDINGS.md](FINDINGS.md). |
 | AV-012 | IMPLEMENTED; MULTI-WORKER PROOF OPEN | Invalid timeouts are rejected; two-worker/reclaim evidence and independent verification remain outstanding; DBQ-001, FILE-004 and RQR-001 in [FINDINGS.md](FINDINGS.md). |
-| AV-013 | IMPLEMENTED; REGRESSION PROOF OPEN | R36.3 binds ownership to the lock lease; a deterministic stale-owner interleaving test remains outstanding; QCO-001 in [FINDINGS.md](FINDINGS.md). |
+| AV-013 | VERIFIED CLOSED | R36.3 binds ownership to the lock lease; R37 adds deterministic stale-owner and barrier-held-release interleaving tests; QCO-001 in [FINDINGS.md](FINDINGS.md). |
 | AV-014 | VERIFIED CLOSED | `JsonText(null)` plus four-dialect compile assertions and SQLite execution regression; DBC-001 in [FINDINGS.md](FINDINGS.md), main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654). |
 | AV-015 | VERIFIED CLOSED | Final expanded binding-count guard and all-dialect boundary regression; DBC-002 in [FINDINGS.md](FINDINGS.md), main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654). |
 | AV-016 | VERIFIED CLOSED | Direct raw SQL rejects reserved `@pN` markers; DBC-003 in [FINDINGS.md](FINDINGS.md), main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654). |
 | AV-017 | VERIFIED CLOSED | PR #328 and database matrix CI; DBC-004 in [FINDINGS.md](FINDINGS.md). |
 | AV-018 | VERIFIED CLOSED | Fault-injection disposal tests prove the owned connection lease is attempted once and both errors are retained; DBC-005 in [FINDINGS.md](FINDINGS.md), main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654). |
 | AV-019 | OPEN | SQL-001 in [FINDINGS.md](FINDINGS.md). |
+| AV-020 | IMPLEMENTED; STRESS PROOF OPEN | Deterministic lease lifecycle/fake-clock tests cover renewal, loss and disposal; independent 20-run contention proof remains. |
+| AV-021 | IMPLEMENTED; MULTI-WORKER PROOF OPEN | Reservation-aware terminal operations and fake-clock reclaim are implemented for Memory/File/Database/Redis; broker and live two-worker proof remains provider-gated. |
+| AV-022 | IMPLEMENTED | Memory locks/leases and reclaim-sensitive queue paths use injected `TimeProvider`; SQLite lease expiry uses UTC ticks. |
+| AV-023 | VERIFIED CLOSED | Memcached locks, fencing, unique-job locks and queue reservation use throw explicitly; no safe fallback or cache-only queue path remains. |
+| AV-024 | NOT APPLICABLE | RabbitMQ and Kafka own redelivery/acknowledgement; Naravel does not reclaim broker delivery state. |
 
 ## Veto register
 
@@ -69,6 +74,7 @@ This register is authoritative for current veto status; older "Why this is vetoe
 **Affected finding:** CCH-008.
 
 **Current status:** R36.2 PR #361 implements a finite tagged-value TTL cap, expiring random version tokens and options-reload behavior. Focused cap/reload tests and current main CI passed; the broader lifecycle/stress proof required by this veto remains open (CCH-008).
+**2026-12-09 evidence:** `TaggedCacheStoreTests.Tagged_writes_use_the_cap_and_reject_a_larger_ttl`, `Tag_versions_are_random_and_read_current_live_options`, `Tag_reads_and_writes_use_a_stable_initial_version_until_flushed`, and `Flushing_a_tag_invalidates_entries_with_that_tag_only` verify bounded write TTL, random generation and invalidation. They do not constitute the veto's required high-cardinality lifecycle/stress proof, so status remains proof-open.
 
 **Why this is vetoed:** every distinct tag ever flushed leaves a no-TTL version key. High-cardinality tags make backing-store metadata grow monotonically in long-running installations. A blind TTL is unsafe: after a version key expires or is evicted, treating its version as zero can make an old unexpired tagged value reachable again.
 
@@ -177,6 +183,7 @@ This register is authoritative for current veto status; older "Why this is vetoe
 **Affected findings:** DBQ-001, FILE-004, RQR-001 (and any other reclaim-capable driver that accepts a non-positive timeout).
 
 **Status: FIXED on 2026-11-20; the veto is not superseded.** The File driver was fixed by PR #311 (merge `191f32e`) and the Database and Redis drivers by PR #313 (merge `b491ccc`): each driver's constructor throws `ArgumentOutOfRangeException` for a timeout of zero or less, and its registration throws `InvalidOperationException`, naming the store and the setting, when the store is first resolved; the Redis registration checks before it opens a connection (FILE-004, DBQ-001, RQR-001). Owner decision AD-017 was confirmed by the owner on 2026-11-20 as the option "a strictly positive timeout only". `FileDriverVisibilityTimeoutTests`, `DatabaseVisibilityTimeoutTests` and `RedisVisibilityTimeoutTests` cover the refusals. For PR #311, CI [run 44728779249](https://github.com/km-arc/Naravel/actions/runs/44728779249) on the PR branch and [run 44729742023](https://github.com/km-arc/Naravel/actions/runs/44729742023) on `main` are green; for PR #313, CI [run 44731949132](https://github.com/km-arc/Naravel/actions/runs/44731949132) on the PR branch (head `1c1c461`) is green on Windows, macOS and Ubuntu, and CI [run 44733452713](https://github.com/km-arc/Naravel/actions/runs/44733452713) on `main` at the merge (`b491ccc`) is green too. No other queue driver in `src/` takes a visibility timeout (checked by searching the source). The "Required proof" below is only partly met: no two-worker test exists for any of the three drivers; the nearest is `A_message_reserved_by_a_crashed_worker_is_reclaimed_after_the_visibility_timeout` for the File driver, which pops a second time on the same driver within a short timeout. The independent review and the mutation testing that `AGENTS.md` asks for on reservation timing were NOT RUN. The text below is the original veto, kept as history.
+**2026-12-09 evidence:** `DatabaseVisibilityTimeoutTests`, `RedisVisibilityTimeoutTests`, `MemoryQueueTimeProviderTests.Memory_registration_rejects_a_non_positive_visibility_timeout` and the File timeout tests cover constructor/configuration rejection. The existing reclaim tests cover stale delivery, but the remaining required independent two-worker/live evidence is not changed by this evidence.
 
 **Why this is vetoed:** Database, File and Redis drivers expose a visibility timeout that controls when an in-flight reservation can be reclaimed, but their public constructors currently accept zero/negative values without rejecting them. In Database, `staleBefore = now - visibilityTimeout`; in File, elapsed time is compared directly with the timeout; Redis similarly computes the reservation deadline from the configured value. A zero/negative setting therefore makes a live reservation immediately eligible for reclaim, allowing two workers to execute the same message concurrently.
 
@@ -214,7 +221,7 @@ The following item is a resolved owner decision, not an open veto. Other decisio
 
 **Historical release disposition (2026-12-01):** remediation was deferred for 0.3.0; this is superseded by the 0.4.0 implementation below.
 
-**Current status:** R36.3 PR #363 removes the separate owner key and binds ownership to the lock lease. Main CI [run #48256044063](https://github.com/km-arc/Naravel/actions/runs/48256044063) passed, but no deterministic stale-owner interleaving regression test is recorded. Keep AV-013 open pending that proof.
+**Current status: VERIFIED CLOSED.** R36.3 PR #363 removes the separate owner key and binds ownership to the lock lease. R37 adds `UniqueJobTests.Stale_unique_owner_release_or_modify_cannot_change_a_new_owner` and `UniqueJobTests.Barrier_held_stale_release_finishes_after_a_new_owner_acquires`; both run against a fake clock/barrier and prove stale release/modification cannot change the new owner. Main CI [run #48256044063](https://github.com/km-arc/Naravel/actions/runs/48256044063) and the R37 local suites pass. A Redis live variant remains env-gated.
 
 **Why this is vetoed:** `CacheUniqueJobGate` stores message ownership separately from the Cache lock. The release path validates an owner record, releases the token-owned lock, then unconditionally removes the owner key. A newer dispatch can acquire the released lock and write its owner record before that remove runs; the stale releaser then deletes the newer record. A delayed owner write can also overwrite a newer lease's metadata after the earlier lock expires. Token-fencing the lock does not fence the separate metadata mutation.
 
@@ -280,6 +287,44 @@ The following item is a resolved owner decision, not an open veto. Other decisio
 **Why this is vetoed:** the driver documents support for both `:memory:` and `Mode=Memory`, but only the literal `:memory:` form is rewritten to a unique shared-cache data source. A named `Mode=Memory` source with the default private cache gives each operation a separate database; a shared-cache name reused by two Naravel connection definitions can also violate the documented isolation boundary.
 
 **Required target design:** normalize every memory-mode definition to a unique internal named data source and shared cache for the keeper and operation connections, or explicitly reject unsupported configurations. Tests must prove persistence across leases and isolation across connection names.
+
+### AV-020 — P2: Lock lease lifecycle must be deterministic and leak-free
+
+**Status: IMPLEMENTED; independent stress proof remains.**
+
+**Affected requirement:** renewed leases, lease-loss cancellation, disposal races, retry cleanup and high-contention callbacks.
+
+**Required proof:** fake-clock/barrier tests cover renewal, loss, disposal and renewal/release failure cleanup. Repeat contention and interleaving tests 20 times and run independent review before changing status.
+
+### AV-021 — P2: Queue reservations and reclaim must be token-atomic across reclaim-capable drivers
+
+**Status: IMPLEMENTED; live and two-worker proof remain provider-gated.**
+
+**Affected requirement:** two-worker reserve/reclaim, stale terminal operations, single reclaim and attempt-count increment.
+
+**Required proof:** deterministic Memory/File/Database tests plus Redis live tests; tests must show exactly one winner and a stale worker cannot change the new holder. Redis and broker live provider suites remain env-gated.
+
+### AV-022 — P2: Queue and lock lifecycle timing must use an injected clock
+
+**Status: IMPLEMENTED.**
+
+**Affected requirement:** Memory lock, lease renewal, blocking retry delay, queue reclaim and SQLite expiry.
+
+**Implementation:** `TimeProvider` is injected into Memory locks/leases and reclaim-sensitive queue paths. SQLite stores and compares reservation expiry as UTC ticks in `ReservationExpiresAtTicks`.
+
+### AV-023 — P2: Memcached must expose no lock, fencing or unique-job capability
+
+**Status: VERIFIED CLOSED.**
+
+**Affected requirement:** Memcached lock/fencing/unique-job/queue reservation removal.
+
+**Implementation:** Memcached lock operations throw `NotSupportedException` with explicit messages; fencing reports `None`; queue coordination cannot fall back to an unfenced lock.
+
+### AV-024 — P2: Broker-owned redelivery is not Naravel reclaim
+
+**Status: NOT APPLICABLE.**
+
+Kafka and RabbitMQ own delivery redelivery and acknowledgement. Naravel queue code does not reclaim or synthesize reservation state for broker deliveries, so AV-012-style reclaim findings do not apply to those brokers.
 
 
 ## Scope note — remaining package reviews (2026-11-09)

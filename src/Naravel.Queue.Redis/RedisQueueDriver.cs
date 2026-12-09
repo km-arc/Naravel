@@ -155,27 +155,26 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
         return false
         """;
 
-    // ARGV[2] / ARGV[6] / ARGV[3] below carry the caller's ReservationId ('' = unfenced legacy message). A mismatch
-    // (reservation reclaimed or taken over) returns 0 and changes nothing.
+    // The ReservationId and live reserved deadline are checked with the terminal change in one script.
     private const string AckScript = """
-        if ARGV[2] ~= '' then
-            local current = redis.call('HGET', KEYS[2], ARGV[1])
-            if not current then return 0 end
-            local stored = cjson.decode(current)
-            if stored.ReservationId ~= ARGV[2] then return 0 end
-        end
+        if ARGV[2] == '' then return 0 end
+        local current = redis.call('HGET', KEYS[2], ARGV[1])
+        if not current then return 0 end
+        local stored = cjson.decode(current)
+        local deadline = redis.call('ZSCORE', KEYS[1], ARGV[1])
+        if stored.ReservationId ~= ARGV[2] or not deadline or tonumber(deadline) <= tonumber(ARGV[3]) then return 0 end
         redis.call('ZREM', KEYS[1], ARGV[1])
         redis.call('HDEL', KEYS[2], ARGV[1])
         return 1
         """;
 
     private const string ReleaseScript = """
-        if ARGV[6] ~= '' then
-            local current = redis.call('HGET', KEYS[2], ARGV[1])
-            if not current then return 0 end
-            local stored = cjson.decode(current)
-            if stored.ReservationId ~= ARGV[6] then return 0 end
-        end
+        if ARGV[6] == '' then return 0 end
+        local current = redis.call('HGET', KEYS[2], ARGV[1])
+        if not current then return 0 end
+        local stored = cjson.decode(current)
+        local deadline = redis.call('ZSCORE', KEYS[1], ARGV[1])
+        if stored.ReservationId ~= ARGV[6] or not deadline or tonumber(deadline) <= tonumber(ARGV[7]) then return 0 end
         redis.call('ZREM', KEYS[1], ARGV[1])
         redis.call('HSET', KEYS[2], ARGV[1], ARGV[2])
         if tonumber(ARGV[4]) > tonumber(ARGV[5]) then
@@ -187,12 +186,12 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
         """;
 
     private const string FailScript = """
-        if ARGV[2] ~= '' then
-            local current = redis.call('HGET', KEYS[2], ARGV[1])
-            if not current then return 0 end
-            local stored = cjson.decode(current)
-            if stored.ReservationId ~= ARGV[2] then return 0 end
-        end
+        if ARGV[2] == '' then return 0 end
+        local current = redis.call('HGET', KEYS[2], ARGV[1])
+        if not current then return 0 end
+        local stored = cjson.decode(current)
+        local deadline = redis.call('ZSCORE', KEYS[1], ARGV[1])
+        if stored.ReservationId ~= ARGV[2] or not deadline or tonumber(deadline) <= tonumber(ARGV[3]) then return 0 end
         redis.call('ZREM', KEYS[1], ARGV[1])
         redis.call('HDEL', KEYS[2], ARGV[1])
         return 1
@@ -220,11 +219,12 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
         var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         var now = _timeProvider.GetUtcNow();
         var nowMs = now.ToUnixTimeMilliseconds();
+        var reservationDurationMs = Math.Max(1L, (long)Math.Ceiling(_visibilityTimeout.TotalMilliseconds));
         var result = await db.ScriptEvaluateAsync(PopScript,
             [MessagesKey(queue), DelayedKey(queue), ReservedKey(queue),
                 ReadyKey(queue, 9), ReadyKey(queue, 8), ReadyKey(queue, 7), ReadyKey(queue, 6), ReadyKey(queue, 5),
                 ReadyKey(queue, 4), ReadyKey(queue, 3), ReadyKey(queue, 2), ReadyKey(queue, 1), ReadyKey(queue, 0)],
-            [nowMs, (now + _visibilityTimeout).ToUnixTimeMilliseconds(), now.ToString("O"),
+            [nowMs, nowMs + reservationDurationMs, now.ToString("O"),
                 Guid.NewGuid().ToString("N")]);
         if (result.IsNull) return null;
         return QueueEnvelopeJson.Deserialize((string)result!);
@@ -239,13 +239,19 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
         var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        var nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
         var result = await db.ScriptEvaluateAsync(AckScript,
-            [ReservedKey(message.Queue), MessagesKey(message.Queue)], [message.Id, message.ReservationId ?? string.Empty]);
+            [ReservedKey(message.Queue), MessagesKey(message.Queue)],
+            [message.Id, message.ReservationId ?? string.Empty, nowMs]);
         return (long)result == 1;
     }
 
     /// <inheritdoc />
     public async Task ReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken = default)
+        => await TryReleaseAsync(message, delay, cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<bool> TryReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
@@ -254,9 +260,10 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
         message.AvailableAt = now + delay;
         var nowMs = now.ToUnixTimeMilliseconds();
         var (reservationId, envelope) = SerializeWithoutReservation(message);
-        await db.ScriptEvaluateAsync(ReleaseScript,
+        var result = await db.ScriptEvaluateAsync(ReleaseScript,
             [ReservedKey(message.Queue), MessagesKey(message.Queue), DelayedKey(message.Queue), ReadyKey(message.Queue, message.Priority)],
-            [message.Id, envelope, message.AvailableAt.ToUnixTimeMilliseconds(), message.AvailableAt.ToUnixTimeMilliseconds(), nowMs, reservationId]);
+            [message.Id, envelope, message.AvailableAt.ToUnixTimeMilliseconds(), message.AvailableAt.ToUnixTimeMilliseconds(), nowMs, reservationId, nowMs]);
+        return (long)result == 1;
     }
 
     /// <inheritdoc />
@@ -268,9 +275,10 @@ public class RedisQueueDriver : IQueueDriver, IDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
         var db = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        var nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
         var result = await db.ScriptEvaluateAsync(FailScript,
             [ReservedKey(message.Queue), MessagesKey(message.Queue)],
-            [message.Id, message.ReservationId ?? string.Empty]);
+            [message.Id, message.ReservationId ?? string.Empty, nowMs]);
         return (long)result == 1;
     }
 

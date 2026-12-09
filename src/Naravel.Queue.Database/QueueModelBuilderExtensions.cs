@@ -26,7 +26,7 @@ public static class QueueModelBuilderExtensions
             b.Property(j => j.TraceState).HasMaxLength(512);
             b.Property(j => j.JobType).IsRequired();
             b.Property(j => j.Payload).IsRequired();
-            b.HasIndex(j => new { j.Queue, j.ReservedAt, j.FailedAt, j.AvailableAt })
+            b.HasIndex(j => new { j.Queue, j.ReservationExpiresAtTicks, j.FailedAt, j.AvailableAt })
                 .HasDatabaseName($"IX_{tableName}_Polling");
         });
         modelBuilder.ConfigureQueueFailedJobs();
