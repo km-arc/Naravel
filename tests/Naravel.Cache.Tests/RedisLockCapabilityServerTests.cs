@@ -62,18 +62,25 @@ public sealed class RedisLockCapabilityServerTests
     {
         var name = "rollback-" + Guid.NewGuid().ToString("N");
         var first = (await locks.AcquireAsync(name, TimeSpan.FromMinutes(5), "first"))!;
+        var firstFence = first.FencingToken!.Value;
         var keys = locks.GetKeys(name);
         var database = multiplexer.GetDatabase();
-        await database.StringSetAsync(keys.Counter, 1L);
-
-        var lowered = (await locks.AcquireAsync(name, TimeSpan.FromMinutes(5), "second"))!;
-        lowered.FencingToken!.Value.Should().Be(2);
         await first.DisposeAsync();
+
+        var second = (await locks.AcquireAsync(name, TimeSpan.FromMinutes(5), "second"))!;
+        var secondFence = second.FencingToken!.Value;
+        secondFence.Should().BeGreaterThan(firstFence);
+        await second.DisposeAsync();
+
+        await database.StringSetAsync(keys.Counter, firstFence);
+        var lowered = (await locks.AcquireAsync(name, TimeSpan.FromMinutes(5), "lowered"))!;
+        lowered.FencingToken.Should().Be(secondFence, "rolling the counter back can repeat an earlier fencing token");
+        lowered.FencingGuarantee.Should().Be(Naravel.Cache.Abstractions.FencingGuarantee.MonotonicWhileCounterPersists);
         await lowered.DisposeAsync();
 
         await database.KeyDeleteAsync(keys.Counter);
         var reset = (await locks.AcquireAsync(name, TimeSpan.FromMinutes(5), "third"))!;
-        reset.FencingToken.Should().Be(1);
+        reset.FencingToken.Should().BeLessThan(secondFence);
         reset.FencingGuarantee.Should().Be(Naravel.Cache.Abstractions.FencingGuarantee.MonotonicWhileCounterPersists);
         await reset.DisposeAsync();
     });
