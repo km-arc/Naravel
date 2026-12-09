@@ -215,6 +215,29 @@ public sealed class CacheLockLeaseTests
     }
 
     [Fact]
+    public async Task Renewal_exception_while_active_marks_the_lease_lost_and_preserves_the_cause()
+    {
+        var time = new FakeTimeProvider();
+        var renewalFailure = new IOException("renewal failed");
+        var cacheLock = new ScriptedLock(time, _ => Task.FromException<bool>(renewalFailure));
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+
+        try
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
+
+            lease.IsLost.Should().BeTrue();
+            lease.CreateLostException(null).InnerException.Should().BeSameAs(renewalFailure);
+        }
+        finally
+        {
+            await lease.DisposeAsync();
+        }
+    }
+
+    [Fact]
     public async Task Renewal_exception_after_disposal_starts_does_not_mark_a_released_lease_lost()
     {
         var time = new FakeTimeProvider();
