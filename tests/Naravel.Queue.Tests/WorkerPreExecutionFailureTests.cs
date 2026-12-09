@@ -382,6 +382,9 @@ public class WorkerPreExecutionFailureTests
         await rig.StartAsync();
 
         (await Wait.Until(() => Recorder.Count(id, "ok") == 1)).Should().BeTrue();
+        // The handler records "ok" before the worker asks the driver to acknowledge the reservation.
+        // Wait for that terminal transition before asserting the ledger is no longer reserved; this matters on slower CI hosts.
+        (await Wait.Until(() => rig.Driver.Acks == 1)).Should().BeTrue("the successful retry must be acknowledged");
         Recorder.Count(id, "attempt-1").Should().Be(1);
         Recorder.Count(id, "attempt-2").Should().Be(1, "the failed attempt was counted exactly once");
         Recorder.Count(id, "attempt-3").Should().Be(0);
