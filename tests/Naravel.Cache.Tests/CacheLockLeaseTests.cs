@@ -146,16 +146,11 @@ public sealed class CacheLockLeaseTests
         {
             RenewalToken = cancellationToken;
             onRenewalStarted?.Invoke();
-            try
-            {
-                return renew(cancellationToken);
-            }
-            finally
-            {
-                // Signal only after the provider call has actually been invoked.
-                // This keeps tests from racing the callback that records the attempt.
-                RenewalStarted.TrySetResult();
-            }
+            // This signal means the renewal attempt has entered the provider boundary.
+            // Keep it before invoking the scripted delegate: some tests deliberately block
+            // synchronously inside that delegate to coordinate disposal races.
+            RenewalStarted.TrySetResult();
+            return renew(cancellationToken);
         }
     }
 
@@ -502,11 +497,10 @@ public sealed class CacheLockLeaseTests
         var firstTimerCreated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         time.ObserveNextTimerCreation(firstTimerCreated);
         var renewalCalls = 0;
-        var cacheLock = new ScriptedLock(time, _ =>
-        {
-            Interlocked.Increment(ref renewalCalls);
-            return Task.FromResult(true);
-        });
+        var cacheLock = new ScriptedLock(
+            time,
+            _ => Task.FromResult(true),
+            () => Interlocked.Increment(ref renewalCalls));
         // Task.Delay timers have millisecond resolution on CI hosts; use real timer-scale
         // durations so this manual-time test advances the scheduled timer rather than waiting forever.
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
@@ -525,7 +519,7 @@ public sealed class CacheLockLeaseTests
             time.Advance(TimeSpan.FromMilliseconds(1));
             time.FireDueTimers();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            renewalCalls.Should().Be(1, "the provider-call signal is raised only after its delegate increments the count");
+            renewalCalls.Should().Be(1, "the renewal-start hook records the attempt before the start signal is published");
         }
         finally
         {
