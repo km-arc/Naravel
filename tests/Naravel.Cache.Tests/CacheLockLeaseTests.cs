@@ -408,7 +408,13 @@ public sealed class CacheLockLeaseTests
 
         var disposing = lease.DisposeAsync().AsTask();
         (await Assert.ThrowsAsync<IOException>(() => disposing)).Should().BeSameAs(releaseFailure);
-        lease.CreateLostException(null).InnerException.Should().BeSameAs(releaseFailure);
+        var lostException = lease.CreateLostException(null);
+        lostException.InnerException.Should().BeSameAs(releaseFailure);
+        lostException.Message.Should().Contain("provider reports that this owner no longer holds the lock");
+
+        var operationFailure = new InvalidOperationException("scheduled operation failed");
+        lease.CreateLostException(operationFailure).InnerException.Should().BeSameAs(operationFailure,
+            "the operation failure is more useful than a secondary cleanup failure");
     }
 
     [Fact]
@@ -476,6 +482,98 @@ public sealed class CacheLockLeaseTests
         finally
         {
             renewalResult.TrySetResult(true);
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+
+    [Fact]
+    public async Task The_first_renewal_waits_until_one_third_of_the_confirmed_ttl()
+    {
+        var time = new ControlledTimeProvider();
+        var firstTimerCreated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        time.ObserveNextTimerCreation(firstTimerCreated);
+        var renewalCalls = 0;
+        var cacheLock = new ScriptedLock(time, _ =>
+        {
+            Interlocked.Increment(ref renewalCalls);
+            return Task.FromResult(true);
+        });
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromTicks(6)))!;
+
+        try
+        {
+            var firstAction = await Task.WhenAny(firstTimerCreated.Task, cacheLock.RenewalStarted.Task)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            firstAction.Should().BeSameAs(firstTimerCreated.Task, "the lease must schedule its first renewal rather than renew immediately");
+            await firstTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            time.Advance(TimeSpan.FromTicks(1));
+            time.FireDueTimers();
+            renewalCalls.Should().Be(0, "renewal must not start before one third of the TTL");
+
+            time.Advance(TimeSpan.FromTicks(1));
+            time.FireDueTimers();
+            await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            renewalCalls.Should().Be(1);
+        }
+        finally
+        {
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
+    public async Task A_synchronous_provider_renewal_exception_marks_the_lease_lost_and_preserves_the_cause()
+    {
+        var time = new ControlledTimeProvider();
+        var renewalFailure = new IOException("renewal threw before returning a task");
+        var cacheLock = new ScriptedLock(time, _ => throw renewalFailure);
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+
+        try
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            time.FireDueTimers();
+            await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
+
+            lease.IsLost.Should().BeTrue();
+            lease.CreateLostException(null).InnerException.Should().BeSameAs(renewalFailure);
+        }
+        finally
+        {
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
+    public async Task A_lost_lease_does_not_attempt_another_renewal()
+    {
+        var time = new ControlledTimeProvider();
+        var secondRenewalStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var renewalCalls = 0;
+        var cacheLock = new ScriptedLock(time, _ =>
+        {
+            if (Interlocked.Increment(ref renewalCalls) == 1) return Task.FromResult(false);
+            secondRenewalStarted.TrySetResult();
+            return new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously).Task;
+        });
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+
+        try
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            time.FireDueTimers();
+            await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
+            await Task.Delay(TimeSpan.FromMilliseconds(25));
+
+            secondRenewalStarted.Task.IsCompleted.Should().BeFalse();
+            renewalCalls.Should().Be(1);
+        }
+        finally
+        {
             await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
         }
     }
