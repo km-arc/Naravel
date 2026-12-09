@@ -2,6 +2,12 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages share one version (monorepo, lock-step).
 
+## [Unreleased]
+
+### Fixed
+
+- **Cache lock leases:** renewal failures racing with disposal no longer mark a successfully released lease lost, and leases longer than 24 hours wait for their actual confirmed deadline.
+
 ## [0.4.0] - 2026-12-09
 
 ### BREAKING CHANGES
