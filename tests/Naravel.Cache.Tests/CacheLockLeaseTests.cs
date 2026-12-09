@@ -499,7 +499,9 @@ public sealed class CacheLockLeaseTests
             Interlocked.Increment(ref renewalCalls);
             return Task.FromResult(true);
         });
-        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromTicks(6)))!;
+        // Task.Delay timers have millisecond resolution on CI hosts; use real timer-scale
+        // durations so this manual-time test advances the scheduled timer rather than waiting forever.
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
 
         try
         {
@@ -508,11 +510,11 @@ public sealed class CacheLockLeaseTests
             firstAction.Should().BeSameAs(firstTimerCreated.Task, "the lease must schedule its first renewal rather than renew immediately");
             await firstTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-            time.Advance(TimeSpan.FromTicks(1));
+            time.Advance(TimeSpan.FromMilliseconds(999));
             time.FireDueTimers();
             renewalCalls.Should().Be(0, "renewal must not start before one third of the TTL");
 
-            time.Advance(TimeSpan.FromTicks(1));
+            time.Advance(TimeSpan.FromMilliseconds(1));
             time.FireDueTimers();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             renewalCalls.Should().Be(1);
