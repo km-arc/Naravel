@@ -146,8 +146,16 @@ public sealed class CacheLockLeaseTests
         {
             RenewalToken = cancellationToken;
             onRenewalStarted?.Invoke();
-            RenewalStarted.TrySetResult();
-            return renew(cancellationToken);
+            try
+            {
+                return renew(cancellationToken);
+            }
+            finally
+            {
+                // Signal only after the provider call has actually been invoked.
+                // This keeps tests from racing the callback that records the attempt.
+                RenewalStarted.TrySetResult();
+            }
         }
     }
 
@@ -517,7 +525,7 @@ public sealed class CacheLockLeaseTests
             time.Advance(TimeSpan.FromMilliseconds(1));
             time.FireDueTimers();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            renewalCalls.Should().Be(1);
+            renewalCalls.Should().Be(1, "the provider-call signal is raised only after its delegate increments the count");
         }
         finally
         {
@@ -550,17 +558,27 @@ public sealed class CacheLockLeaseTests
     }
 
     [Fact]
-    public async Task A_lost_lease_does_not_attempt_another_renewal()
+    public async Task A_lost_lease_does_not_attempt_another_renewal_when_the_next_interval_is_due()
     {
         var time = new ControlledTimeProvider();
+        var firstRenewalResult = new TaskCompletionSource<bool>();
         var secondRenewalStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deadlineTimerCreated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var renewalCalls = 0;
-        var cacheLock = new ScriptedLock(time, _ =>
-        {
-            if (Interlocked.Increment(ref renewalCalls) == 1) return Task.FromResult(false);
-            secondRenewalStarted.TrySetResult();
-            return new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously).Task;
-        });
+        var renewalStarts = 0;
+        var cacheLock = new ScriptedLock(
+            time,
+            _ =>
+            {
+                if (Interlocked.Increment(ref renewalCalls) == 1) return firstRenewalResult.Task;
+                secondRenewalStarted.TrySetResult();
+                return Task.FromResult(true);
+            },
+            () =>
+            {
+                if (Interlocked.Increment(ref renewalStarts) == 1)
+                    time.ObserveNextTimerCreation(deadlineTimerCreated);
+            });
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
 
         try
@@ -568,14 +586,24 @@ public sealed class CacheLockLeaseTests
             time.Advance(TimeSpan.FromSeconds(1));
             time.FireDueTimers();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
-            await Task.Delay(TimeSpan.FromMilliseconds(25));
+            await deadlineTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-            secondRenewalStarted.Task.IsCompleted.Should().BeFalse();
+            // The first attempt began at t=1s. Complete it only after t=2s, when
+            // the next renewal interval is already due. A missing lost-state guard
+            // would therefore invoke the provider a second time without another delay.
+            time.Advance(TimeSpan.FromSeconds(1));
+            firstRenewalResult.TrySetResult(false);
+
+            await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
+            await Task.WhenAny(secondRenewalStarted.Task, Task.Delay(TimeSpan.FromSeconds(1)));
+
+            secondRenewalStarted.Task.IsCompleted.Should().BeFalse(
+                "a lost lease must stop renewal even when the next renewal interval is already due");
             renewalCalls.Should().Be(1);
         }
         finally
         {
+            firstRenewalResult.TrySetResult(false);
             await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
         }
     }
