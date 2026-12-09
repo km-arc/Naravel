@@ -41,7 +41,7 @@ Release commit preparation is in progress on `release/0.4.0`. This branch is not
 
 ## CI and Git
 
-- [ ] Run and verify PR CI for this release branch; require the service-backed CI jobs before merge.
+- [x] Run and verify PR CI for this release branch: CI run `48243259791` and analysis run `48243256607` passed, including service-backed CI jobs.
 - [ ] Re-run full CI on the eventual release merge commit.
 - [x] Require no service-backed suite skips in the prior audit CI; the provider integration suites passed without skips.
 - [x] Run `python roadmap/check.py`, `python .github/scripts/check-doc-names.py`, and `git diff --check` after release-commit edits.
