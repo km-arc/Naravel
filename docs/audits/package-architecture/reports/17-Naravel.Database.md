@@ -1,5 +1,22 @@
 # Review Report — Naravel.Database
 
+## Remediation revalidation — 2026-12-09
+
+This revalidation supersedes the initial review's OPEN / NOT RUN disposition for DBC-001, DBC-002, DBC-003 and DBC-005. The current source and regression tests were inspected on `main` at `0a88c401c9dbe4ef453ea620fc13633670d288f7`.
+
+| Finding | Current implementation and regression evidence |
+|---|---|
+| DBC-001 | `Grammar.JsonText(null)` returns the JSON literal `null`. `QueryUpdateTests.Json_paths_encode_null_as_json_null_on_sqlite_mysql_and_postgres_and_refuse_sql_server` verifies SQLite/MySQL/PostgreSQL bindings and SQL Server's explicit refusal. `QueryUpdateExecutionTests.Json_path_null_writes_json_null_without_clearing_the_column` verifies the real SQLite document remains non-NULL and its member is JSON null. |
+| DBC-002 | `Grammar.CompileInsertGetId` checks the final `context.Bindings.Count` after `AppendInsertValues`. `ParameterLimitTests.InsertGetId_enforces_the_parameter_limit_on_expanded_Raw_values` verifies at-limit and limit+1 expanded Raw bindings, including combined ordinary and Raw values, for all four dialects. |
+| DBC-003 | `DatabaseExecutor.Prepare` rejects the reserved generated `@pN` namespace before placeholder rewriting. `QueryExecutionTests.Direct_raw_sql_rejects_reserved_parameter_markers_and_allows_other_names` checks direct `IDatabase` entry points and permits other named parameters such as `@userId`. |
+| DBC-005 | `DatabaseTransaction.DisposeAsync` attempts the owned lease disposal when provider transaction disposal fails and preserves both failures in an ordered `AggregateException` when lease disposal also fails. `TransactionTests.DisposeAsync_releases_the_connection_lease_when_provider_transaction_disposal_fails` and `TransactionTests.DisposeAsync_preserves_both_exceptions_deterministically_when_transaction_and_lease_disposal_fail` verify the lease is attempted exactly once and both exceptions remain observable. |
+
+**CI evidence:** [main CI run #48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654) on the source snapshot above completed successfully. The Ubuntu, Windows and macOS build/test jobs, MySQL, PostgreSQL and SQL Server database matrix jobs, provider integration, lease mutation tests, template smoke and `ci-ok` all passed. The tag-only NuGet publish job was skipped as expected because this was a branch push, not a version-tag event.
+
+**Scope:** the implementation and regression tests listed above were already present in the inspected `main` snapshot. This PR does not duplicate or alter production code; it reconciles the audit report, findings tracker and architecture-veto register with the verified source/test evidence.
+
+**Local execution:** no local .NET build or test run was performed during this revalidation. Verification claims above refer only to the cited GitHub Actions run.
+
 ## Review metadata
 
 - Package ID: `Naravel.Database` (explicit `PackageId` in `src/Naravel.Database/Naravel.Database.csproj`).
@@ -7,7 +24,7 @@
 - Source-review baseline: `main` at `44e957ca3db6d9f15665fc8fa070f70522c163c9`; rechecked against current `main` at `c6a7d58ffb84d885741998bb32d2082c54c4ab61`. Database core source and tests are unchanged across that range.
 - Review date: 2026-11-08.
 - Reviewer mode: principal-architect source and contract review; independent fresh-session review NOT RUN.
-- Status: REVIEWED WITH FINDINGS (5 P2 architecture vetoes, 3 OBS; source inspection only).
+- Initial review status (2026-11-08): REVIEWED WITH FINDINGS (5 P2 architecture vetoes, 3 OBS; source inspection only). Current Database remediation disposition is recorded in the 2026-12-09 revalidation addendum above.
 - Files inspected: project metadata and package references; database service/manager/connection scopes; transaction and ambient transaction lifecycle; executor and query observer; value conversion and database fake; identifier grammar; SQL compiler for select/insert/update/delete/upsert/CTE/JSON; query builder operations; PDR-022; transaction, query, hostile-input, parameter-limit, dialect-contract, fake and observability tests; English database guide and NuGet README.
 - Dependency boundary: core package owns SQL compilation and ADO.NET execution, references Dapper only for complex row mapping, and has no provider-specific driver dependency.
 - Verification performed: source-level transaction/lease lifecycle tracing; SQL marker and binding flow; parameter-limit coverage across compiler paths; JSON mutation compilation; fake-vs-real conversion/cancellation comparison; dialect grammar and identifier safety review.
@@ -18,15 +35,15 @@
 - The package has a strong provider-neutral boundary: pure dialect grammars compile SQL, while an ADO.NET lease owns connection/transaction lifetime and Dapper is limited to complex row mapping.
 - Identifier parsing is centralized, restrictive and covered by hostile-input tests across all four dialects. Values are parameterized; raw SQL is explicit; unsupported dialect features fail at compile time.
 - The transaction design supports nested savepoints, ambient participation by the injected database, retry of recognized deadlocks, and borrowed EF Core connections. The public documentation explicitly limits concurrent use of one transaction from multiple flows.
-- Five source-level defects/architecture hazards remain: JSON-path writes of JSON null fail on three dialects; insert-with-generated-key skips the final parameter-limit check; raw SQL can collide with the builder's reserved `@pN` parameter names; detached tasks can retain a stale ambient transaction scope after the callback returns; and transaction disposal can skip disposing the owned connection lease if provider transaction disposal throws.
+- The four original Database defects DBC-001, DBC-002, DBC-003 and DBC-005 are now VERIFIED CLOSED with implementation and regression-test evidence; DBC-004 was already verified closed. The corresponding AV-014, AV-015, AV-016, AV-017 and AV-018 dispositions are closed. The detailed original finding descriptions below are retained as a historical record, not as statements of current defects.
 - Three additional observations concern same-connection aliases in transaction-bound database views, rollback-error masking in multi-statement operations, and behavioral fidelity of the test fake.
-- No runtime code, tests, public API, dependencies or roadmap stage were changed by this review.
+- The initial 2026-11-08 review changed no runtime code, tests, public API, dependencies or roadmap stage. The 2026-12-09 revalidation PR changes audit documentation only.
 
-## Findings
+## Findings from the initial review (historical snapshot; see the remediation revalidation addendum above for current status)
 
 ### [P2] DBC-001 — JSON-path updates cannot write JSON null on SQLite, MySQL or PostgreSQL
 
-- Remediation state: OPEN.
+- Initial review remediation state (2026-11-08): OPEN; superseded by VERIFIED CLOSED in the revalidation addendum above.
 - Architecture disposition: VETO AV-014 — supported JSON-path update values must include JSON null on dialects whose documented implementation can represent it; unsupported dialect behavior must fail explicitly.
 - Evidence status: CONFIRMED BY SOURCE; regression reproduction NOT RUN.
 - Evidence: `Query.UpdateAsync` documents that `null` writes SQL `NULL` for ordinary columns and only calls out SQL Server as refusing a JSON-path null. SQLite, MySQL and PostgreSQL `JsonSet` implementations call `JsonText(value!)`. `Grammar.JsonText(object value)` has no null case and its fallback dereferences `value.GetType()`; an explicit `null` therefore throws before SQL compilation. SQL Server intentionally throws `NotSupportedException` because `json_modify` interprets null as key deletion.
@@ -37,7 +54,7 @@
 
 ### [P2] DBC-002 — InsertGetId bypasses the actual parameter-count limit for Raw values
 
-- Remediation state: OPEN.
+- Initial review remediation state (2026-11-08): OPEN; superseded by VERIFIED CLOSED in the revalidation addendum above.
 - Architecture disposition: VETO AV-015 — every compiled statement must enforce its dialect's maximum against the final expanded binding count.
 - Evidence status: CONFIRMED BY SOURCE; oversized-statement execution NOT RUN.
 - Evidence: `Raw` is explicitly supported as an insert value and `CompileContext.Add(Raw)` expands all of its bindings. `Grammar.CompileInsert` checks `context.Bindings.Count` after expansion, but `Grammar.CompileInsertGetId` checks only `columns.Count` before expanding the row and returns the compiled query without checking the final binding count.
@@ -48,7 +65,7 @@
 
 ### [P2] DBC-003 — Raw IDatabase SQL can collide with reserved generated parameter markers
 
-- Remediation state: OPEN.
+- Initial review remediation state (2026-11-08): OPEN; superseded by VERIFIED CLOSED in the revalidation addendum above.
 - Architecture disposition: VETO AV-016 — raw SQL entry points must reject `@p` followed by digits, just as Query's `*Raw` methods and `Raw` already do.
 - Evidence status: CONFIRMED BY SOURCE; provider execution NOT RUN.
 - Evidence: `Query.CheckRaw` and the `Raw` constructor call `Grammar.ContainsParameterMarker` and reject `@pN`. In contrast, all direct `IDatabase.SelectAsync`, `ScalarAsync`, `StatementAsync` and `AffectingStatementAsync` paths call `DatabaseExecutor.Prepare`, which replaces each `?` with `@pN` but never checks whether the original SQL already contains that reserved marker.
@@ -71,7 +88,7 @@
 
 ### [P2] DBC-005 — Transaction disposal can leak its owned connection lease
 
-- Remediation state: OPEN.
+- Initial review remediation state (2026-11-08): OPEN; superseded by VERIFIED CLOSED in the revalidation addendum above.
 - Architecture disposition: VETO AV-018 — disposal of a transaction must release its owned connection lease even when provider transaction disposal fails.
 - Evidence status: CONFIRMED BY SOURCE; fault-injection reproduction NOT RUN.
 - Evidence: `DatabaseTransaction.DisposeAsync` attempts rollback when incomplete, then awaits `transaction.DisposeAsync()`, then awaits `lease.DisposeAsync()` sequentially. If provider transaction disposal throws, control never reaches lease disposal. The lease owns the pooled connection and is the resource that returns/closes it.
@@ -104,13 +121,13 @@
 ## Existing guarantees and coverage
 
 - PDR-022 A3 identifier grammar and hostile-input coverage are strong; all four dialects are exercised by pure compilation tests.
-- Parameter-limit tests cover just-below/at/above limits for SELECT and the compiler checks final binding counts for SELECT, UPDATE, DELETE, batch INSERT, INSERT USING and UPSERT. The single-row INSERT GET ID path is the uncovered exception.
-- Transaction tests cover commit, rollback, nested savepoints, deadlock retries, ambient injected-database participation and transaction lifetime in the parent flow. They do not cover detached ExecutionContext retention or provider disposal failures.
-- Query tests cover JSON read/search and non-null JSON-path writes; SQL Server explicitly tests that JSON-path null is unsupported. The other three dialects lack JSON-null update tests.
+- Parameter-limit tests cover just-below/at/above limits for SELECT and all relevant insert paths. `InsertGetId_enforces_the_parameter_limit_on_expanded_Raw_values` now covers the generated-key path after Raw expansion, at the limit and limit+1, on all four dialects.
+- Transaction tests cover commit, rollback, nested savepoints, deadlock retries, ambient injected-database participation, detached ExecutionContext retention, and provider/lease disposal failures through deterministic fault injection.
+- Query tests cover JSON read/search and JSON-path writes. JSON-null compile coverage now includes SQLite, MySQL and PostgreSQL, SQL Server's explicit unsupported behavior, and real SQLite execution that preserves the containing document.
 - Fake tests cover pre-cancelled operations and simple numeric scalar conversion; they do not cover conversion parity for Guid/DateOnly/enums or cancellation after stream enumeration begins.
 - No provider-specific driver implementation was changed or re-reviewed in this package report.
 
-## Test assessment
+## Test assessment for the initial review (2026-11-08)
 
 - Reviewed: `TransactionTests`, `ServerTransactionTests`, `ContractTests`, `IdentifierSafetyTests`, `ParameterLimitTests`, `DatabaseFakeTests`, `QueryUpdateTests`, `QueryRawTests`, `QueryReturningTests`, `QueryObserver`, `DeadlockDetector`, PDR-022 and EN documentation.
 - Tests run for this review: NONE.
@@ -124,7 +141,7 @@
 
 See [OWNER-DECISIONS.md](../OWNER-DECISIONS.md), AD-022. No runtime fix, public API change, dependency change or roadmap-stage change is authorized by this source review.
 
-## Plain-language explanation of the findings
+## Plain-language explanation of the initial findings (historical snapshot)
 
 The following explains the findings without requiring the reader to know the database internals. The source evidence above remains the precise technical record.
 
