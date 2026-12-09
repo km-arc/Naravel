@@ -234,11 +234,17 @@ public class CacheRateLimiterTelemetryTests
             if (instrument.Name == "naravel.cache.ratelimiter.duration") Interlocked.Increment(ref durations);
         });
         meterListener.Start();
+        using var parentActivity = new Activity("cache-rate-limiter-telemetry-test").Start();
         using var activityListener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == "Naravel.Cache",
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = activity => activities.Enqueue(activity)
+            ActivityStopped = activity =>
+            {
+                // ActivitySource listeners are process-wide. Other tests may emit cache lock activities at the same time;
+                // only count the two rate-limiter activities created by this test's own parent span.
+                if (activity.ParentSpanId == parentActivity.SpanId) activities.Enqueue(activity);
+            }
         };
         ActivitySource.AddActivityListener(activityListener);
         using var provider = CacheRateLimiterTests.BuildProvider("memory");

@@ -1,14 +1,14 @@
 # Architecture Vetoes — target production architecture
 
 Date: 2026-12-09
-Current main baseline: `eeae0c074e7f1638fb7be8d7e60b14b4216e6275` (CI run [#48256044063](https://github.com/km-arc/Naravel/actions/runs/48256044063) passed)
+Current main source/test baseline for the Database revalidation: `0a88c401c9dbe4ef453ea620fc13633670d288f7` (full CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654) passed)
 Scope: the twenty reviewed packages Naravel.Foundation, Naravel.Cache, Naravel.Redis, Naravel.Cache.Redis, Naravel.Cache.Memcached, Naravel.Queue, Naravel.Queue.Memory, Naravel.Queue.File, Naravel.Queue.Database, Naravel.Queue.Redis, Naravel.Queue.Coordination, Naravel.Queue.Encryption, Naravel.Events, Naravel.Events.Queue, Naravel.Database, Naravel.Database.Sqlite, Naravel.Database.MySql, Naravel.Database.Postgres, Naravel.Database.SqlServer and Naravel.Database.EntityFrameworkCore.
 
 ## Disposition
 
 This is a principal-architect decision, not a suggestion list. Some of the designs below were explicitly approved in earlier PDRs and documented as intentional limitations. That historical approval explains the implementation; it does not make the trade-off safe or acceptable as the target architecture for a reliable, isolated and scalable platform.
 
-**Current disposition:** Statuses below are reconciled against main at `eeae0c0`; the older release-specific discussions later in this file are historical unless restated in the current-status register. AV-001, AV-004, AV-005, AV-007, AV-009 and AV-017 are verified closed. AV-006 is superseded by D-84. AV-002, AV-010, AV-014 through AV-016 and AV-018 through AV-019 remain open. AV-003, AV-008, AV-012 and AV-013 have implementation evidence but retain architecture-level proof gaps. AV-011's traversal and reserved-name cases are fixed; the owner accepted the case-folding limitation in D-96, so the veto is not fully closed.
+**Current disposition:** Database statuses below are revalidated against `main` at `0a88c401c9dbe4ef453ea620fc13633670d288f7`; the older release-specific discussions later in this file are historical unless restated in the current-status register. AV-001, AV-004, AV-005, AV-007, AV-009, AV-014, AV-015, AV-016, AV-017 and AV-018 are VERIFIED CLOSED. AV-006 is superseded by D-84. AV-002, AV-010 and AV-019 remain open. AV-003, AV-008, AV-012 and AV-013 have implementation evidence but retain architecture-level proof gaps. AV-011's traversal and reserved-name cases are fixed; the owner accepted the case-folding limitation in D-96, so the veto is not fully closed.
 
 A veto does not authorize an uncontrolled runtime/API/dependency change. Remediation must be a separate, scoped task with an updated PDR where required. An old PDR approval alone is not a valid reason to move a veto to ACCEPTED RISK.
 
@@ -31,11 +31,11 @@ This register is authoritative for current veto status; older "Why this is vetoe
 | AV-011 | PARTIALLY RESOLVED | Traversal and reserved names are rejected; case-only aliases remain accepted risk D-96; FILE-001 and FILE-007 in [FINDINGS.md](FINDINGS.md). |
 | AV-012 | IMPLEMENTED; MULTI-WORKER PROOF OPEN | Invalid timeouts are rejected; two-worker/reclaim evidence and independent verification remain outstanding; DBQ-001, FILE-004 and RQR-001 in [FINDINGS.md](FINDINGS.md). |
 | AV-013 | IMPLEMENTED; REGRESSION PROOF OPEN | R36.3 binds ownership to the lock lease; a deterministic stale-owner interleaving test remains outstanding; QCO-001 in [FINDINGS.md](FINDINGS.md). |
-| AV-014 | OPEN | DBC-001 in [FINDINGS.md](FINDINGS.md). |
-| AV-015 | OPEN | DBC-002 in [FINDINGS.md](FINDINGS.md). |
-| AV-016 | OPEN | DBC-003 in [FINDINGS.md](FINDINGS.md). |
+| AV-014 | VERIFIED CLOSED | `JsonText(null)` plus four-dialect compile assertions and SQLite execution regression; DBC-001 in [FINDINGS.md](FINDINGS.md), main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654). |
+| AV-015 | VERIFIED CLOSED | Final expanded binding-count guard and all-dialect boundary regression; DBC-002 in [FINDINGS.md](FINDINGS.md), main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654). |
+| AV-016 | VERIFIED CLOSED | Direct raw SQL rejects reserved `@pN` markers; DBC-003 in [FINDINGS.md](FINDINGS.md), main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654). |
 | AV-017 | VERIFIED CLOSED | PR #328 and database matrix CI; DBC-004 in [FINDINGS.md](FINDINGS.md). |
-| AV-018 | OPEN | DBC-005 in [FINDINGS.md](FINDINGS.md). |
+| AV-018 | VERIFIED CLOSED | Fault-injection disposal tests prove the owned connection lease is attempted once and both errors are retained; DBC-005 in [FINDINGS.md](FINDINGS.md), main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654). |
 | AV-019 | OPEN | SQL-001 in [FINDINGS.md](FINDINGS.md). |
 
 ## Veto register
@@ -224,6 +224,8 @@ The following item is a resolved owner decision, not an open veto. Other decisio
 
 ### AV-014 — P2: JSON-path updates must represent JSON null correctly
 
+**Status: FIXED — VERIFIED CLOSED.** `Grammar.JsonText(null)` now returns the JSON literal `null`. `QueryUpdateTests` verifies JSON-null encoding for SQLite, MySQL and PostgreSQL, retains SQL Server's explicit `NotSupportedException`, and `QueryUpdateExecutionTests.Json_path_null_writes_json_null_without_clearing_the_column` verifies the real SQLite result. Main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654) passed.
+
 **Affected finding:** DBC-001.
 
 **Why this is vetoed:** SQLite, MySQL and PostgreSQL JSON-path update compilers call `JsonText(value!)`; the JSON serializer helper has no null case and dereferences the null value. The documented JSON-path null update therefore fails before SQL is generated on three supported dialects, while SQL Server explicitly rejects this operation because its `json_modify` semantics delete the key.
@@ -232,6 +234,8 @@ The following item is a resolved owner decision, not an open veto. Other decisio
 
 ### AV-015 — P2: Every insert compiler path must enforce the final expanded parameter count
 
+**Status: FIXED — VERIFIED CLOSED.** `Grammar.CompileInsertGetId` checks `context.Bindings.Count` after `AppendInsertValues` expands `Raw` bindings. `ParameterLimitTests.InsertGetId_enforces_the_parameter_limit_on_expanded_Raw_values` verifies at-limit and limit+1 cases, including a Raw expression combined with another column, on all four dialects. Main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654) passed.
+
 **Affected finding:** DBC-002.
 
 **Why this is vetoed:** `Raw` values can expand to multiple bound parameters. Batch insert checks the final binding count after expansion, but `CompileInsertGetId` checks only the number of columns and returns without checking the expanded count.
@@ -239,6 +243,8 @@ The following item is a resolved owner decision, not an open veto. Other decisio
 **Required target design:** enforce the dialect limit after all raw expressions have expanded, for every statement-producing compiler path. A statement over the limit must fail before provider execution.
 
 ### AV-016 — P2: Direct raw SQL must reserve the generated `@pN` marker namespace
+
+**Status: FIXED — VERIFIED CLOSED.** `DatabaseExecutor.Prepare` now rejects the reserved `@pN` namespace before replacing positional `?` placeholders. `QueryExecutionTests.Direct_raw_sql_rejects_reserved_parameter_markers_and_allows_other_names` covers direct `IDatabase` query and statement entry points while preserving ordinary names such as `@userId`. Main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654) passed.
 
 **Affected finding:** DBC-003.
 
@@ -257,6 +263,8 @@ The following item is a resolved owner decision, not an open veto. Other decisio
 **Required target design (implemented):** mark the leased scope inactive at commit/rollback/disposal and reject later acquisition through stale ambient contexts before touching provider objects. Document that work intended to join the transaction must be awaited before the callback returns. AD-022 option A approved the internal guard.
 
 ### AV-018 — P2: Transaction cleanup must always release the connection lease
+
+**Status: FIXED — VERIFIED CLOSED.** `DatabaseTransaction.DisposeAsync` attempts lease disposal even when provider transaction disposal throws; when both cleanup operations fail it surfaces an `AggregateException` containing the provider error first and the lease error second. `TransactionTests.DisposeAsync_releases_the_connection_lease_when_provider_transaction_disposal_fails` and `TransactionTests.DisposeAsync_preserves_both_exceptions_deterministically_when_transaction_and_lease_disposal_fail` assert one lease-disposal attempt and deterministic exception preservation. Main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654) passed.
 
 **Affected finding:** DBC-005.
 
