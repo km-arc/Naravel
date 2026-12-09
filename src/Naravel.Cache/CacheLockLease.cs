@@ -74,8 +74,7 @@ public sealed class CacheLockLease : IAsyncDisposable
             var leaseEnd = Volatile.Read(ref _leaseEnd);
             var elapsed = Elapsed();
             if (elapsed < leaseEnd) return false;
-            MarkLost(DeadlineLossReason());
-            return true;
+            return MarkLost(DeadlineLossReason());
         }
     }
 
@@ -101,7 +100,7 @@ public sealed class CacheLockLease : IAsyncDisposable
             if (_disposeTask is not null) return new ValueTask(_disposeTask);
 
             _ = IsLost;
-            Volatile.Write(ref _disposed, 1);
+            lock (_gate) Volatile.Write(ref _disposed, 1);
             _disposeTask = DisposeCoreAsync();
             return new ValueTask(_disposeTask);
         }
@@ -115,7 +114,7 @@ public sealed class CacheLockLease : IAsyncDisposable
 
             _ = IsLost;
             _releaseOnDispose = false;
-            Volatile.Write(ref _disposed, 1);
+            lock (_gate) Volatile.Write(ref _disposed, 1);
             _disposeTask = DisposeCoreAsync();
             return new ValueTask(_disposeTask);
         }
@@ -139,12 +138,11 @@ public sealed class CacheLockLease : IAsyncDisposable
             await _renewal.ConfigureAwait(false);
             if (_releaseOnDispose
                 && !await _cacheLock.ReleaseAsync(_name, OwnerToken, CancellationToken.None).ConfigureAwait(false))
-                MarkLost(NotOwnerReason);
+                MarkLost(NotOwnerReason, allowAfterDispose: true);
         }
         catch (Exception exception)
         {
-            Volatile.Write(ref _renewalError, exception);
-            MarkLost(RenewalFailedReason);
+            MarkLost(RenewalFailedReason, exception, allowAfterDispose: true);
             throw;
         }
         finally
@@ -153,16 +151,20 @@ public sealed class CacheLockLease : IAsyncDisposable
         }
     }
 
-    private void MarkLost(string reason)
+    private bool MarkLost(string reason, Exception? renewalError = null, bool allowAfterDispose = false)
     {
         lock (_gate)
         {
-            if (Volatile.Read(ref _lost) != 0) return;
+            if (!allowAfterDispose && Volatile.Read(ref _disposed) != 0) return false;
+
+            if (renewalError is not null) Volatile.Write(ref _renewalError, renewalError);
+            if (Volatile.Read(ref _lost) != 0) return true;
             Volatile.Write(ref _lossReason, reason);
             Volatile.Write(ref _lost, 1);
         }
 
         CancelSafely(_lostSource);
+        return true;
     }
 
     private async Task RenewAsync()
@@ -199,8 +201,7 @@ public sealed class CacheLockLease : IAsyncDisposable
         }
         catch (Exception exception)
         {
-            Volatile.Write(ref _renewalError, exception);
-            MarkLost(RenewalFailedReason);
+            MarkLost(RenewalFailedReason, exception);
         }
     }
 
@@ -220,8 +221,7 @@ public sealed class CacheLockLease : IAsyncDisposable
         catch (Exception exception)
         {
             renewalCancellation.Dispose();
-            Volatile.Write(ref _renewalError, exception);
-            MarkLost(RenewalFailedReason);
+            MarkLost(RenewalFailedReason, exception);
             return;
         }
 
@@ -282,8 +282,7 @@ public sealed class CacheLockLease : IAsyncDisposable
         }
         catch (Exception exception)
         {
-            Volatile.Write(ref _renewalError, exception);
-            MarkLost(RenewalFailedReason);
+            MarkLost(RenewalFailedReason, exception);
         }
         finally
         {
@@ -296,9 +295,14 @@ public sealed class CacheLockLease : IAsyncDisposable
 
     private async Task DelayUntilAsync(long offsetTicks, CancellationToken cancellationToken)
     {
-        var wait = TimeSpan.FromTicks(offsetTicks - Elapsed());
-        if (wait <= TimeSpan.Zero) return;
-        await Task.Delay(wait < LongestDelay ? wait : LongestDelay, _time, cancellationToken).ConfigureAwait(false);
+        while (true)
+        {
+            var remainingTicks = offsetTicks - Elapsed();
+            if (remainingTicks <= 0) return;
+
+            var delayTicks = Math.Min(remainingTicks, LongestDelay.Ticks);
+            await Task.Delay(TimeSpan.FromTicks(delayTicks), _time, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private static void CancelSafely(CancellationTokenSource cancellation)
