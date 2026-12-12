@@ -212,12 +212,19 @@ public class FileQueueDriver : IQueueDriver
     /// <inheritdoc />
     public async Task PushAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
-        var now = _timeProvider.GetUtcNow();
-        if (message.CreatedAt == default) message.CreatedAt = now;
-        if (message.AvailableAt == default) message.AvailableAt = now;
+        cancellationToken.ThrowIfCancellationRequested();
+        await WithGateAsync(message.Queue, async () =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var now = _timeProvider.GetUtcNow();
+            if (message.CreatedAt == default) message.CreatedAt = now;
+            if (message.AvailableAt == default) message.AvailableAt = now;
 
-        var path = Path.Combine(Dir(message.Queue, "pending"), PendingFileName(message));
-        await WriteAtomicAsync(path, QueueEnvelopeJson.Serialize(message), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            var path = Path.Combine(Dir(message.Queue, "pending"), PendingFileName(message));
+            await WriteAtomicAsync(path, QueueEnvelopeJson.Serialize(message), cancellationToken);
+            return true;
+        }, cancellationToken);
     }
 
     /// <summary>Lists quarantined file names for an operator without exposing their contents.</summary>
@@ -529,10 +536,52 @@ public class FileQueueDriver : IQueueDriver
     // file (GetLastWriteTimeUtc then returns year 1601, which looks like an expired reservation), and CI showed that this
     // delivered messages more than once. The lock makes the in-process case exact; the file moves below still arbitrate
     // between separate processes.
-    private static readonly ConcurrentDictionary<string, SemaphoreSlim> QueueGates = new(StringComparer.OrdinalIgnoreCase);
+    private sealed class QueueGate
+    {
+        public SemaphoreSlim Semaphore { get; } = new(1, 1);
+        public int References;
+    }
 
-    private SemaphoreSlim GateFor(string queue)
-        => QueueGates.GetOrAdd(Path.GetFullPath(Path.Combine(_basePath, QueueFolder(queue))), _ => new SemaphoreSlim(1, 1));
+    private static readonly object QueueGateRegistry = new();
+    private static readonly Dictionary<string, QueueGate> QueueGates = new(StringComparer.OrdinalIgnoreCase);
+
+    private QueueGate EnterGate(string queue)
+    {
+        var key = Path.GetFullPath(Path.Combine(_basePath, QueueFolder(queue)));
+        lock (QueueGateRegistry)
+        {
+            if (!QueueGates.TryGetValue(key, out var gate))
+            {
+                gate = new QueueGate();
+                QueueGates.Add(key, gate);
+            }
+            gate.References++;
+            return gate;
+        }
+    }
+
+    private void LeaveGate(QueueGate gate, bool releaseSemaphore)
+    {
+        if (releaseSemaphore) gate.Semaphore.Release();
+        lock (QueueGateRegistry)
+        {
+            gate.References--;
+            if (gate.References == 0)
+            {
+                foreach (var entry in QueueGates)
+                {
+                    if (ReferenceEquals(entry.Value, gate))
+                    {
+                        QueueGates.Remove(entry.Key);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    internal static int GateCountForTests(string pathPrefix)
+        => QueueGates.Keys.Count(key => key.StartsWith(pathPrefix, StringComparison.OrdinalIgnoreCase));
 
     private async Task<FileStream> AcquireQueueFileLockAsync(string queue, CancellationToken cancellationToken)
     {
@@ -561,14 +610,16 @@ public class FileQueueDriver : IQueueDriver
 
     private async Task<T> WithGateAsync<T>(string queue, Func<Task<T>> action, CancellationToken cancellationToken)
     {
-        var gate = GateFor(queue);
-        await gate.WaitAsync(cancellationToken);
+        var gate = EnterGate(queue);
+        var acquired = false;
         try
         {
+            await gate.Semaphore.WaitAsync(cancellationToken);
+            acquired = true;
             await using var fileLock = await AcquireQueueFileLockAsync(queue, cancellationToken);
             return await action();
         }
-        finally { gate.Release(); }
+        finally { LeaveGate(gate, acquired); }
     }
 
     /// <inheritdoc />
@@ -582,6 +633,7 @@ public class FileQueueDriver : IQueueDriver
         var now = _timeProvider.GetUtcNow();
 
         await ReclaimStaleReservationsAsync(queue, pendingDir, reservedDir, now, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
 
         IEnumerable<string> files;
         try { files = Directory.EnumerateFiles(pendingDir, "*.json").OrderBy(f => f, StringComparer.Ordinal); }
@@ -612,6 +664,7 @@ public class FileQueueDriver : IQueueDriver
             var dest = Path.Combine(reservedDir, Path.GetFileName(file));
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 // Rename keeps the old last-write time, so refresh it first: the reservation age used by
                 // ReclaimStaleReservations must start NOW, or a message that waited a long time in pending could be
                 // "reclaimed" by another worker the instant it is reserved.
@@ -623,9 +676,26 @@ public class FileQueueDriver : IQueueDriver
                 continue; // another worker grabbed it first (Windows may report that as access denied)
             }
 
-            message.ReservedAt = now;
-            message.ReservationId = Guid.NewGuid().ToString("N");
-            await WriteAtomicAsync(dest, QueueEnvelopeJson.Serialize(message), cancellationToken);
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                message.ReservedAt = now;
+                message.ReservationId = Guid.NewGuid().ToString("N");
+                await WriteAtomicAsync(dest, QueueEnvelopeJson.Serialize(message), cancellationToken);
+            }
+            catch (Exception)
+            {
+                try
+                {
+                    if (System.IO.File.Exists(dest) && !System.IO.File.Exists(file))
+                        System.IO.File.Move(dest, file);
+                }
+                catch (Exception rollbackEx)
+                {
+                    throw new IOException("The file queue reservation write failed and the pending file could not be restored.", rollbackEx);
+                }
+                throw;
+            }
             return message;
         }
 
