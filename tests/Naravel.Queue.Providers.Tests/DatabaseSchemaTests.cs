@@ -163,6 +163,143 @@ public sealed class DatabaseSchemaTests : IDisposable
     }
 
     [Fact]
+    public async Task A_030_schema_migrates_in_place_and_the_040_driver_reclaims_legacy_reservations()
+    {
+        var createdAt = DateTimeOffset.UtcNow.AddMinutes(-2);
+        var availableAt = createdAt;
+        var reservedAt = createdAt.AddSeconds(1);
+
+        // Recreate the 0.3.0 default schema. ReservationId existed already; the expiry
+        // and unique-owner columns and the batch-member table did not.
+        await using (var legacy = new SqliteQueueContext(_options))
+        {
+            await legacy.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE "QueueJobs" (
+                    "Id" TEXT NOT NULL CONSTRAINT "PK_QueueJobs" PRIMARY KEY,
+                    "Queue" TEXT NOT NULL,
+                    "Connection" TEXT NULL,
+                    "JobType" TEXT NOT NULL,
+                    "Payload" TEXT NOT NULL,
+                    "Attempts" INTEGER NOT NULL,
+                    "MaxAttempts" INTEGER NOT NULL,
+                    "Priority" INTEGER NOT NULL,
+                    "CreatedAt" INTEGER NOT NULL,
+                    "AvailableAt" INTEGER NOT NULL,
+                    "ReservedAt" INTEGER NULL,
+                    "ReservationId" TEXT NULL,
+                    "FailedAt" INTEGER NULL,
+                    "Error" TEXT NULL,
+                    "ChainedJobPayload" TEXT NULL,
+                    "BatchId" TEXT NULL,
+                    "TraceParent" TEXT NULL,
+                    "TraceState" TEXT NULL
+                )
+                """);
+            await legacy.Database.ExecuteSqlRawAsync("""
+                CREATE INDEX "IX_QueueJobs_Polling"
+                ON "QueueJobs" ("Queue", "ReservedAt", "FailedAt", "AvailableAt")
+                """);
+            await legacy.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE "QueueBatches" (
+                    "Id" TEXT NOT NULL CONSTRAINT "PK_QueueBatches" PRIMARY KEY
+                )
+                """);
+            await legacy.Database.ExecuteSqlRawAsync("""
+                INSERT INTO "QueueJobs" (
+                    "Id", "Queue", "JobType", "Payload", "Attempts", "MaxAttempts",
+                    "Priority", "CreatedAt", "AvailableAt", "ReservedAt", "ReservationId"
+                ) VALUES ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}, {10})
+                """,
+                "legacy-reserved",
+                "migration",
+                "test-job",
+                "{}",
+                0,
+                3,
+                0,
+                createdAt.UtcTicks,
+                availableAt.UtcTicks,
+                reservedAt.UtcTicks,
+                "legacy-reservation");
+
+            var legacyColumns = await ColumnNamesAsync(legacy, "QueueJobs");
+            legacyColumns.Should().Contain("ReservationId")
+                .And.NotContain("ReservationExpiresAtTicks")
+                .And.NotContain("UniqueOwnerToken");
+        }
+
+        // Apply the one-time 0.3.0 -> 0.4.0 SQLite migration from the guide.
+        await using (var migration = new SqliteQueueContext(_options))
+        {
+            await migration.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "QueueJobs" ADD COLUMN "ReservationExpiresAtTicks" INTEGER NULL""");
+            await migration.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "QueueJobs" ADD COLUMN "UniqueOwnerToken" TEXT NULL""");
+            await migration.Database.ExecuteSqlRawAsync("""
+                UPDATE "QueueJobs"
+                SET "UniqueOwnerToken" = "Id"
+                WHERE "UniqueOwnerToken" IS NULL
+                """);
+            await migration.Database.ExecuteSqlRawAsync("""DROP INDEX IF EXISTS "IX_QueueJobs_Polling" """);
+            await migration.Database.ExecuteSqlRawAsync("""
+                CREATE INDEX "IX_QueueJobs_Polling"
+                ON "QueueJobs" ("Queue", "ReservationExpiresAtTicks", "FailedAt", "AvailableAt")
+                """);
+            await migration.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE "QueueBatchesMembers" (
+                    "BatchId" TEXT NOT NULL,
+                    "Index" INTEGER NOT NULL,
+                    "JobId" TEXT NOT NULL,
+                    "Envelope" TEXT NOT NULL,
+                    "Status" INTEGER NOT NULL,
+                    "DispatchStartedAt" TEXT NOT NULL,
+                    "FencingToken" INTEGER NULL,
+                    CONSTRAINT "PK_QueueBatchesMembers" PRIMARY KEY ("BatchId", "Index"),
+                    CONSTRAINT "FK_QueueBatchesMembers_QueueBatches_BatchId"
+                        FOREIGN KEY ("BatchId") REFERENCES "QueueBatches" ("Id") ON DELETE CASCADE
+                )
+                """);
+            await migration.Database.ExecuteSqlRawAsync("""
+                CREATE UNIQUE INDEX "IX_QueueBatchesMembers_JobId"
+                ON "QueueBatchesMembers" ("JobId")
+                """);
+
+            var job = await migration.Set<JobRecord>().AsNoTracking()
+                .SingleAsync(record => record.Id == "legacy-reserved");
+            job.ReservationId.Should().Be("legacy-reservation", "the old column is retained");
+            job.ReservationExpiresAtTicks.Should().BeNull();
+            job.UniqueOwnerToken.Should().Be(job.Id, "0.3.0 used the message id as its unique-job owner token");
+
+            foreach (var entityType in new[] { typeof(JobRecord), typeof(QueueBatchMemberRecord) })
+            {
+                var entity = migration.Model.FindEntityType(entityType)!;
+                var table = entity.GetTableName()!;
+                var store = StoreObjectIdentifier.Table(table, entity.GetSchema());
+                var mapped = entity.GetProperties()
+                    .Select(property => property.GetColumnName(store)!)
+                    .ToHashSet(StringComparer.Ordinal);
+
+                (await ColumnNamesAsync(migration, table)).Should().BeEquivalentTo(
+                    mapped, $"the upgrade SQL must create every mapped column for {table}");
+            }
+
+            (await TableNamesAsync(migration)).Should().Contain("QueueBatchesMembers");
+        }
+
+        // The 0.4.0 Database driver deliberately treats the old active reservation
+        // (ReservedAt != null, expiry == null) as stale. It must not preserve it as live.
+        var driver = new DatabaseQueueDriver<SqliteQueueContext>(new SqliteQueueContextFactory(_options));
+        var reclaimed = await driver.PopAsync("migration");
+
+        reclaimed.Should().NotBeNull();
+        reclaimed!.Id.Should().Be("legacy-reserved");
+        reclaimed.Attempts.Should().Be(1);
+        reclaimed.ReservationId.Should().NotBeNullOrWhiteSpace().And.NotBe("legacy-reservation");
+        reclaimed.UniqueOwnerToken.Should().Be("legacy-reserved");
+        (await driver.TryAckAsync(reclaimed)).Should().BeTrue();
+    }
+
+    [Fact]
     public void Script_is_also_available_as_a_plain_file_next_to_the_source()
     {
         QueueSchema.SqliteScript.Should().Contain("CREATE TABLE IF NOT EXISTS \"QueueJobs\"")
