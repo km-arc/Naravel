@@ -289,10 +289,10 @@ public sealed class DatabaseSchemaTests : IDisposable
         // The 0.4.0 Database driver deliberately treats the old active reservation
         // (ReservedAt != null, expiry == null) as stale. It must not preserve it as live.
         var driver = new DatabaseQueueDriver<SqliteQueueContext>(new SqliteQueueContextFactory(_options));
-        var reclaimed = await driver.PopAsync("migration");
+        var reclaimed = (await driver.PopAsync("migration"))!;
 
         reclaimed.Should().NotBeNull();
-        reclaimed!.Id.Should().Be("legacy-reserved");
+        reclaimed.Id.Should().Be("legacy-reserved");
         reclaimed.Attempts.Should().Be(1);
         reclaimed.ReservationId.Should().NotBeNullOrWhiteSpace().And.NotBe("legacy-reservation");
         reclaimed.UniqueOwnerToken.Should().Be("legacy-reserved");
