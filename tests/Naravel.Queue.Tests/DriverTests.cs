@@ -560,6 +560,43 @@ public sealed class MemoryQueueTimeProviderTests
         await ((Func<Task>)(() => driver.ReleaseAsync(message, TimeSpan.Zero, cts.Token))).Should().ThrowAsync<OperationCanceledException>();
         await ((Func<Task>)(() => driver.TryFailAsync(message, cts.Token))).Should().ThrowAsync<OperationCanceledException>();
     }
+
+    [Fact]
+    public async Task Dynamic_empty_queue_probes_do_not_leave_process_lifetime_state()
+    {
+        var connectionName = "state-stress-" + Guid.NewGuid().ToString("N");
+        var driver = new MemoryQueueDriver(connectionName);
+
+        await Task.WhenAll(Enumerable.Range(0, 500).Select(async i =>
+        {
+            await driver.PopAsync($"probe-{i}");
+            await driver.GetSizesAsync($"probe-{i}");
+        }));
+
+        MemoryQueueDriver.StateCountForTests(connectionName + "::").Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Concurrent_dynamic_queue_use_and_terminal_cleanup_leave_no_empty_state()
+    {
+        var connectionName = "state-concurrency-" + Guid.NewGuid().ToString("N");
+        var driver = new MemoryQueueDriver(connectionName);
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var tasks = Enumerable.Range(0, 100).Select(async i =>
+        {
+            await start.Task;
+            var queue = $"queue-{i}";
+            await driver.PushAsync(new QueuedMessage { Queue = queue, JobType = "test", Payload = "{}" });
+            var popped = await driver.PopAsync(queue);
+            popped.Should().NotBeNull();
+            (await driver.TryAckAsync(popped!)).Should().BeTrue();
+        }).ToArray();
+        start.SetResult();
+        await Task.WhenAll(tasks);
+
+        MemoryQueueDriver.StateCountForTests(connectionName + "::").Should().Be(0);
+    }
 }
 
 public sealed class FileQueueDriverContractTests : QueueDriverContractTests
@@ -681,5 +718,18 @@ public class FileDriverRecoveryTests : IDisposable
         seen.Should().HaveCount(total);
         seen.Values.Should().OnlyContain(n => n == 1);
         (await d.SizeAsync("stress")).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Dynamic_file_queue_probes_do_not_leave_gate_state()
+    {
+        var d = new FileQueueDriver(_dir);
+        await Task.WhenAll(Enumerable.Range(0, 500).Select(async i =>
+        {
+            await d.PopAsync($"probe-{i}");
+            await d.GetSizesAsync($"probe-{i}");
+        }));
+
+        FileQueueDriver.GateCountForTests(Path.GetFullPath(_dir)).Should().Be(0);
     }
 }
