@@ -182,6 +182,11 @@ the token is generated once at dispatch and persisted in the queue envelope. The
 changes for each delivery. If a process stops after the queue confirms completion but before the lock is released, the
 key remains until its TTL expires.
 
+The persisted `UniqueOwnerToken` is the stable acquisition identity used to reacquire the same unique job across
+retries and batch reconciliation. The Cache lease has a separate, generation-specific `OwnerToken` for renewal and
+release. Dispatch cleanup uses that lease token, so an old dispatch generation cannot release a replacement lock
+after expiry even when the stable message identity is reused.
+
 Rules and limits:
 
 - **Needs `AddQueueCoordination()`.** `Naravel.Queue` itself has no Cache dependency, so the lock lives in this package. Dispatching an `IUniqueJob`
@@ -200,7 +205,7 @@ Rules and limits:
 |---|---|
 | A rejected dispatch returns `null` (owner decision 2026-10-13) | Laravel returns nothing for a rejected unique dispatch too; an exception would make a normal, expected event look like an error, and a made-up id would lie about a job that does not exist. |
 | The gate is an interface in `Naravel.Queue` (`IUniqueJobGate`), implemented in `Naravel.Queue.Coordination` | Queue-only users must not pull Cache (AGENTS.md rule 3). The core only knows "ask the gate"; the Cache lock stays in the adapter. |
-| The lock owner is a persisted opaque token for the message | Retries represent the same unique job and reuse the token; the separate reservation token changes on every delivery and fences stale workers. Persisting the token in the envelope avoids a second metadata key and its racy write/delete sequence. Database users add the nullable `UniqueOwnerToken` column. |
+| The lock acquisition identity is a persisted opaque token for the message | Retries represent the same unique job and reuse the token; the separate reservation token changes on every delivery and fences stale workers. The cache lease's generation-specific owner token is not persisted. Persisting only the stable identity in the envelope avoids a second metadata key and its racy write/delete sequence. Database users add the nullable `UniqueOwnerToken` column. |
 | Throw when no gate is registered | A unique job that silently allows duplicates is worse than one that fails loudly on the first dispatch. |
 | Default `UniqueFor` of one hour | Laravel's default is "until the job finishes" with no bound, which turns one crashed worker into a permanently blocked key. A TTL bound is the safe default; raise it for long jobs. |
 

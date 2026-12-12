@@ -261,16 +261,19 @@ public class QueueWorkerService : BackgroundService
                     return;
                 }
 
-                if (runnable is IUniqueJob { UniqueUntilProcessing: false } unique
+                // Track the lease generation for every unique job so early release uses its fenced token too.
+                if (runnable is IUniqueJob unique
                     && message.UniqueOwnerToken is { Length: > 0 } ownerToken)
                 {
                     var gate = _rootProvider.GetRequiredService<IUniqueJobGate>();
-                    if (!await gate.TryAcquireAsync(
+                    var ownsUniqueLock = await gate.TryAcquireAsync(
                         unique.UniqueKey,
                         ownerToken,
                         unique.UniqueFor,
                         renewWhileHeld: true,
-                        cancellationToken: stoppingToken))
+                        cancellationToken: stoppingToken);
+                    // UniqueUntilProcessing ends exclusivity at processing start; losing the claim to a newer dispatch must not block this job.
+                    if (!ownsUniqueLock && !unique.UniqueUntilProcessing)
                     {
                         var uniqueAck = await driver.TryAckAsync(message, stoppingToken);
                         reservation.Settle();
