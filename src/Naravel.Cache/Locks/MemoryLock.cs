@@ -15,7 +15,8 @@ public sealed class MemoryLock : ICacheLock
     private sealed class LockState
     {
         public object Gate { get; } = new();
-        public string? OwnerToken { get; set; }
+        public string? AcquisitionOwnerToken { get; set; }
+        public string? LeaseOwnerToken { get; set; }
         public long FencingToken { get; set; }
         public DateTimeOffset ExpiresAt { get; set; }
     }
@@ -77,9 +78,9 @@ public sealed class MemoryLock : ICacheLock
             var state = Locks.GetOrAdd(key, static _ => new LockState());
             lock (state.Gate)
             {
-                if (state.OwnerToken is not null && state.ExpiresAt > now)
+                if (state.AcquisitionOwnerToken is not null && state.ExpiresAt > now)
                 {
-                    if (!string.Equals(state.OwnerToken, ownerToken, StringComparison.Ordinal))
+                    if (!string.Equals(state.AcquisitionOwnerToken, ownerToken, StringComparison.Ordinal))
                     {
                         activity?.SetTag("naravel.cache.outcome", "contended");
                         CacheTelemetry.RecordLockOperation("acquire", "contended");
@@ -90,16 +91,17 @@ public sealed class MemoryLock : ICacheLock
                     activity?.SetTag("naravel.cache.outcome", "acquired");
                     CacheTelemetry.RecordLockOperation("acquire", "acquired");
                     return Task.FromResult<CacheLockLease?>(CacheLockLease.Create(
-                        this, name, ownerToken, state.FencingToken, ttl, _timeProvider, acquisitionTimestamp));
+                        this, name, state.LeaseOwnerToken!, state.FencingToken, ttl, _timeProvider, acquisitionTimestamp));
                 }
 
                 state.FencingToken = checked(state.FencingToken + 1);
-                state.OwnerToken = ownerToken;
+                state.AcquisitionOwnerToken = ownerToken;
+                state.LeaseOwnerToken = Guid.NewGuid().ToString("N");
                 state.ExpiresAt = now + ttl;
                 activity?.SetTag("naravel.cache.outcome", "acquired");
                 CacheTelemetry.RecordLockOperation("acquire", "acquired");
                 return Task.FromResult<CacheLockLease?>(CacheLockLease.Create(
-                    this, name, ownerToken, state.FencingToken, ttl, _timeProvider, acquisitionTimestamp));
+                    this, name, state.LeaseOwnerToken!, state.FencingToken, ttl, _timeProvider, acquisitionTimestamp));
             }
         }
         catch
@@ -125,12 +127,13 @@ public sealed class MemoryLock : ICacheLock
 
             lock (state.Gate)
             {
-                var released = state.OwnerToken is not null
+                var released = state.LeaseOwnerToken is not null
                     && state.ExpiresAt > _timeProvider.GetUtcNow()
-                    && string.Equals(state.OwnerToken, ownerToken, StringComparison.Ordinal);
+                    && string.Equals(state.LeaseOwnerToken, ownerToken, StringComparison.Ordinal);
                 if (released)
                 {
-                    state.OwnerToken = null;
+                    state.AcquisitionOwnerToken = null;
+                    state.LeaseOwnerToken = null;
                     state.ExpiresAt = default;
                 }
 
@@ -158,9 +161,9 @@ public sealed class MemoryLock : ICacheLock
 
             lock (state.Gate)
             {
-                var renewed = state.OwnerToken is not null
+                var renewed = state.LeaseOwnerToken is not null
                     && state.ExpiresAt > _timeProvider.GetUtcNow()
-                    && string.Equals(state.OwnerToken, ownerToken, StringComparison.Ordinal);
+                    && string.Equals(state.LeaseOwnerToken, ownerToken, StringComparison.Ordinal);
                 if (renewed) state.ExpiresAt = _timeProvider.GetUtcNow() + ttl;
                 return RecordRenewal(activity, renewed);
             }

@@ -58,8 +58,11 @@ public sealed class CacheLockTests
         time.Advance(TimeSpan.FromSeconds(2));
         var reacquired = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(5), "stable-owner"))!;
 
-        reacquired.OwnerToken.Should().Be(original.OwnerToken);
+        reacquired.OwnerToken.Should().NotBe(original.OwnerToken);
         reacquired.FencingToken.Should().BeGreaterThan(original.FencingToken!.Value);
+        (await cacheLock.ReleaseAsync("job", original.OwnerToken)).Should().BeFalse();
+        (await cacheLock.RenewAsync("job", original.OwnerToken, TimeSpan.FromSeconds(5))).Should().BeFalse();
+        (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(5), "competitor")).Should().BeNull();
         await original.DisposeAsync();
         await reacquired.DisposeAsync();
     }

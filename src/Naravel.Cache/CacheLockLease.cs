@@ -56,7 +56,7 @@ public sealed class CacheLockLease : IAsyncDisposable
         _leaseEnd = ttl.Ticks;
     }
 
-    /// <summary>The opaque identity that owns the lock. Do not log or expose it.</summary>
+    /// <summary>The opaque, generation-specific token required to renew or release this lease. Do not log or expose it.</summary>
     public string OwnerToken { get; }
 
     /// <summary>The fencing token issued by a fencing-capable provider; otherwise null.</summary>
