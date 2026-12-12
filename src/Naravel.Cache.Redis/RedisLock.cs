@@ -22,26 +22,30 @@ public sealed class RedisLock : ICacheLock, IDisposable
         local owner = redis.call('hget', KEYS[1], 'owner')
         if owner then
             if owner == ARGV[1] then
-                redis.call('pexpire', KEYS[1], ARGV[2])
-                return redis.call('hget', KEYS[1], 'fence')
+                local leaseOwner = redis.call('hget', KEYS[1], 'leaseOwner')
+                if not leaseOwner then
+                    return {-1, ''}
+                end
+                redis.call('pexpire', KEYS[1], ARGV[3])
+                return {redis.call('hget', KEYS[1], 'fence'), leaseOwner}
             end
-            return 0
+            return {0, ''}
         end
         local fence = redis.call('incr', KEYS[2])
-        redis.call('hset', KEYS[1], 'owner', ARGV[1], 'fence', fence)
-        redis.call('pexpire', KEYS[1], ARGV[2])
-        return fence
+        redis.call('hset', KEYS[1], 'owner', ARGV[1], 'leaseOwner', ARGV[2], 'fence', fence)
+        redis.call('pexpire', KEYS[1], ARGV[3])
+        return {fence, ARGV[2]}
         """;
 
     private const string ReleaseScript = """
-        if redis.call('hget', KEYS[1], 'owner') == ARGV[1] then
+        if redis.call('hget', KEYS[1], 'leaseOwner') == ARGV[1] then
             return redis.call('del', KEYS[1])
         end
         return 0
         """;
 
     private const string RenewScript = """
-        if redis.call('hget', KEYS[1], 'owner') == ARGV[1] then
+        if redis.call('hget', KEYS[1], 'leaseOwner') == ARGV[1] then
             return redis.call('pexpire', KEYS[1], ARGV[2])
         end
         return 0
@@ -119,21 +123,30 @@ public sealed class RedisLock : ICacheLock, IDisposable
             var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
             var keys = GetKeys(name);
             var milliseconds = Math.Max(1L, (long)Math.Ceiling(ttl.TotalMilliseconds));
-            var result = (long)await database.ScriptEvaluateAsync(
+            var candidateLeaseOwner = Guid.NewGuid().ToString("N");
+            var result = (RedisResult[]?)await database.ScriptEvaluateAsync(
                 AcquireScript,
                 new RedisKey[] { keys.Lease, keys.Counter },
-                new RedisValue[] { ownerToken, milliseconds }).ConfigureAwait(false);
+                new RedisValue[] { ownerToken, candidateLeaseOwner, milliseconds }).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("Redis returned no result for the lock acquisition script.");
+            var fence = (long)result[0];
 
-            if (result <= 0)
+            if (fence == -1)
+                throw new InvalidOperationException(
+                    "This Redis lock has a legacy lease without a generation token; retry after its existing TTL expires.");
+
+            if (fence <= 0)
             {
                 activity?.SetTag("naravel.cache.outcome", "contended");
                 CacheTelemetry.RecordLockOperation("acquire", "contended");
                 return null;
             }
 
+            var leaseOwnerToken = (string?)result[1]
+                ?? throw new InvalidOperationException("Redis acquired a lock without returning its lease generation token.");
             activity?.SetTag("naravel.cache.outcome", "acquired");
             CacheTelemetry.RecordLockOperation("acquire", "acquired");
-            return CacheLockLease.Create(this, name, ownerToken, result, ttl, _timeProvider, acquisitionTimestamp);
+            return CacheLockLease.Create(this, name, leaseOwnerToken, fence, ttl, _timeProvider, acquisitionTimestamp);
         }
         catch
         {

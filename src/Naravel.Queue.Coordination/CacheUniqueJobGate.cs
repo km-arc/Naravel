@@ -21,6 +21,28 @@ internal sealed class CacheUniqueJobGate(ICacheLock locks) : IUniqueJobGate
 
     private readonly ConcurrentDictionary<string, LeaseEntry> _leases = new(StringComparer.Ordinal);
 
+    public async Task<string?> TryAcquireForDispatchAsync(
+        string key,
+        string ownerToken,
+        TimeSpan ttl,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerToken);
+        if (ttl <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(ttl), "The unique lock lifetime must be positive.");
+
+        var lockName = CoordinationKeys.Unique(key);
+        var lease = await locks.AcquireAsync(
+            lockName,
+            ttl,
+            ownerToken,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (lease is null) return null;
+
+        await lease.StopRenewingWithoutReleaseAsync().ConfigureAwait(false);
+        return lease.OwnerToken;
+    }
+
     public async Task<bool> TryAcquireAsync(
         string key,
         string ownerToken,

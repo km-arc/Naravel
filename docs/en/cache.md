@@ -247,19 +247,24 @@ public sealed class OrderProcessor(LockManager locks)
 }
 ```
 
-`ICacheLock.AcquireAsync` returns a renewable `CacheLockLease`, or `null` when another owner holds the lock. A null
-`ownerToken` generates a random token; supplying an existing token makes acquisition idempotent while that owner still
-holds the lock, refreshes the TTL, and returns the same fencing token. A different token cannot take a held lock.
-After expiry, reacquiring with the same owner token receives a new, higher fencing token. `ReleaseAsync`, `RenewAsync`
-and stale terminal work compare the owner or reservation token, so stale actors return `false` or no-op without
-changing a newer owner's state.
+`ICacheLock.AcquireAsync` returns a renewable `CacheLockLease`, or `null` when another owner holds the lock. The
+optional `ownerToken` is a stable acquisition identity: a null value generates one, and reacquiring with the same
+identity while the lease is live is idempotent, refreshes the TTL, and returns the same lease generation and fencing
+token. After expiry, the same identity receives a new, higher fencing token and a different generation-specific
+`CacheLockLease.OwnerToken`. `ReleaseAsync` and `RenewAsync` require that lease token, not the stable acquisition
+identity. A stale generation therefore cannot renew or release its replacement, even when both were acquired with
+the same stable identity.
 
 Redis stores one lease hash and one persistent counter per lock name. For example, with the configured prefix, the
-keys are `<Prefix>:lock:v2:{<sha256-name>}:lease` and `<Prefix>:lock:v2:{<sha256-name>}:fence`. The lease hash contains `owner` and
-`fence` fields and expires with `PEXPIRE`; the counter uses `INCR` and has no TTL. The shared `{<sha256-name>}` hash
-tag keeps both keys in one Redis Cluster slot. Redis scripts acquire, idempotently refresh, renew, and release with
-owner comparison. Memory uses an atomic in-process lock and a per-name counter that is not reset while the process
-lives.
+keys are `<Prefix>:lock:v2:{<sha256-name>}:lease` and `<Prefix>:lock:v2:{<sha256-name>}:fence`. The lease hash contains
+the stable `owner` identity, generation-specific `leaseOwner`, and `fence` fields; it expires with `PEXPIRE`, while
+the counter uses `INCR` and has no TTL. The shared `{<sha256-name>}` hash tag keeps both keys in one Redis Cluster
+slot. One Lua script compares the stable identity, increments the counter for a new generation, and writes the lease
+fields atomically; renewal and release compare `leaseOwner` inside their scripts. Memory uses an atomic in-process
+lock with the same identity/generation distinction and a per-name counter that is not reset while the process lives.
+For a rolling upgrade, a v2 lease created by an older version has no `leaseOwner`; reacquiring that same identity
+throws an explicit error and leaves the lease untouched until its existing TTL expires. Drain old lock users or allow
+their leases to expire before retrying those operations.
 
 The public `FencingGuarantee` has three values:
 
@@ -275,11 +280,12 @@ Memcached reports `SupportsFencing == false`. Its provider is registered with `L
 explicit, but acquisition, renewal and release throw `NotSupportedException`: Aerx does not expose a safe CAS-based
 compare-and-delete operation for the lock owner. No fixed-lease or unfenced fallback is provided.
 
-Every lease exposes `OwnerToken`, `FencingToken` (`null` only for a provider that reports no fencing support), and a
-cooperative `CancellationToken` that is cancelled when renewal fails or ownership is lost. Dispose it with
-`await using`; disposal stops renewal and releases only if the owner token still matches. Renewal runs approximately
-every third of the TTL. The `BlockAsync` and `TryRunAsync` helpers manage that lease for the callback. These are
-leases, not a guarantee of mutual exclusion if work outlives lease loss: cancellation is cooperative.
+Every lease exposes its generation-specific `OwnerToken`, `FencingToken` (`null` only for a provider that reports no
+fencing support), and a cooperative `CancellationToken` that is cancelled when renewal fails or ownership is lost.
+Dispose it with `await using`; disposal stops renewal and releases only if that exact generation still matches.
+Renewal runs approximately every third of the TTL. The `BlockAsync` and `TryRunAsync` helpers manage that lease for
+the callback. These are leases, not a guarantee of mutual exclusion if work outlives lease loss: cancellation is
+cooperative.
 
 For correctness-sensitive writes, pass `requireFencing: true` to `AcquireAsync` and make the protected resource
 atomically reject any fencing token that is not greater than its last accepted token. Tokens alone do not fence a

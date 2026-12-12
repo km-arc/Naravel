@@ -69,7 +69,7 @@ public sealed class RedisProviderTests
         acquired!.FencingToken.Should().Be(7);
         proxy.ScriptResult = 1L;
         await acquired.DisposeAsync();
-        proxy.LastScript.Should().Contain("redis.call('hget', KEYS[1], 'owner') == ARGV[1]");
+        proxy.LastScript.Should().Contain("redis.call('hget', KEYS[1], 'leaseOwner') == ARGV[1]");
     }
 
     [Fact]
@@ -83,7 +83,7 @@ public sealed class RedisProviderTests
 
         proxy.ScriptResult = 1L;
         (await cacheLock.RenewAsync("order", "token", TimeSpan.FromSeconds(5))).Should().BeTrue();
-        proxy.LastScript.Should().Contain("redis.call('hget', KEYS[1], 'owner') == ARGV[1]").And.Contain("pexpire");
+        proxy.LastScript.Should().Contain("redis.call('hget', KEYS[1], 'leaseOwner') == ARGV[1]").And.Contain("pexpire");
 
         proxy.ScriptResult = 0L;
         (await cacheLock.RenewAsync("order", "token", TimeSpan.FromSeconds(5))).Should().BeFalse();
@@ -276,6 +276,12 @@ public sealed class RedisProviderTests
             if (targetMethod?.Name == nameof(IDatabase.ScriptEvaluateAsync))
             {
                 LastScript = args?[0]?.ToString();
+                if (LastScript?.Contains("local owner =", StringComparison.Ordinal) == true)
+                    return Task.FromResult(RedisResult.Create(new RedisValue[]
+                    {
+                        (RedisValue)ScriptResult,
+                        (RedisValue)"lease-generation",
+                    }));
                 return Task.FromResult(RedisResult.Create((RedisValue)ScriptResult));
             }
             throw new NotSupportedException($"Unexpected Redis call: {targetMethod?.Name}");

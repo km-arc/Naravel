@@ -67,7 +67,9 @@ public class JobDispatcher : IJobDispatcher, IJobMessageFactory, IBatchMemberDis
 
         var ownerToken = message.UniqueOwnerToken
             ?? throw new InvalidOperationException("A unique job was created without its owner token.");
-        if (!await gate.TryAcquireAsync(unique.UniqueKey, ownerToken, unique.UniqueFor, renewWhileHeld: false, cancellationToken: cancellationToken))
+        var releaseOwnerToken = await gate.TryAcquireForDispatchAsync(
+            unique.UniqueKey, ownerToken, unique.UniqueFor, cancellationToken).ConfigureAwait(false);
+        if (releaseOwnerToken is null)
             return null;
 
         try
@@ -78,7 +80,7 @@ public class JobDispatcher : IJobDispatcher, IJobMessageFactory, IBatchMemberDis
         {
             // The job never reached the queue, so nothing would ever release this key: free it now instead of
             // blocking every later dispatch until the TTL runs out.
-            try { await gate.ReleaseAsync(unique.UniqueKey, ownerToken, CancellationToken.None); }
+            try { await gate.ReleaseAsync(unique.UniqueKey, releaseOwnerToken, CancellationToken.None); }
             catch { /* the original push failure is the error the caller needs; the TTL is the fallback */ }
             throw;
         }

@@ -97,6 +97,22 @@ public sealed class CacheLockLeaseTests
         }
     }
 
+    private sealed class FailingTimerTimeProvider : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
+
+        public override long GetTimestamp() => 0;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period) =>
+            throw new IOException("timer creation failed");
+    }
+
     private sealed class ScriptedLock(
         TimeProvider timeProvider,
         Func<CancellationToken, Task<bool>> renew,
@@ -104,12 +120,15 @@ public sealed class CacheLockLeaseTests
         Func<CancellationToken, Task<bool>>? release = null) : ICacheLock
     {
         private int _releaseCount;
+        private int _renewalCount;
 
         public TaskCompletionSource RenewalStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public CancellationToken RenewalToken { get; private set; }
 
         public int ReleaseCount => Volatile.Read(ref _releaseCount);
+
+        public int RenewalCount => Volatile.Read(ref _renewalCount);
 
         public bool IsShared => false;
 
@@ -145,6 +164,7 @@ public sealed class CacheLockLeaseTests
 
         public Task<bool> RenewAsync(string name, string ownerToken, TimeSpan ttl, CancellationToken cancellationToken = default)
         {
+            Interlocked.Increment(ref _renewalCount);
             RenewalToken = cancellationToken;
             onRenewalStarted?.Invoke();
             // This signal means the renewal attempt has entered the provider boundary.
@@ -243,6 +263,136 @@ public sealed class CacheLockLeaseTests
         var released = await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "competitor");
         released.Should().NotBeNull();
         await released!.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Lease_reports_fencing_guarantee_and_compatibility_capability()
+    {
+        var time = new ControlledTimeProvider();
+        var fencedLock = new MemoryLock("fencing-capability-" + Guid.NewGuid().ToString("N"), time);
+        var fenced = (await fencedLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+        fenced.FencingGuarantee.Should().Be(FencingGuarantee.MonotonicWithinProcess);
+        fenced.SupportsFencing.Should().BeTrue();
+        await fenced.DisposeAsync();
+
+        var unfencedLock = new ScriptedLock(time, _ => Task.FromResult(true));
+        var unfenced = (await unfencedLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+        unfenced.FencingGuarantee.Should().Be(FencingGuarantee.None);
+        unfenced.SupportsFencing.Should().BeFalse();
+        await unfenced.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Same_stable_owner_after_expiry_gets_a_new_generation_and_stale_lease_cannot_change_it()
+    {
+        var time = new ControlledTimeProvider();
+        var cacheLock = new MemoryLock("generation-" + Guid.NewGuid().ToString("N"), time);
+        var stale = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(1), "stable-owner"))!;
+        await stale.StopRenewingWithoutReleaseAsync();
+
+        time.Advance(TimeSpan.FromSeconds(1));
+        var current = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(5), "stable-owner"))!;
+
+        current.OwnerToken.Should().NotBe(stale.OwnerToken);
+        current.FencingToken.Should().BeGreaterThan(stale.FencingToken!.Value);
+        (await cacheLock.RenewAsync("job", stale.OwnerToken, TimeSpan.FromSeconds(5))).Should().BeFalse();
+        (await cacheLock.ReleaseAsync("job", stale.OwnerToken)).Should().BeFalse();
+
+        time.Advance(TimeSpan.FromSeconds(5) - TimeSpan.FromTicks(1));
+        (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(5), "competitor")).Should().BeNull();
+        time.Advance(TimeSpan.FromTicks(1));
+        var afterCurrentExpiry = await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(5), "competitor");
+        afterCurrentExpiry.Should().NotBeNull();
+
+        await stale.DisposeAsync();
+        await current.DisposeAsync();
+        await afterCurrentExpiry!.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Disposing_during_an_in_flight_renewal_cancels_the_loop_and_releases_once()
+    {
+        var time = new ControlledTimeProvider();
+        var cacheLock = new ScriptedLock(
+            time,
+            async cancellationToken =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                return true;
+            });
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+        time.Advance(TimeSpan.FromSeconds(1));
+        time.FireDueTimers();
+        await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+
+        cacheLock.RenewalCount.Should().Be(1);
+        cacheLock.RenewalToken.IsCancellationRequested.Should().BeTrue();
+        cacheLock.ReleaseCount.Should().Be(1);
+        lease.IsLost.Should().BeFalse();
+        time.Advance(TimeSpan.FromSeconds(10));
+        time.FireDueTimers();
+        cacheLock.RenewalCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Hanging_renewal_loses_the_lease_at_its_confirmed_deadline()
+    {
+        var time = new ControlledTimeProvider();
+        var renewal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cacheLock = new ScriptedLock(time, _ => renewal.Task);
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = lease.CancellationToken.Register(lost.SetResult);
+
+        time.Advance(TimeSpan.FromSeconds(1));
+        time.FireDueTimers();
+        await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        time.Advance(TimeSpan.FromSeconds(2));
+        time.FireDueTimers();
+        await lost.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        lease.IsLost.Should().BeTrue();
+        cacheLock.RenewalToken.IsCancellationRequested.Should().BeTrue();
+        renewal.TrySetResult(true);
+        await lease.DisposeAsync();
+        cacheLock.ReleaseCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Disposal_cancels_deadline_wait_while_an_uncancellable_renewal_is_in_flight()
+    {
+        var time = new ControlledTimeProvider();
+        var renewal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cacheLock = new ScriptedLock(time, _ => renewal.Task);
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+
+        time.Advance(TimeSpan.FromSeconds(1));
+        time.FireDueTimers();
+        await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+
+        lease.IsLost.Should().BeFalse();
+        lease.CancellationToken.IsCancellationRequested.Should().BeFalse();
+        cacheLock.RenewalToken.IsCancellationRequested.Should().BeTrue();
+        cacheLock.ReleaseCount.Should().Be(1);
+        renewal.TrySetResult(true);
+    }
+
+    [Fact]
+    public async Task Timer_creation_failure_marks_lease_lost_and_preserves_the_failure()
+    {
+        var time = new FailingTimerTimeProvider();
+        var cacheLock = new ScriptedLock(time, _ => Task.FromResult(true));
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+
+        lease.IsLost.Should().BeTrue();
+        lease.CancellationToken.IsCancellationRequested.Should().BeTrue();
+        lease.CreateLostException(null).InnerException.Should().BeOfType<IOException>()
+            .Which.Message.Should().Be("timer creation failed");
+        await lease.DisposeAsync();
+        cacheLock.ReleaseCount.Should().Be(1);
     }
 
     [Fact]

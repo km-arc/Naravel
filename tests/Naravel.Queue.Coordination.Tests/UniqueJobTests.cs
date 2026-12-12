@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -47,6 +48,80 @@ public class UniqueJobTests
                 throw new InvalidOperationException("boom");
             await Task.Delay(RunMilliseconds, cancellationToken);
             Recorder.Add(RunId, "run");
+        }
+    }
+
+    private sealed class ContendedUniqueJob : Job, IUniqueJob
+    {
+        private static readonly ConcurrentDictionary<string, TaskCompletionSource> StartedJobs = new(StringComparer.Ordinal);
+
+        public string RunId { get; set; } = "";
+        public string UniqueKey => "contended";
+        public TimeSpan UniqueFor => TimeSpan.FromMinutes(1);
+        public bool UniqueUntilProcessing => true;
+
+        public static TaskCompletionSource RegisterStart(string runId)
+        {
+            var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            StartedJobs[runId] = signal;
+            return signal;
+        }
+
+        public override Task HandleAsync(JobContext context, CancellationToken cancellationToken)
+        {
+            if (StartedJobs.TryRemove(RunId, out var signal))
+                signal.TrySetResult();
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class ContendedUniqueJobGate : IUniqueJobGate
+    {
+        public TaskCompletionSource WorkerAcquireAttempted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string? DispatchOwnerToken { get; private set; }
+        public string? ReleaseOwnerToken { get; private set; }
+        public string? CurrentOwnerToken { get; private set; }
+
+        public Task<string?> TryAcquireForDispatchAsync(
+            string key,
+            string ownerToken,
+            TimeSpan ttl,
+            CancellationToken cancellationToken)
+        {
+            DispatchOwnerToken = ownerToken;
+            CurrentOwnerToken = ownerToken;
+            return Task.FromResult<string?>(ownerToken);
+        }
+
+        public Task<bool> TryAcquireAsync(
+            string key,
+            string ownerToken,
+            TimeSpan ttl,
+            bool renewWhileHeld,
+            CancellationToken cancellationToken)
+        {
+            if (!renewWhileHeld) return Task.FromResult(true);
+
+            CurrentOwnerToken = "newer-dispatch-owner";
+            WorkerAcquireAttempted.TrySetResult();
+            return Task.FromResult(false);
+        }
+
+        public Task ReleaseAsync(string key, string ownerToken, CancellationToken cancellationToken)
+        {
+            ReleaseOwnerToken = ownerToken;
+            if (string.Equals(CurrentOwnerToken, ownerToken, StringComparison.Ordinal))
+                CurrentOwnerToken = null;
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> TryReleaseAsync(string key, string ownerToken, CancellationToken cancellationToken)
+        {
+            var wasOwner = string.Equals(CurrentOwnerToken, ownerToken, StringComparison.Ordinal);
+            ReleaseOwnerToken = ownerToken;
+            if (wasOwner) CurrentOwnerToken = null;
+            return Task.FromResult(wasOwner);
         }
     }
 
@@ -109,6 +184,28 @@ public class UniqueJobTests
 
         (await host.TryDispatch(new UniqueJobUnderTest { RunId = next, Key = key, UntilProcessing = true, RunMilliseconds = 10 }))
             .Should().NotBeNull("the first job is already running, so a new one may queue");
+    }
+
+    [Fact]
+    public async Task UntilProcessing_runs_after_a_new_owner_takes_over_and_does_not_release_that_owner()
+    {
+        var gate = new ContendedUniqueJobGate();
+        var runId = NewId();
+        var started = ContendedUniqueJob.RegisterStart(runId);
+        await using var host = new QueueTestHost(configureServices: services =>
+        {
+            AddMemoryCoordination(services);
+            services.AddSingleton<IUniqueJobGate>(gate);
+            services.AddJob<ContendedUniqueJob>();
+        });
+
+        await host.Dispatch(new ContendedUniqueJob { RunId = runId });
+        await gate.WorkerAcquireAttempted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        gate.DispatchOwnerToken.Should().NotBeNull();
+        gate.ReleaseOwnerToken.Should().Be(gate.DispatchOwnerToken);
+        gate.CurrentOwnerToken.Should().Be("newer-dispatch-owner");
     }
 
     [Fact]
@@ -198,16 +295,16 @@ public class UniqueJobTests
         await using var provider = services.BuildServiceProvider();
         var gate = provider.GetRequiredService<IUniqueJobGate>();
 
-        (await gate.TryAcquireAsync("invoice", "owner-a", TimeSpan.FromSeconds(2), renewWhileHeld: false, CancellationToken.None))
-            .Should().BeTrue();
+        var oldLeaseToken = await gate.TryAcquireForDispatchAsync("invoice", "owner-a", TimeSpan.FromSeconds(2), CancellationToken.None);
+        oldLeaseToken.Should().NotBeNull();
         time.Advance(TimeSpan.FromSeconds(2));
-        (await gate.TryAcquireAsync("invoice", "owner-b", TimeSpan.FromSeconds(30), renewWhileHeld: false, CancellationToken.None))
-            .Should().BeTrue();
+        var currentLeaseToken = await gate.TryAcquireForDispatchAsync("invoice", "owner-b", TimeSpan.FromSeconds(30), CancellationToken.None);
+        currentLeaseToken.Should().NotBeNull();
 
-        (await gate.TryReleaseAsync("invoice", "owner-a", CancellationToken.None)).Should().BeFalse();
+        (await gate.TryReleaseAsync("invoice", oldLeaseToken!, CancellationToken.None)).Should().BeFalse();
         (await gate.TryAcquireAsync("invoice", "owner-c", TimeSpan.FromSeconds(30), renewWhileHeld: false, CancellationToken.None))
             .Should().BeFalse("owner-b still owns the unique key");
-        (await gate.TryReleaseAsync("invoice", "owner-b", CancellationToken.None)).Should().BeTrue();
+        (await gate.TryReleaseAsync("invoice", currentLeaseToken!, CancellationToken.None)).Should().BeTrue();
     }
 
     [Fact]
@@ -226,20 +323,20 @@ public class UniqueJobTests
         await using var provider = services.BuildServiceProvider();
         var gate = provider.GetRequiredService<IUniqueJobGate>();
 
-        (await gate.TryAcquireAsync("job", "owner-a", TimeSpan.FromSeconds(1), renewWhileHeld: false, CancellationToken.None))
-            .Should().BeTrue();
+        var oldLeaseToken = await gate.TryAcquireForDispatchAsync("job", "owner-a", TimeSpan.FromSeconds(1), CancellationToken.None);
+        oldLeaseToken.Should().NotBeNull();
         time.Advance(TimeSpan.FromSeconds(1));
-        var staleRelease = gate.TryReleaseAsync("job", "owner-a", CancellationToken.None);
+        var staleRelease = gate.TryReleaseAsync("job", oldLeaseToken!, CancellationToken.None);
         await entered.Task;
 
-        (await gate.TryAcquireAsync("job", "owner-b", TimeSpan.FromSeconds(30), renewWhileHeld: false, CancellationToken.None))
-            .Should().BeTrue();
+        var currentLeaseToken = await gate.TryAcquireForDispatchAsync("job", "owner-b", TimeSpan.FromSeconds(30), CancellationToken.None);
+        currentLeaseToken.Should().NotBeNull();
         allowRelease.TrySetResult();
 
         (await staleRelease).Should().BeFalse();
         (await gate.TryAcquireAsync("job", "owner-c", TimeSpan.FromSeconds(30), renewWhileHeld: false, CancellationToken.None))
             .Should().BeFalse();
-        (await gate.TryReleaseAsync("job", "owner-b", CancellationToken.None)).Should().BeTrue();
+        (await gate.TryReleaseAsync("job", currentLeaseToken!, CancellationToken.None)).Should().BeTrue();
     }
 
     private sealed class BlockingReleaseLock(

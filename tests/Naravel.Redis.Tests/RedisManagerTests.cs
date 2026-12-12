@@ -41,7 +41,15 @@ public class CountingDatabase : DispatchProxy
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
         if (targetMethod?.Name == nameof(IDatabase.ScriptEvaluateAsync))
+        {
+            if (args?[0]?.ToString()?.Contains("local owner =", StringComparison.Ordinal) == true)
+                return Task.FromResult(RedisResult.Create(new RedisValue[]
+                {
+                    (RedisValue)1,
+                    (RedisValue)"lease-generation",
+                }));
             return Task.FromResult(RedisResult.Create((RedisValue)1));
+        }
 
         return CountingMultiplexer.DefaultReturn(targetMethod?.ReturnType);
     }

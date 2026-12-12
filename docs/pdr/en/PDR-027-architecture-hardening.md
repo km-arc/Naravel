@@ -308,6 +308,10 @@ compatibility path. This is a deliberate 0.4.0 breaking change under OD-09.
 4. Cooperative cancellation is not fencing for a resource that does not enforce the token. Preserve this caveat in
    core docs, affected package pages and release notes.
 
+**Owner-approved Phase 6 lease-generation decision:** `AcquireAsync.ownerToken` remains the stable idempotency identity; each lease generation gets a distinct `CacheLockLease.OwnerToken`. Reacquiring while live returns the same generation; after expiry it returns a higher fence and new lease token.
+Memory compares lease tokens under its state lock. Redis stores stable `owner` separately from generation `leaseOwner`; acquire, counter increment and lease writes are atomic in Lua, while renew/release compare `leaseOwner`.
+Queue envelopes persist `UniqueOwnerToken`; failed-push cleanup uses the dispatch gate's returned generation token. Legacy Redis v2 hashes without `leaseOwner` remain untouched and are not reacquired; same-identity acquisition throws until their existing TTL expires.
+
 Owner update (2026-12-06): the owner clarified the queue ownership direction during R36.3: retries retain one stable message owner token, while
 reservation identity changes per delivery. This supersedes the earlier `messageId + deliveryAttempt` proposal and the
 idea of transferring ownership. The reason is that retry is the same unique job, whereas a stale worker is fenced by

@@ -50,11 +50,34 @@ public sealed class RedisLockCapabilityServerTests
 
         var repeated = (await locks.AcquireAsync("expire-delete", TimeSpan.FromMinutes(5), "stable-owner"))!;
 
-        repeated.OwnerToken.Should().Be(first.OwnerToken);
+        repeated.OwnerToken.Should().NotBe(first.OwnerToken);
         repeated.FencingToken.Should().BeGreaterThan(first.FencingToken!.Value);
         repeated.FencingGuarantee.Should().Be(Naravel.Cache.Abstractions.FencingGuarantee.MonotonicWhileCounterPersists);
         repeated.SupportsFencing.Should().BeTrue();
+        (await locks.RenewAsync("expire-delete", first.OwnerToken, TimeSpan.FromMinutes(5))).Should().BeFalse();
+        (await locks.ReleaseAsync("expire-delete", first.OwnerToken)).Should().BeFalse();
+        (await locks.AcquireAsync("expire-delete", TimeSpan.FromMinutes(5), "competitor")).Should().BeNull();
+        await first.DisposeAsync();
         await repeated.DisposeAsync();
+    });
+
+    [ServiceFact("NARAVEL_TEST_REDIS")]
+    public Task Legacy_lease_without_generation_token_fails_explicitly_until_expiry() => WithLockAsync(async (locks, multiplexer) =>
+    {
+        var keys = locks.GetKeys("legacy-generation");
+        var database = multiplexer.GetDatabase();
+        await database.HashSetAsync(keys.Lease, new HashEntry[]
+        {
+            new("owner", "stable-owner"),
+            new("fence", "7"),
+        });
+        await database.KeyExpireAsync(keys.Lease, TimeSpan.FromMinutes(5));
+
+        var act = () => locks.AcquireAsync("legacy-generation", TimeSpan.FromMinutes(5), "stable-owner");
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*legacy lease without a generation token*");
+        (await database.KeyExistsAsync(keys.Lease)).Should().BeTrue("the old holder's lease is not modified");
     });
 
     [ServiceFact("NARAVEL_TEST_REDIS")]

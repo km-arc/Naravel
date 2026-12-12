@@ -13,7 +13,7 @@ public interface ICacheLock
     /// <summary>Attempts to acquire a renewing lease, or returns null when another owner holds the lock.</summary>
     /// <param name="name">The lock name.</param>
     /// <param name="ttl">The backend lease duration. The returned lease renews at approximately one third of this duration.</param>
-    /// <param name="ownerToken">An optional stable owner identity. A null value generates a random token.</param>
+    /// <param name="ownerToken">An optional stable acquisition identity used for idempotent reacquisition. A null value generates a random identity.</param>
     /// <param name="requireFencing">When true, acquisition fails if the provider cannot issue fencing tokens.</param>
     /// <param name="cancellationToken">Cancels acquisition; it does not cancel the returned lease.</param>
     /// <returns>The held lease, or null when a different owner already holds it.</returns>
@@ -25,10 +25,10 @@ public interface ICacheLock
         bool requireFencing = false,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Releases a lock only when <paramref name="ownerToken"/> still owns it.</summary>
+    /// <summary>Releases a lock only when <paramref name="ownerToken"/> is the generation-specific token returned by its lease.</summary>
     Task<bool> ReleaseAsync(string name, string ownerToken, CancellationToken cancellationToken = default);
 
-    /// <summary>Renews a lock only when <paramref name="ownerToken"/> still owns it.</summary>
+    /// <summary>Renews a lock only when <paramref name="ownerToken"/> is the generation-specific token returned by its lease.</summary>
     Task<bool> RenewAsync(string name, string ownerToken, TimeSpan ttl, CancellationToken cancellationToken = default);
 
     /// <summary>The strongest fencing guarantee this provider can make.</summary>
