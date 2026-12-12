@@ -35,6 +35,46 @@ public sealed class SchedulerOverlapLeaseTests
     }
 
     [Fact]
+    public async Task An_on_one_server_task_is_skipped_when_its_slot_lease_is_busy()
+    {
+        var cacheLock = new PlainLock { Busy = true };
+        var handlerRuns = 0;
+        var (scheduler, outcomes) = Build(schedule => schedule.Call("t", (_, _) =>
+        {
+            Interlocked.Increment(ref handlerRuns);
+            return Task.CompletedTask;
+        }).OnOneServer(), cacheLock, new ManualClock(), new LogSink());
+
+        await scheduler.RunDueAsync(Minute).WaitAsync(TimeSpan.FromSeconds(10));
+
+        handlerRuns.Should().Be(0);
+        outcomes.Should().Equal("skipped_other_server");
+        cacheLock.AcquireNames.Should().ContainSingle().Which.Should().StartWith("schedule:slot:t:");
+        cacheLock.ReleaseCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task An_on_one_server_slot_is_released_at_its_configured_expiry()
+    {
+        var cacheLock = new PlainLock();
+        var time = new ManualClock();
+        var (scheduler, outcomes) = Build(
+            schedule => schedule.Call("t", (_, _) => Task.CompletedTask).OnOneServer(),
+            cacheLock,
+            time,
+            new LogSink());
+
+        await scheduler.RunDueAsync(Minute).WaitAsync(TimeSpan.FromSeconds(10));
+
+        outcomes.Should().Equal("succeeded");
+        cacheLock.ReleaseCount.Should().Be(0, "the slot stays held for the rest of the scheduled minute");
+        time.Advance(TimeSpan.FromMinutes(5));
+        await cacheLock.ReleaseStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cacheLock.ReleaseCount.Should().Be(1);
+        cacheLock.ReleasedTokens.Should().Equal(cacheLock.IssuedToken);
+    }
+
+    [Fact]
     public async Task A_long_overlap_time_is_the_longest_hold_while_the_lock_itself_gets_a_one_minute_lease()
     {
         var cacheLock = new RefreshableLock();
@@ -340,6 +380,7 @@ public sealed class SchedulerOverlapLeaseTests
         public List<string> AcquireNames { get; } = [];
         public List<TimeSpan> AcquireTtls { get; } = [];
         public List<string> ReleasedTokens { get; } = [];
+        public TaskCompletionSource ReleaseStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int ReleaseCount => Volatile.Read(ref _releaseCount);
 
         public bool SupportsFencing => false;
@@ -359,6 +400,7 @@ public sealed class SchedulerOverlapLeaseTests
             cancellationToken.ThrowIfCancellationRequested();
             Interlocked.Increment(ref _releaseCount);
             ReleasedTokens.Add(ownerToken);
+            ReleaseStarted.TrySetResult();
             return ReleaseThrows ? Task.FromException<bool>(new IOException("the lock store is unreachable")) : Task.FromResult(ReleaseResult);
         }
 
