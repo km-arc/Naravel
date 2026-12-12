@@ -145,7 +145,8 @@ public sealed class FileDriverSizeCancellationTests : IDisposable
         await cts.CancelAsync();
         Func<Task> cancelledPush = () => driver.PushAsync(new QueuedMessage { Queue = "emails", JobType = "x", Payload = "{}" }, cts.Token);
         await cancelledPush.Should().ThrowAsync<OperationCanceledException>();
-        Directory.EnumerateFiles(pendingDir, "*.tmp").Should().BeEmpty();
+        if (Directory.Exists(pendingDir))
+            Directory.EnumerateFiles(pendingDir, "*.tmp").Should().BeEmpty();
 
         var collidingMessage = new QueuedMessage
         {
@@ -161,5 +162,37 @@ public sealed class FileDriverSizeCancellationTests : IDisposable
         Func<Task> failedMove = () => driver.PushAsync(collidingMessage, CancellationToken.None);
         await failedMove.Should().ThrowAsync<Exception>();
         Directory.EnumerateFiles(pendingDir, "*.tmp").Should().BeEmpty();
+    }
+}
+
+public sealed class FileDriverPopCancellationTests : IDisposable
+{
+    private readonly string _outer = Path.Combine(Path.GetTempPath(), "naravel-tests-" + Guid.NewGuid().ToString("N"));
+    private string BasePath => Path.Combine(_outer, "base");
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_outer)) Directory.Delete(_outer, recursive: true);
+    }
+
+    [Fact]
+    public async Task Cancellation_during_empty_queue_reclaim_is_observed_before_returning_null()
+    {
+        using var cts = new CancellationTokenSource();
+        var timeProvider = new CallbackTimeProvider(() => cts.Cancel());
+        var driver = new FileQueueDriver(BasePath, timeProvider: timeProvider);
+
+        Func<Task> pop = async () => await driver.PopAsync("emails", cts.Token);
+
+        await pop.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    private sealed class CallbackTimeProvider(Action onGetUtcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow()
+        {
+            onGetUtcNow();
+            return DateTimeOffset.UnixEpoch;
+        }
     }
 }

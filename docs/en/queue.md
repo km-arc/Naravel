@@ -473,20 +473,29 @@ clear the stored token when an expired reservation is reclaimed. Legacy envelope
 driver-specific legacy behavior. Delivery remains at-least-once.
 
 Unique jobs also carry an opaque `UniqueOwnerToken` in the same envelope. It is generated once at dispatch and
-preserved through retries; `ReservationId` changes on each delivery. Upgrading the **Database** driver requires
-`ReservationId`, `UniqueOwnerToken` and `ReservationExpiresAtTicks` on the jobs table. Apply an EF migration (for the
-default table, run each statement separately):
+preserved through retries; `ReservationId` changes on each delivery. The 0.3.0 Database schema already has
+`ReservationId`; do **not** add it again. The new Database columns are nullable
+`UniqueOwnerToken varchar(64)` and `ReservationExpiresAtTicks bigint` (use `TEXT` and `INTEGER` on SQLite).
+For rows queued by 0.3.0, backfill `UniqueOwnerToken` from the message id, which was the old unique-job owner id:
 
 ```sql
-ALTER TABLE QueueJobs ADD ReservationId varchar(64) NULL;
 ALTER TABLE QueueJobs ADD UniqueOwnerToken varchar(64) NULL;
 ALTER TABLE QueueJobs ADD ReservationExpiresAtTicks bigint NULL;
+UPDATE QueueJobs SET UniqueOwnerToken = Id WHERE UniqueOwnerToken IS NULL;
 ```
 
-Apply the migration **before** deploying the new package, otherwise queue operations fail with an unknown-column error.
-Existing reserved rows without an expiry (including rows without a reservation token) are treated as stale and reclaimed
-on the first poll after upgrade; they may therefore be delivered again. For SQLite, use `INTEGER` instead of `bigint`
-for `ReservationExpiresAtTicks`.
+The migration must also replace the old polling index and create `QueueBatchesMembers` for durable batch
+publication recovery. This short snippet is not the complete production migration: generate the full EF Core
+migration using `modelBuilder.ConfigureQueueJobs()`, including the member table's keys and indexes.
+See the [0.3.0 to 0.4.0 migration guide](../migration/0.3-to-0.4.md#database-queue-schema-migration)
+for the full provider-specific and one-time SQLite steps.
+
+Apply the schema migration **before** deploying 0.4.0, but only after every 0.3.0 worker has stopped and drained.
+The 0.4.0 Database driver treats a row with non-null `ReservedAt` and null
+`ReservationExpiresAtTicks` as stale and reclaims it on its first poll. Check
+`SELECT COUNT(*) FROM QueueJobs WHERE ReservedAt IS NOT NULL` and settle or deliberately abandon any
+remaining reservations before starting a 0.4.0 worker. Otherwise a still-running 0.3.0 job may be delivered
+again and execute concurrently. For SQLite, use `INTEGER` for `ReservationExpiresAtTicks`.
 Fencing does not make a long job safe: it still runs twice if it exceeds the visibility timeout, so keep
 `VisibilityTimeoutSeconds` above your longest job.
 

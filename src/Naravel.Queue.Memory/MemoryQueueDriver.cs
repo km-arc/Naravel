@@ -14,11 +14,15 @@ namespace Naravel.Queue.Memory;
 /// </summary>
 public class MemoryQueueDriver : IQueueDriver
 {
-    // Keyed by "connectionName::queueName" so multiple connections configured with the memory
-    // driver don't accidentally share state.
-    private static readonly ConcurrentDictionary<string, List<QueuedMessage>> Queues = new();
-    private static readonly ConcurrentDictionary<string, object> Locks = new();
-    private static readonly ConcurrentDictionary<string, QueuedMessage> Failed = new();
+    private sealed class QueueState
+    {
+        public List<QueuedMessage> Messages { get; } = [];
+        public object SyncGate { get; } = new();
+        public int ActiveOperations;
+    }
+
+    private static readonly object StateRegistryGate = new();
+    private static readonly ConcurrentDictionary<string, QueueState> States = new();
 
     private readonly string _connectionName;
     private readonly TimeProvider _timeProvider;
@@ -51,8 +55,51 @@ public class MemoryQueueDriver : IQueueDriver
     }
 
     private string Key(string queue) => $"{_connectionName}::{queue}";
-    private List<QueuedMessage> GetQueue(string queue) => Queues.GetOrAdd(Key(queue), _ => new List<QueuedMessage>());
-    private object GetLock(string queue) => Locks.GetOrAdd(Key(queue), _ => new object());
+
+    private (QueueState State, string Key) Enter(string queue)
+    {
+        var key = Key(queue);
+        lock (StateRegistryGate)
+        {
+            var state = States.GetOrAdd(key, _ => new QueueState());
+            state.ActiveOperations++;
+            return (state, key);
+        }
+    }
+
+    private void Leave(string queueKey, QueueState state)
+    {
+        lock (StateRegistryGate)
+        {
+            state.ActiveOperations--;
+            if (state.ActiveOperations == 0 && state.Messages.Count == 0
+                && States.TryGetValue(queueKey, out var current)
+                && ReferenceEquals(current, state))
+            {
+                States.TryRemove(queueKey, out _);
+            }
+        }
+    }
+
+    private T WithQueue<T>(string queue, CancellationToken cancellationToken, Func<QueueState, T> action)
+    {
+        var (state, key) = Enter(queue);
+        lock (state.SyncGate)
+        {
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return action(state);
+            }
+            finally
+            {
+                Leave(key, state);
+            }
+        }
+    }
+
+    internal static int StateCountForTests(string keyPrefix)
+        => States.Keys.Count(key => key.StartsWith(keyPrefix, StringComparison.Ordinal));
 
     /// <inheritdoc />
     public Task PushAsync(QueuedMessage message, CancellationToken cancellationToken = default)
@@ -62,7 +109,11 @@ public class MemoryQueueDriver : IQueueDriver
         if (message.CreatedAt == default) message.CreatedAt = now;
         if (message.AvailableAt == default) message.AvailableAt = now;
 
-        lock (GetLock(message.Queue)) { GetQueue(message.Queue).Add(message); }
+        WithQueue(message.Queue, cancellationToken, state =>
+        {
+            state.Messages.Add(message);
+            return true;
+        });
         return Task.CompletedTask;
     }
 
@@ -71,10 +122,9 @@ public class MemoryQueueDriver : IQueueDriver
     {
         cancellationToken.ThrowIfCancellationRequested();
         var now = _timeProvider.GetUtcNow();
-        lock (GetLock(queue))
+        return Task.FromResult(WithQueue(queue, cancellationToken, state =>
         {
-            var messages = GetQueue(queue);
-            foreach (var expired in messages.Where(message =>
+            foreach (var expired in state.Messages.Where(message =>
                          message.ReservedAt is { } reservedAt && reservedAt + _visibilityTimeout <= now))
             {
                 expired.ReservedAt = null;
@@ -82,18 +132,18 @@ public class MemoryQueueDriver : IQueueDriver
                 expired.Attempts++;
             }
 
-            var candidate = messages
+            var candidate = state.Messages
                 .Where(m => m.ReservedAt == null && m.AvailableAt <= now)
                 .OrderByDescending(m => m.Priority)
                 .ThenBy(m => m.AvailableAt)
                 .FirstOrDefault();
 
-            if (candidate == null) return Task.FromResult<QueuedMessage?>(null);
+            if (candidate == null) return (QueuedMessage?)null;
 
             candidate.ReservedAt = now;
             candidate.ReservationId = Guid.NewGuid().ToString("N");
-            return Task.FromResult<QueuedMessage?>(QueueEnvelopeJson.Clone(candidate));
-        }
+            return QueueEnvelopeJson.Clone(candidate);
+        }));
     }
 
     /// <inheritdoc />
@@ -104,14 +154,13 @@ public class MemoryQueueDriver : IQueueDriver
     public Task<bool> TryAckAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        lock (GetLock(message.Queue))
+        return Task.FromResult(WithQueue(message.Queue, cancellationToken, state =>
         {
-            var queue = GetQueue(message.Queue);
-            var existing = queue.FirstOrDefault(m => m.Id == message.Id);
-            if (existing is null || !OwnsReservation(existing, message, _timeProvider.GetUtcNow())) return Task.FromResult(false);
-            queue.Remove(existing);
-            return Task.FromResult(true);
-        }
+            var existing = state.Messages.FirstOrDefault(m => m.Id == message.Id);
+            if (existing is null || !OwnsReservation(existing, message, _timeProvider.GetUtcNow())) return false;
+            state.Messages.Remove(existing);
+            return true;
+        }));
     }
 
     /// <inheritdoc />
@@ -122,17 +171,17 @@ public class MemoryQueueDriver : IQueueDriver
     public Task<bool> TryReleaseAsync(QueuedMessage message, TimeSpan delay, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        lock (GetLock(message.Queue))
+        return Task.FromResult(WithQueue(message.Queue, cancellationToken, state =>
         {
-            var existing = GetQueue(message.Queue).FirstOrDefault(m => m.Id == message.Id);
-            if (existing == null || !OwnsReservation(existing, message, _timeProvider.GetUtcNow())) return Task.FromResult(false);
+            var existing = state.Messages.FirstOrDefault(m => m.Id == message.Id);
+            if (existing == null || !OwnsReservation(existing, message, _timeProvider.GetUtcNow())) return false;
             existing.Attempts = message.Attempts;
             existing.Error = message.Error;
             existing.ReservedAt = null;
             existing.ReservationId = null;
             existing.AvailableAt = _timeProvider.GetUtcNow() + delay;
-        }
-        return Task.FromResult(true);
+            return true;
+        }));
     }
 
     /// <inheritdoc />
@@ -143,15 +192,13 @@ public class MemoryQueueDriver : IQueueDriver
     public Task<bool> TryFailAsync(QueuedMessage message, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        lock (GetLock(message.Queue))
+        return Task.FromResult(WithQueue(message.Queue, cancellationToken, state =>
         {
-            var queue = GetQueue(message.Queue);
-            var existing = queue.FirstOrDefault(m => m.Id == message.Id);
-            if (existing is null || !OwnsReservation(existing, message, _timeProvider.GetUtcNow())) return Task.FromResult(false);
-            queue.Remove(existing);
-            Failed[message.Id] = QueueEnvelopeJson.Clone(message);
-            return Task.FromResult(true);
-        }
+            var existing = state.Messages.FirstOrDefault(m => m.Id == message.Id);
+            if (existing is null || !OwnsReservation(existing, message, _timeProvider.GetUtcNow())) return false;
+            state.Messages.Remove(existing);
+            return true;
+        }));
     }
 
     private bool OwnsReservation(QueuedMessage stored, QueuedMessage requested, DateTimeOffset now)
@@ -165,14 +212,13 @@ public class MemoryQueueDriver : IQueueDriver
     {
         cancellationToken.ThrowIfCancellationRequested();
         var now = _timeProvider.GetUtcNow();
-        lock (GetLock(queue))
+        return Task.FromResult(WithQueue(queue, cancellationToken, state =>
         {
-            var messages = GetQueue(queue);
-            var ready = messages.LongCount(message => message.ReservedAt is null && message.AvailableAt <= now);
-            var delayed = messages.LongCount(message => message.ReservedAt is null && message.AvailableAt > now);
-            var reserved = messages.LongCount(message => message.ReservedAt is not null);
-            return Task.FromResult(new QueueSizes(ready, delayed, reserved));
-        }
+            var ready = state.Messages.LongCount(message => message.ReservedAt is null && message.AvailableAt <= now);
+            var delayed = state.Messages.LongCount(message => message.ReservedAt is null && message.AvailableAt > now);
+            var reserved = state.Messages.LongCount(message => message.ReservedAt is not null);
+            return new QueueSizes(ready, delayed, reserved);
+        }));
     }
 
     /// <inheritdoc />

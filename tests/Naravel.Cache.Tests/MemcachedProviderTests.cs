@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Diagnostics;
 using System.Text;
 using Aer.Memcached.Client.Commands.Enums;
 using Aer.Memcached.Client.Interfaces;
@@ -192,6 +193,45 @@ public sealed class MemcachedProviderTests
         await store.SetAsync("short", "value", subSecond);
         proxy.LastExpiration.Should().Be(TimeSpan.FromSeconds(1));
 
+    }
+
+    [ServiceFact("NARAVEL_TEST_MEMCACHED")]
+    public async Task Real_server_subsecond_expiry_boundaries_round_up_and_expire()
+    {
+        var endpoint = Environment.GetEnvironmentVariable("NARAVEL_TEST_MEMCACHED")!;
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Cache:Default"] = "memcached",
+            ["Cache:AppPrefix"] = "naravel-expiry:" + Guid.NewGuid().ToString("N"),
+            ["Cache:Stores:memcached:Driver"] = "memcached",
+            ["Cache:Stores:memcached:Servers"] = endpoint,
+        }).Build();
+        await using var host = await CacheProviderTestHost.StartAsync(services =>
+            services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration));
+        await host.WaitForMemcachedNodesAsync();
+        var store = host.Services.GetRequiredService<CacheManager>().Store("memcached");
+
+        var keys = new List<string>();
+        foreach (var milliseconds in new[] { 1L, 500L, 999L, 1000L })
+        {
+            var key = $"ttl-{milliseconds}-" + Guid.NewGuid().ToString("N");
+            keys.Add(key);
+            await store.SetAsync(key, "present", TimeSpan.FromMilliseconds(milliseconds));
+            (await store.TryGetAsync<string>(key)).Should().Be((true, "present"),
+                $"a positive {milliseconds}-ms TTL must not become no-expiry");
+        }
+
+        var stopwatch = Stopwatch.StartNew();
+        while (stopwatch.Elapsed < TimeSpan.FromSeconds(5))
+        {
+            var allMissing = true;
+            foreach (var key in keys)
+                allMissing = allMissing && !(await store.TryGetAsync<string>(key)).Found;
+            if (allMissing) break;
+            await Task.Yield();
+        }
+
+        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
     }
 
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]

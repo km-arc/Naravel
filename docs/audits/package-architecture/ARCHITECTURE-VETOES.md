@@ -8,7 +8,7 @@ Scope: the twenty reviewed packages Naravel.Foundation, Naravel.Cache, Naravel.R
 
 This is a principal-architect decision, not a suggestion list. Some of the designs below were explicitly approved in earlier PDRs and documented as intentional limitations. That historical approval explains the implementation; it does not make the trade-off safe or acceptable as the target architecture for a reliable, isolated and scalable platform.
 
-**Current disposition:** Database statuses below are revalidated against `main` at `0a88c401c9dbe4ef453ea620fc13633670d288f7`; the older release-specific discussions later in this file are historical unless restated in the current-status register. AV-001, AV-004, AV-005, AV-007, AV-009, AV-013 through AV-018 are VERIFIED CLOSED. AV-006 is superseded by D-84. AV-002, AV-010 and AV-019 remain open. AV-003, AV-008 and AV-012 have implementation evidence but retain architecture-level proof gaps. AV-011's traversal and reserved-name cases are fixed; the owner accepted the case-folding limitation in D-96, so the veto is not fully closed.
+**Current disposition:** Database statuses below are revalidated against `main` at `235ea59`; the older release-specific discussions later in this file are historical unless restated in the current-status register. AV-001, AV-004, AV-005, AV-007, AV-009, AV-010, AV-013 through AV-018 are VERIFIED CLOSED. AV-006 is superseded by D-84. AV-002 and AV-019 remain open. AV-003, AV-008 and AV-012 have implementation evidence but retain architecture-level proof gaps. AV-011's traversal and reserved-name cases are fixed; the owner accepted the case-folding limitation in D-96, so the veto is not fully closed.
 
 A veto does not authorize an uncontrolled runtime/API/dependency change. Remediation must be a separate, scoped task with an updated PDR where required. An old PDR approval alone is not a valid reason to move a veto to ACCEPTED RISK.
 
@@ -25,9 +25,9 @@ This register is authoritative for current veto status; older "Why this is vetoe
 | AV-005 | VERIFIED CLOSED | Per-topology client registry and isolation/sharing tests; MCD-008 in [FINDINGS.md](FINDINGS.md). |
 | AV-006 | SUPERSEDED | Owner decision D-84; FND-004 in [FINDINGS.md](FINDINGS.md). |
 | AV-007 | VERIFIED CLOSED | Bounded cache/lock telemetry and cardinality regression coverage; CCH-007 in [FINDINGS.md](FINDINGS.md). |
-| AV-008 | IMPLEMENTED; REAL-SERVER PROOF OPEN | Positive sub-second TTLs round up; real-server expiry-boundary proof remains outstanding; MCD-010 in [FINDINGS.md](FINDINGS.md). |
+| AV-008 | IMPLEMENTED; REAL-SERVER PROOF OPEN | Positive sub-second TTLs round up in mock and real-server boundary coverage; the real-server test is env-gated, so Docker/CI live proof remains pending locally; MCD-010 in [FINDINGS.md](FINDINGS.md). |
 | AV-009 | VERIFIED CLOSED | R36.4 durable dispatch state and reconciliation; QUE-001 and RQR-004 in [FINDINGS.md](FINDINGS.md). |
-| AV-010 | OPEN | Memory queue dictionaries and File queue gates remain process-lifetime state; MEM-001 and FILE-002 in [FINDINGS.md](FINDINGS.md). |
+| AV-010 | VERIFIED CLOSED | PDR-028 replaces Memory permanent dictionaries with reference-counted reclaimable state and reference-counted File gates; dynamic-probe/concurrency regressions passed locally; MEM-001 and FILE-002 in [FINDINGS.md](FINDINGS.md). |
 | AV-011 | PARTIALLY RESOLVED | Traversal and reserved names are rejected; case-only aliases remain accepted risk D-96; FILE-001 and FILE-007 in [FINDINGS.md](FINDINGS.md). |
 | AV-012 | IMPLEMENTED; MULTI-WORKER PROOF OPEN | Invalid timeouts are rejected; two-worker/reclaim evidence and independent verification remain outstanding; DBQ-001, FILE-004 and RQR-001 in [FINDINGS.md](FINDINGS.md). |
 | AV-013 | VERIFIED CLOSED | R36.3 binds ownership to the lock lease; R37 adds deterministic stale-owner and barrier-held-release interleaving tests; QCO-001 in [FINDINGS.md](FINDINGS.md). |
@@ -137,6 +137,11 @@ This register is authoritative for current veto status; older "Why this is vetoe
 **Affected finding:** MCD-010.
 
 **Current status:** positive TTLs are rounded up to at least one second, and 1/500/999 ms regression cases passed in current main CI. The required real-server expiry-boundary evidence remains open; see MCD-010.
+**2026-12-12 evidence:** `MemcachedProviderTests.Positive_subsecond_value_ttl_is_rounded_up_to_one_second` proves the mock
+boundary and `MemcachedProviderTests.Real_server_subsecond_expiry_boundaries_round_up_and_expire` exercises 1, 500, 999 and
+1000 ms against a real Memcached server when `NARAVEL_TEST_MEMCACHED` is set. Docker is unavailable in the local
+inspection environment, so only the mock/fake path was run locally; the real-server case remains provider-gated until CI
+executes it.
 
 **Why this is vetoed:** EnyimMemcachedCore 3.5.2 converts a positive TimeSpan to integer seconds by truncation for relative expirations up to 30 days. A positive duration below one second becomes zero; Memcached interprets zero as no expiry. A short-lived key or rate-limit bucket can therefore become permanent.
 
@@ -159,6 +164,10 @@ This register is authoritative for current veto status; older "Why this is vetoe
 ### AV-010 — P2: In-process queue state must have a bounded lifetime
 
 **Affected findings:** MEM-001, FILE-002.
+**2026-12-12 evidence:** PDR-028 authorizes reference-counted reclaimable state. `Dynamic_empty_queue_probes_do_not_leave_process_lifetime_state`
+and `Concurrent_dynamic_queue_use_and_terminal_cleanup_leave_no_empty_state` passed for Memory; `Dynamic_file_queue_probes_do_not_leave_gate_state`
+passed for File. The implementation removes empty Memory states and unreachable failed payload state, and removes File gates
+only after the last waiting/active borrower has released. Live Redis/Database providers are not relevant to this veto.
 
 **Why this is vetoed:** `MemoryQueueDriver` keeps queue lists, per-queue lock objects and failed message envelopes in static dictionaries for the lifetime of the process. Empty/misspelled queue probes allocate permanent list/lock entries; every terminal failure retains its full message payload in a private dictionary that has no read or removal path. `FileQueueDriver` also keeps a static `QueueGates` dictionary of `SemaphoreSlim` instances keyed by full root path and queue name, with no reclamation/disposal path. These process-local coordination tables grow for every distinct queue/root pair and persist for the process lifetime.
 
@@ -169,6 +178,11 @@ This register is authoritative for current veto status; older "Why this is vetoe
 ### AV-011 — P1: File queue names must not escape or alias the configured root
 
 **Affected findings:** FILE-001, and FILE-007, its residual case.
+
+**2026-12-12 evidence:** `FileDriverQueueNameTests` revalidates traversal, rooted paths, separators, control characters,
+Windows device names and accepted queue-name folder identity. Its portable-name test also documents and preserves the
+owner-accepted case-only alias limitation on Windows and macOS-default case-insensitive filesystems; no path rewrite or
+storage migration was introduced.
 
 **Status: FIXED on 2026-11-15 and 2026-11-19; the veto is not superseded.** Owner decision AD-014 is recorded as option A: the owner merged PR #293 (merge `6052441`), whose description said it implemented option A and asked for that confirmation. `FileQueueDriver` now uses a queue name unchanged when it holds only ASCII letters, digits, `_` and `-`, and `.` only between two other characters, and rejects every other name with an `ArgumentException` before a folder is made or a gate is taken; `Sanitize` is gone. `tests/Naravel.Queue.Tests/FileDriverQueueNameTests.cs` runs every operation that takes a queue name against dot segments, rooted and drive-qualified names, separators, empty and invalid-only names, control characters, `null`, accepted names, and the `a/b` against `ab` collision. CI [run 43751562401](https://github.com/km-arc/Naravel/actions/runs/43751562401) on the PR branch is green on Windows, macOS and Ubuntu, and CI [run 43752294489](https://github.com/km-arc/Naravel/actions/runs/43752294489) on `main` at the merge is green too. That fix left out two cases, recorded as FILE-007. The Windows reserved device names `con`, `prn`, `aux`, `nul`, `com0` to `com9` and `lpt0` to `lpt9` were rejected on 2026-11-19 by PR #308 (merge `76e5433`), on every host, in any letter case, with or without an extension, by the same `ArgumentException`; `FileDriverQueueNameTests` covers the rejected names on every operation and the look-alike names that keep working, and CI [run 44376790342](https://github.com/km-arc/Naravel/actions/runs/44376790342) on the PR branch (head `d511c89`) is green on Windows, macOS and Ubuntu, and CI [run 44503258037](https://github.com/km-arc/Naravel/actions/runs/44503258037) on `main` at the merge (`76e5433`) is green too. The other case, a file system that ignores letter case giving `Emails` and `emails` one folder, was accepted by the owner and not changed (D-96, 2026-11-18): forcing lowercase names would change the folder of an existing queue such as `Reports` on Linux and strand its jobs, and rejecting capital letters would break existing names; the queue guide and the NuGet page say so. The independent review and the mutation testing that `AGENTS.md` asks for on a security-sensitive change were NOT RUN for either change, and what Windows does with a reserved device name in this driver was never reproduced; the rejection rests on Microsoft's file-naming rules. The text below is the original veto, kept as history.
 
@@ -232,6 +246,8 @@ The following item is a resolved owner decision, not an open veto. Other decisio
 ### AV-014 — P2: JSON-path updates must represent JSON null correctly
 
 **Status: FIXED — VERIFIED CLOSED.** `Grammar.JsonText(null)` now returns the JSON literal `null`. `QueryUpdateTests` verifies JSON-null encoding for SQLite, MySQL and PostgreSQL, retains SQL Server's explicit `NotSupportedException`, and `QueryUpdateExecutionTests.Json_path_null_writes_json_null_without_clearing_the_column` verifies the real SQLite result. Main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654) passed.
+**2026-12-12 revalidation:** `QueryUpdateTests.Json_path_null_writes_json_null_without_clearing_the_column` and the
+SQLite execution path passed in the local focused suite.
 
 **Affected finding:** DBC-001.
 
@@ -242,6 +258,8 @@ The following item is a resolved owner decision, not an open veto. Other decisio
 ### AV-015 — P2: Every insert compiler path must enforce the final expanded parameter count
 
 **Status: FIXED — VERIFIED CLOSED.** `Grammar.CompileInsertGetId` checks `context.Bindings.Count` after `AppendInsertValues` expands `Raw` bindings. `ParameterLimitTests.InsertGetId_enforces_the_parameter_limit_on_expanded_Raw_values` verifies at-limit and limit+1 cases, including a Raw expression combined with another column, on all four dialects. Main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654) passed.
+**2026-12-12 revalidation:** `ParameterLimitTests.InsertGetId_enforces_the_parameter_limit_on_expanded_Raw_values`
+passed locally for the final expanded binding count.
 
 **Affected finding:** DBC-002.
 
@@ -252,6 +270,8 @@ The following item is a resolved owner decision, not an open veto. Other decisio
 ### AV-016 — P2: Direct raw SQL must reserve the generated `@pN` marker namespace
 
 **Status: FIXED — VERIFIED CLOSED.** `DatabaseExecutor.Prepare` now rejects the reserved `@pN` namespace before replacing positional `?` placeholders. `QueryExecutionTests.Direct_raw_sql_rejects_reserved_parameter_markers_and_allows_other_names` covers direct `IDatabase` query and statement entry points while preserving ordinary names such as `@userId`. Main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654) passed.
+**2026-12-12 revalidation:** `QueryExecutionTests.Direct_raw_sql_rejects_reserved_parameter_markers_and_allows_other_names`
+passed locally across direct raw query and statement entry points.
 
 **Affected finding:** DBC-003.
 
@@ -264,6 +284,9 @@ The following item is a resolved owner decision, not an open veto. Other decisio
 **Affected finding:** DBC-004.
 
 **Status: FIXED — VERIFIED CLOSED.** AD-022 option A was implemented by PR #328 (merge `010b0d7eef8f71d87056c1dd11c5138c7299b841`). Main CI run `46415126843` on commit `3107dfb751ede678dabefaf89153c02da1c98dd8` passed the regression tests and all three database matrix jobs. The merge commit is an ancestor of that main run.
+**2026-12-12 revalidation:** `TransactionTests.Work_started_in_the_callback_and_not_awaited_is_refused_after_the_commit`
+and `TransactionTests.The_database_of_a_manual_transaction_is_refused_after_the_commit_and_after_the_rollback` passed
+locally.
 
 **Original risk:** `AsyncLocal` values are captured by child ExecutionContexts. Restoring the parent value after a callback does not clear a detached task's captured ambient node; before the fix, the leased scope continued returning borrowed leases after its owning transaction had committed/disposed.
 
@@ -272,6 +295,7 @@ The following item is a resolved owner decision, not an open veto. Other decisio
 ### AV-018 — P2: Transaction cleanup must always release the connection lease
 
 **Status: FIXED — VERIFIED CLOSED.** `DatabaseTransaction.DisposeAsync` attempts lease disposal even when provider transaction disposal throws; when both cleanup operations fail it surfaces an `AggregateException` containing the provider error first and the lease error second. `TransactionTests.DisposeAsync_releases_the_connection_lease_when_provider_transaction_disposal_fails` and `TransactionTests.DisposeAsync_preserves_both_exceptions_deterministically_when_transaction_and_lease_disposal_fail` assert one lease-disposal attempt and deterministic exception preservation. Main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654) passed.
+**2026-12-12 revalidation:** both deterministic fault-injection disposal tests passed locally.
 
 **Affected finding:** DBC-005.
 
