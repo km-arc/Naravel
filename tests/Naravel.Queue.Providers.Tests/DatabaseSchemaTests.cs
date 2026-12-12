@@ -62,6 +62,30 @@ public sealed class DatabaseSchemaTests : IDisposable
         return names;
     }
 
+    private static async Task<HashSet<string>> IndexNamesAsync(SqliteQueueContext context, string table)
+    {
+        var connection = context.Database.GetDbConnection();
+        if (connection.State != System.Data.ConnectionState.Open) await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"PRAGMA index_list(\"{table}\")";
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) names.Add(reader.GetString(1));
+        return names;
+    }
+
+    private static async Task<HashSet<string>> ForeignKeyTargetsAsync(SqliteQueueContext context, string table)
+    {
+        var connection = context.Database.GetDbConnection();
+        if (connection.State != System.Data.ConnectionState.Open) await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"PRAGMA foreign_key_list(\"{table}\")";
+        var targets = new HashSet<string>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) targets.Add(reader.GetString(2));
+        return targets;
+    }
+
     [Theory]
     [InlineData("Development")]
     [InlineData("Test")]
@@ -284,6 +308,11 @@ public sealed class DatabaseSchemaTests : IDisposable
             }
 
             (await TableNamesAsync(migration)).Should().Contain("QueueBatchesMembers");
+            (await IndexNamesAsync(migration, "QueueJobs")).Should().Contain("IX_QueueJobs_Polling");
+            (await IndexNamesAsync(migration, "QueueBatchesMembers"))
+                .Should().Contain("IX_QueueBatchesMembers_JobId");
+            (await ForeignKeyTargetsAsync(migration, "QueueBatchesMembers"))
+                .Should().Contain("QueueBatches");
         }
 
         // The 0.4.0 Database driver deliberately treats the old active reservation
