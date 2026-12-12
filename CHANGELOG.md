@@ -6,11 +6,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 
 ### Capability changes
 
+- **Memory and File queue state:** memory queue dictionaries and File queue gates now reclaim empty/dormant process-local entries after the last operation, including dynamic queue-name stress cases. Existing queue sharing and cross-process File lock behavior are preserved.
 - **Cache and queue hardening:** `ICacheLock`/`CacheLockLease` now expose `FencingGuarantee` (`None`, `MonotonicWithinProcess`, or `MonotonicWhileCounterPersists`); Redis retains monotonicity only while its counter persists and is not failover-safe, Memory is process-local, and Memcached remains unsupported. Redis fencing counters have no TTL and require bounded lock names. Queue reservation terminal operations now use reservation tokens on Memory, File, Database and Redis; stale Ack/Complete/Release/Fail operations are no-ops. SQLite stores reservation expiry as UTC ticks. RabbitMQ and Kafka remain broker-owned redelivery and are not counted by Naravel reclaim. The corresponding Redis, File, Database and Memory hardening is documented in English; Persian pages are unchanged and may now be out of date.
 
 ### Fixed
 
 - **Cache lock leases:** renewal failures racing with disposal no longer mark a successfully released lease lost, and leases longer than 24 hours wait for their actual confirmed deadline.
+- **SQL Server dependency audit:** pin the transitive `Microsoft.Bcl.Cryptography` dependency to patched 10.0.16 for GHSA-jhxf-6qff-p2jg.
 
 ## [0.4.0] - 2026-12-09
 
