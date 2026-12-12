@@ -12,6 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Naravel.Database\Naravel.Database.csproj" />
     <PackageReference Include="Microsoft.Data.SqlClient" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <!-- SqlClient asks for Pkcs 9.0.18 on its net9.0 assets; the central version pins the patched 10.0.13 (see Directory.Packages.props). -->
     <PackageReference Include="System.Security.Cryptography.Pkcs" />
   </ItemGroup>

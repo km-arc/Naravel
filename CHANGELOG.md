@@ -13,6 +13,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 ### Fixed
 
 - **Cache lock leases:** renewal failures racing with disposal no longer mark a successfully released lease lost, and leases longer than 24 hours wait for their actual confirmed deadline.
+- **SQL Server dependency audit:** pin the transitive `Microsoft.Bcl.Cryptography` dependency to patched 10.0.16 for GHSA-jhxf-6qff-p2jg.
 
 ## [0.4.0] - 2026-12-09
 
