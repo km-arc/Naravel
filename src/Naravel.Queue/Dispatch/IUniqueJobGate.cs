@@ -13,7 +13,29 @@ public interface IUniqueJobGate
     /// </summary>
     Task<bool> TryAcquireAsync(string key, string ownerToken, TimeSpan ttl, bool renewWhileHeld, CancellationToken cancellationToken);
 
-    /// <summary>Releases <paramref name="key"/> only if <paramref name="ownerToken"/> still holds it; a stale owner is a no-op.</summary>
+    /// <summary>
+    /// Tries to acquire a dispatch-time claim and returns the generation-specific token needed to release it,
+    /// or <see langword="null"/> when the claim is unavailable.
+    /// </summary>
+    /// <remarks>The default keeps compatibility with gates whose acquisition identity is also their release token.</remarks>
+    /// <param name="key">The unique-job key.</param>
+    /// <param name="ownerToken">The stable acquisition identity persisted with the queued message.</param>
+    /// <param name="ttl">The maximum lifetime of the dispatch-time claim.</param>
+    /// <param name="cancellationToken">Cancels the acquisition.</param>
+    /// <returns>The generation-specific release token, or <see langword="null"/> when another owner holds the key.</returns>
+    async Task<string?> TryAcquireForDispatchAsync(
+        string key,
+        string ownerToken,
+        TimeSpan ttl,
+        CancellationToken cancellationToken)
+        => await TryAcquireAsync(key, ownerToken, ttl, renewWhileHeld: false, cancellationToken).ConfigureAwait(false)
+            ? ownerToken
+            : null;
+
+    /// <summary>
+    /// Releases <paramref name="key"/> only if <paramref name="ownerToken"/> still identifies its current owner;
+    /// for a dispatch-time claim, pass the token returned by <see cref="TryAcquireForDispatchAsync"/>.
+    /// </summary>
     Task ReleaseAsync(string key, string ownerToken, CancellationToken cancellationToken);
 
     /// <summary>

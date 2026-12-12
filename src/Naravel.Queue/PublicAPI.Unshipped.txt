@@ -1,3 +1,4 @@
 #nullable enable
 Naravel.Queue.Dispatch.IUniqueJobGate.TryReleaseAsync(string! key, string! ownerToken, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Naravel.Queue.Dispatch.IUniqueJobGate.TryAcquireForDispatchAsync(string! key, string! ownerToken, System.TimeSpan ttl, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string?>!
 Naravel.Queue.Drivers.IQueueDriver.TryReleaseAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.TimeSpan delay, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
