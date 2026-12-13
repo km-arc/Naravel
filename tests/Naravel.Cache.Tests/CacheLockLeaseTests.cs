@@ -1108,7 +1108,7 @@ public sealed class CacheLockLeaseTests
         var renewalStarts = 0;
         var cacheLock = new ScriptedLock(
             time,
-            _ =>
+            cancellationToken =>
             {
                 if (Interlocked.Increment(ref renewalCalls) == 1) return firstRenewalResult.Task;
                 secondRenewalStarted.TrySetResult();
