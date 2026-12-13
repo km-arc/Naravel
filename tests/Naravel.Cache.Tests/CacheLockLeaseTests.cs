@@ -534,7 +534,11 @@ public sealed class CacheLockLeaseTests
     {
         var time = new ControlledTimeProvider();
         var renewalResult = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var cacheLock = new ScriptedLock(time, _ => renewalResult.Task);
+        var deadlineTimerCreated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cacheLock = new ScriptedLock(
+            time,
+            _ => renewalResult.Task,
+            () => time.ObserveNextTimerCreation(deadlineTimerCreated));
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
 
         try
@@ -542,6 +546,7 @@ public sealed class CacheLockLeaseTests
             time.Advance(TimeSpan.FromSeconds(1));
             time.FireDueTimers();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await deadlineTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
             var nextTimerCreated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             time.ObserveNextTimerCreation(nextTimerCreated);
