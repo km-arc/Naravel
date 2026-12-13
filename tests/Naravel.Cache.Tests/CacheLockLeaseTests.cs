@@ -403,6 +403,8 @@ public sealed class CacheLockLeaseTests
             // the renewal state machine waiting for the uncancellable provider operation.
             renewal.TrySetResult(true);
             await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            cacheLock.ReleaseCount.Should().Be(1,
+                "disposing a lease after deadline loss must still perform exactly one owner-checked release");
         }
     }
 
