@@ -135,6 +135,9 @@ public sealed class CacheLockLease : IAsyncDisposable
             cause ?? Volatile.Read(ref _renewalError));
     }
 
+    // Lets the friend test assembly verify that deadline loss finishes the background renewal loop.
+    internal Task RenewalCompletion => _renewal;
+
     private long Elapsed() => _time.GetElapsedTime(_origin).Ticks;
 
     private async Task DisposeCoreAsync()
