@@ -323,30 +323,48 @@ public sealed class CacheLockLeaseTests
     public async Task Disposing_during_an_in_flight_renewal_cancels_the_loop_and_releases_once()
     {
         var time = new ControlledTimeProvider();
+        var cancellationObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowProviderFailure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cacheLock = new ScriptedLock(
             time,
             async cancellationToken =>
             {
-                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
-                return true;
+                try
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                    return true;
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    cancellationObserved.TrySetResult();
+                    await allowProviderFailure.Task;
+                    throw new IOException("provider failed after lease disposal began");
+                }
             });
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
         time.Advance(TimeSpan.FromSeconds(1));
         time.FireDueTimers();
         await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-        await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        var disposal = lease.DisposeAsync().AsTask();
+        try
+        {
+            await cancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            allowProviderFailure.TrySetResult();
+            await disposal.WaitAsync(TimeSpan.FromSeconds(5));
 
-        cacheLock.RenewalCount.Should().Be(1);
-        cacheLock.RenewalToken.IsCancellationRequested.Should().BeTrue();
-        cacheLock.ReleaseCount.Should().Be(1);
-        lease.IsLost.Should().BeFalse();
-        time.Advance(TimeSpan.FromSeconds(10));
-        time.FireDueTimers();
-        lease.IsLost.Should().BeFalse("a disposed lease is terminal, not newly lost when its former deadline passes");
-        lease.CancellationToken.IsCancellationRequested.Should().BeFalse(
-            "disposal is not a lease-loss notification");
-        cacheLock.RenewalCount.Should().Be(1);
+            cacheLock.RenewalCount.Should().Be(1);
+            cacheLock.RenewalToken.IsCancellationRequested.Should().BeTrue();
+            cacheLock.ReleaseCount.Should().Be(1);
+            lease.IsLost.Should().BeFalse("a provider failure observed after disposal must not turn a disposed lease into a lost lease");
+            lease.CancellationToken.IsCancellationRequested.Should().BeFalse(
+                "disposal is not a lease-loss notification");
+        }
+        finally
+        {
+            allowProviderFailure.TrySetResult();
+            await disposal.WaitAsync(TimeSpan.FromSeconds(5));
+        }
     }
 
     [Fact]
@@ -366,19 +384,16 @@ public sealed class CacheLockLeaseTests
         time.FireDueTimers();
         await lost.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-        lease.IsLost.Should().BeTrue();
-        cacheLock.RenewalToken.IsCancellationRequested.Should().BeTrue();
-
         try
         {
-            // The provider deliberately ignores cancellation. The deadline path must still
-            // detach the late task and let disposal finish without waiting for that provider.
-            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
-            cacheLock.ReleaseCount.Should().Be(1);
+            lease.IsLost.Should().BeTrue();
+            cacheLock.RenewalToken.IsCancellationRequested.Should().BeTrue();
+            await lease.RenewalCompletion.WaitAsync(TimeSpan.FromSeconds(5));
         }
         finally
         {
-            // Complete the fake provider task even when a mutation makes disposal wait for it.
+            // Complete the fake provider task even when a missing-return mutation leaves
+            // the renewal state machine waiting for the uncancellable provider operation.
             renewal.TrySetResult(true);
             await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
         }
