@@ -22,6 +22,7 @@ public sealed class MemcachedCacheStore : ICacheStore
 {
     private readonly IMemcachedClient _client;
     private readonly string _keyPrefix;
+    private readonly TimeProvider _timeProvider;
 
     private JsonTypeInfo<T> TypeInfo<T>() =>
         (JsonTypeInfo<T>)DefaultOptions().GetTypeInfo(typeof(T));
@@ -36,13 +37,20 @@ public sealed class MemcachedCacheStore : ICacheStore
     /// <param name="client">The shared Memcached client.</param>
     /// <param name="prefix">The key prefix for this store.</param>
     public MemcachedCacheStore(string name, IMemcachedClient client, string prefix)
+        : this(name, client, prefix, TimeProvider.System)
+    {
+    }
+
+    internal MemcachedCacheStore(string name, IMemcachedClient client, string prefix, TimeProvider timeProvider)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(client);
         ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
+        ArgumentNullException.ThrowIfNull(timeProvider);
         Name = name;
         _client = client;
         _keyPrefix = prefix.TrimEnd(':') + ":";
+        _timeProvider = timeProvider;
     }
 
     /// <inheritdoc />
@@ -92,7 +100,7 @@ public sealed class MemcachedCacheStore : ICacheStore
             return;
         }
 
-        var expiration = ttl is { } positive ? NormalizeExpiry(positive) : (TimeSpan?)null;
+        var expiration = ttl is { } positive ? NormalizeExpiry(positive, _timeProvider.GetUtcNow()) : (TimeSpan?)null;
         var result = await _client.StoreAsync(
             fullKey,
             Serialize(value),
@@ -190,8 +198,25 @@ public sealed class MemcachedCacheStore : ICacheStore
         return JsonSerializer.SerializeToUtf8Bytes(value, TypeInfo<T>());
     }
 
-    private static TimeSpan NormalizeExpiry(TimeSpan ttl) =>
-        ttl < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : ttl;
+    internal static TimeSpan NormalizeExpiry(TimeSpan ttl, DateTimeOffset now)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ttl, TimeSpan.Zero);
+        if (ttl == TimeSpan.MaxValue)
+        {
+            return ttl;
+        }
+
+        var lifetime = ttl < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : ttl;
+        var requestedExpiry = now + lifetime;
+        var expiryUnixSeconds = requestedExpiry.ToUnixTimeSeconds();
+        if (requestedExpiry.UtcDateTime.Ticks % TimeSpan.TicksPerSecond != 0)
+        {
+            expiryUnixSeconds = checked(expiryUnixSeconds + 1);
+        }
+
+        // Aerx converts this duration to an absolute Unix-second deadline; ceiling it avoids early expiry.
+        return DateTimeOffset.FromUnixTimeSeconds(expiryUnixSeconds) - now;
+    }
 
     private static NotSupportedException CounterOperationsNotSupported() =>
         new("Memcached cache counter operations are not supported. Use a Memory or Redis store.");

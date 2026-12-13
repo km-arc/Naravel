@@ -96,10 +96,15 @@ public static class MemcachedCacheServiceCollectionExtensions
                     return new MemcachedCacheStore(
                         storeSection.Key,
                         provider.GetRequiredService<IMemcachedClient>(),
-                        storeSection["Prefix"] ?? storeSection.Key);
+                        storeSection["Prefix"] ?? storeSection.Key,
+                        provider.GetService<TimeProvider>() ?? TimeProvider.System);
                 }
                 var entry = provider.GetRequiredService<MemcachedTopologyRegistry>().GetOrCreate(topology);
-                return new MemcachedCacheStore(storeSection.Key, entry.Client, storeSection["Prefix"] ?? storeSection.Key);
+                return new MemcachedCacheStore(
+                    storeSection.Key,
+                    entry.Client,
+                    storeSection["Prefix"] ?? storeSection.Key,
+                    provider.GetService<TimeProvider>() ?? TimeProvider.System);
             });
         }
 

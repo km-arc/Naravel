@@ -33,6 +33,8 @@ builder.Services.AddNaravelCache(builder.Configuration).AddNaravelMemcachedCache
 
 Inject `ICacheStore` as usual; it reads and writes values in Memcached. Counter operations are unsupported in this release and throw `NotSupportedException`; old native counter entries are treated as missing by reads and are not automatically deleted. Memcached cannot delete by prefix, so `FlushAsync` on a scope or on `Store()` throws `NotSupportedException` instead of clearing the cluster; invalidate a subset with tags. `MemcachedCacheStore.FlushAsync` called on the raw driver throws as well; nothing in this package clears the cluster. The lock capability is registered to fail explicitly; use `Naravel.Cache.Redis` for distributed locks.
 
+Memcached expiry has one-second granularity. Positive TTLs below one second are raised to one second, and Naravel rounds the absolute expiry deadline up to the next whole Unix second to avoid early expiry; this can retain a value for almost one second longer than requested. A zero or negative TTL removes the key, while `ttl: null` means no expiry.
+
 This provider registers Naravel's `ICacheStore` only; it does not register `IDistributedCache`. Applications that directly depended on the old transitive Enyim package must add their own dependency or migrate to Aerx.
 
 ## Related packages

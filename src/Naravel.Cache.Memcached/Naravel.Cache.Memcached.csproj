@@ -21,5 +21,6 @@
 
   <ItemGroup>
     <None Include="..\..\docs\nuget\Naravel.Cache.Memcached.md" Pack="true" PackagePath="README.md" />
+    <InternalsVisibleTo Include="Naravel.Cache.Tests" />
   </ItemGroup>
 </Project>

@@ -13,6 +13,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 
 ### Fixed
 
+- **Memcached TTL boundaries:** positive expirations now round the absolute deadline up to the next whole Unix second, preventing Aerx's second truncation from expiring values early; requested TTLs may be extended by almost one second.
 - **Cache lock leases:** renewal failures racing with disposal no longer mark a successfully released lease lost, and leases longer than 24 hours wait for their actual confirmed deadline.
 - **SQL Server dependency audit:** pin the transitive `Microsoft.Bcl.Cryptography` dependency to patched 10.0.16 for GHSA-jhxf-6qff-p2jg.
 

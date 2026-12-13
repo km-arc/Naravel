@@ -1,5 +1,8 @@
-using System.Reflection;
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
+using System.Net.Sockets;
+using System.Reflection;
 using System.Text;
 using Aer.Memcached.Client.Commands.Enums;
 using Aer.Memcached.Client.Interfaces;
@@ -7,6 +10,7 @@ using Aer.Memcached.Client.Models;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Naravel.Cache;
 using Naravel.Cache.Memcached;
 using Naravel.Cache.Scoping;
@@ -28,7 +32,8 @@ public sealed class MemcachedProviderTests
         found.Should().BeTrue();
         value.Should().Be(42);
         proxy.LastKey.Should().Be("app:tenant:answer");
-        proxy.LastExpiration.Should().Be(TimeSpan.FromMinutes(3));
+        proxy.LastExpiration.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMinutes(3));
+        proxy.LastExpiration.Should().BeLessThan(TimeSpan.FromMinutes(3) + TimeSpan.FromSeconds(1));
         Encoding.UTF8.GetString(proxy.LastValue!).Should().Be("42");
     }
 
@@ -181,57 +186,196 @@ public sealed class MemcachedProviderTests
     }
 
     [Theory]
-    [InlineData(1L)]
-    [InlineData(500L)]
-    [InlineData(999L)]
-    public async Task Positive_subsecond_value_ttl_is_rounded_up_to_one_second(long milliseconds)
+    [InlineData(1L, 0, 1000L)]
+    [InlineData(1L, 999, 1001L)]
+    [InlineData(10L, 999, 1001L)]
+    [InlineData(100L, 999, 1001L)]
+    [InlineData(500L, 999, 1001L)]
+    [InlineData(1000L, 0, 1000L)]
+    [InlineData(1000L, 999, 1001L)]
+    [InlineData(1500L, 999, 2001L)]
+    public async Task Positive_ttl_ceil_rounds_the_absolute_expiry_second(
+        long milliseconds,
+        int nowMilliseconds,
+        long expectedEffectiveMilliseconds)
     {
+        var now = new DateTimeOffset(2026, 12, 13, 0, 0, 0, TimeSpan.Zero).AddMilliseconds(nowMilliseconds);
+        var clock = new FakeTimeProvider(now);
         var client = CreateClient(out var proxy);
-        var store = new MemcachedCacheStore("memcached", client, "app");
-        var subSecond = TimeSpan.FromMilliseconds(milliseconds);
+        var store = new MemcachedCacheStore("memcached", client, "app", clock);
 
-        await store.SetAsync("short", "value", subSecond);
-        proxy.LastExpiration.Should().Be(TimeSpan.FromSeconds(1));
+        await store.SetAsync("short", "value", TimeSpan.FromMilliseconds(milliseconds));
 
+        proxy.LastExpiration.Should().Be(TimeSpan.FromMilliseconds(expectedEffectiveMilliseconds));
     }
 
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]
     public async Task Real_server_subsecond_expiry_boundaries_round_up_and_expire()
     {
         var endpoint = Environment.GetEnvironmentVariable("NARAVEL_TEST_MEMCACHED")!;
+        var prefix = "naravel-expiry:" + Guid.NewGuid().ToString("N");
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Cache:Default"] = "memcached",
-            ["Cache:AppPrefix"] = "naravel-expiry:" + Guid.NewGuid().ToString("N"),
+            ["Cache:AppPrefix"] = prefix,
             ["Cache:Stores:memcached:Driver"] = "memcached",
             ["Cache:Stores:memcached:Servers"] = endpoint,
         }).Build();
         await using var host = await CacheProviderTestHost.StartAsync(services =>
             services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration));
         await host.WaitForMemcachedNodesAsync();
-        var store = host.Services.GetRequiredService<CacheManager>().Store("memcached");
+        var client = host.Services.GetRequiredService<IMemcachedClient>();
+        var store = new MemcachedCacheStore("memcached", client, prefix, TimeProvider.System);
+        var finalRoundDeadlines = new ConcurrentDictionary<string, DateTimeOffset>();
+        var lifetimes = new[] { 1L, 10L, 100L, 500L, 1000L };
+        const int boundaryRounds = 5;
 
-        var keys = new List<string>();
-        foreach (var milliseconds in new[] { 1L, 500L, 999L, 1000L })
+        for (var round = 0; round < boundaryRounds; round++)
         {
-            var key = $"ttl-{milliseconds}-" + Guid.NewGuid().ToString("N");
-            keys.Add(key);
-            await store.SetAsync(key, "present", TimeSpan.FromMilliseconds(milliseconds));
-            (await store.TryGetAsync<string>(key)).Should().Be((true, "present"),
-                $"a positive {milliseconds}-ms TTL must not become no-expiry");
+            await WaitForSecondBoundaryAsync();
+            var writes = lifetimes.Select(async milliseconds =>
+            {
+                var key = $"ttl-{round}-{milliseconds}-" + Guid.NewGuid().ToString("N");
+                var beforeWrite = TimeProvider.System.GetUtcNow();
+                await store.SetAsync(key, "present", TimeSpan.FromMilliseconds(milliseconds));
+                var afterWrite = TimeProvider.System.GetUtcNow();
+                var serverTtl = await ReadMemcachedTtlSecondsAsync(endpoint, prefix + ":" + key);
+                var afterTtlRead = TimeProvider.System.GetUtcNow();
+                var read = await store.TryGetAsync<string>(key);
+                var afterClientRead = TimeProvider.System.GetUtcNow();
+                var diagnostic =
+                    $"round={round}, ttl={milliseconds}ms, beforeWrite={beforeWrite:O}, afterWrite={afterWrite:O}, " +
+                    $"afterServerTtl={afterTtlRead:O}, afterClientRead={afterClientRead:O}, serverTtl={serverTtl?.ToString(CultureInfo.InvariantCulture) ?? "missing"}";
+
+                afterWrite.Should().BeOnOrAfter(beforeWrite, diagnostic);
+                afterTtlRead.Should().BeOnOrAfter(afterWrite, diagnostic);
+                afterClientRead.Should().BeOnOrAfter(afterTtlRead, diagnostic);
+                serverTtl.Should().NotBeNull(diagnostic);
+                serverTtl!.Value.Should().BeGreaterThanOrEqualTo(1, diagnostic);
+                read.Should().Be((true, "present"), diagnostic);
+
+                if (round == boundaryRounds - 1)
+                {
+                    finalRoundDeadlines[key] = beforeWrite + TimeSpan.FromMilliseconds(Math.Max(milliseconds, 1000));
+                }
+            });
+            await Task.WhenAll(writes);
+        }
+
+        var zeroTtlKey = "zero-" + Guid.NewGuid().ToString("N");
+        await store.SetAsync(zeroTtlKey, "seed", TimeSpan.FromMinutes(1));
+        await store.SetAsync(zeroTtlKey, "removed", TimeSpan.Zero);
+        (await store.TryGetAsync<string>(zeroTtlKey)).Found.Should().BeFalse();
+
+        var negativeTtlKey = "negative-" + Guid.NewGuid().ToString("N");
+        await store.SetAsync(negativeTtlKey, "seed", TimeSpan.FromMinutes(1));
+        await store.SetAsync(negativeTtlKey, "removed", TimeSpan.FromMilliseconds(-1));
+        (await store.TryGetAsync<string>(negativeTtlKey)).Found.Should().BeFalse();
+
+        var noExpiryKey = "no-expiry-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            await store.SetAsync(noExpiryKey, "persistent", null);
+            (await ReadMemcachedTtlSecondsAsync(endpoint, prefix + ":" + noExpiryKey)).Should().Be(-1);
+            (await store.TryGetAsync<string>(noExpiryKey)).Should().Be((true, "persistent"));
+        }
+        finally
+        {
+            await store.RemoveAsync(noExpiryKey);
         }
 
         var stopwatch = Stopwatch.StartNew();
-        while (stopwatch.Elapsed < TimeSpan.FromSeconds(5))
+        var allMissing = false;
+        while (stopwatch.Elapsed < TimeSpan.FromSeconds(4))
         {
-            var allMissing = true;
-            foreach (var key in keys)
-                allMissing = allMissing && !(await store.TryGetAsync<string>(key)).Found;
-            if (allMissing) break;
+            allMissing = true;
+            foreach (var (key, earliestExpiry) in finalRoundDeadlines)
+            {
+                var read = await store.TryGetAsync<string>(key);
+                var observedAt = TimeProvider.System.GetUtcNow();
+                if (read.Found)
+                {
+                    allMissing = false;
+                    continue;
+                }
+
+                observedAt.Should().BeOnOrAfter(earliestExpiry,
+                    $"key {key} must not expire before its requested positive TTL");
+            }
+
+            if (allMissing)
+            {
+                break;
+            }
+
             await Task.Yield();
         }
 
-        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
+        allMissing.Should().BeTrue("every positive-TTL item should eventually expire on the real Memcached server");
+    }
+
+    private static async Task WaitForSecondBoundaryAsync()
+    {
+        var stopwatch = Stopwatch.StartNew();
+        while (true)
+        {
+            var ticksIntoSecond = TimeProvider.System.GetUtcNow().UtcDateTime.Ticks % TimeSpan.TicksPerSecond;
+            if (ticksIntoSecond >= TimeSpan.TicksPerSecond - TimeSpan.TicksPerMillisecond * 20)
+            {
+                return;
+            }
+
+            if (stopwatch.Elapsed >= TimeSpan.FromSeconds(2))
+            {
+                throw new TimeoutException("Timed out waiting to exercise the Memcached second boundary.");
+            }
+
+            await Task.Yield();
+        }
+    }
+
+    private static async Task<int?> ReadMemcachedTtlSecondsAsync(string endpoint, string key)
+    {
+        if (!Uri.TryCreate($"tcp://{endpoint}", UriKind.Absolute, out var server) || server.Port < 1)
+        {
+            throw new InvalidOperationException("The Memcached test endpoint must be a single host:port value.");
+        }
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        using var client = new TcpClient();
+        await client.ConnectAsync(server.Host, server.Port, timeout.Token);
+        await using var stream = client.GetStream();
+        using var reader = new StreamReader(stream, Encoding.ASCII, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+
+        var request = Encoding.ASCII.GetBytes($"mg {key} t v\r\n");
+        await stream.WriteAsync(request, timeout.Token);
+        var header = await reader.ReadLineAsync(timeout.Token);
+        if (header == "EN")
+        {
+            return null;
+        }
+
+        if (header is null)
+        {
+            throw new InvalidOperationException("Memcached closed the connection before returning its TTL.");
+        }
+
+        var parts = header.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 3 || parts[0] != "VA")
+        {
+            throw new InvalidOperationException($"Unexpected Memcached meta-get response: {header}");
+        }
+
+        var valueLength = int.Parse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture);
+        var ttlPart = parts.SingleOrDefault(part => part.StartsWith('t'))
+            ?? throw new InvalidOperationException($"Memcached omitted the TTL from its meta-get response: {header}");
+        var value = await reader.ReadLineAsync(timeout.Token);
+        if (value is null || Encoding.ASCII.GetByteCount(value) != valueLength)
+        {
+            throw new InvalidOperationException("Memcached returned an incomplete value from its meta-get response.");
+        }
+
+        return int.Parse(ttlPart.AsSpan(1), NumberStyles.Integer, CultureInfo.InvariantCulture);
     }
 
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]

@@ -43,7 +43,7 @@ The Cache and Queue provider artifacts passed with no test failures or skips. Th
 - Overall risk: **High (P1)** until AV-001 and AV-002 are remediated; AV-003 through AV-005, AV-007 and AV-008 are mandatory P2 architecture work (AV-006 was superseded by an owner decision).
 - Architectural fit: The adapter is thin, but four previously accepted PDR-007 constraints are vetoed as final architecture: cluster-wide flush, non-atomic lock release, a single global server pool, and blocking counter I/O scheduled on the ThreadPool. They describe current implementation behaviour; they are not accepted target-state guarantees.
 - Strengths: per-store key prefixes are applied consistently; configured Memcached stores share one normalized server pool and mismatched pools are rejected; TTL counter creation uses atomic add followed by atomic increment with the same TTL in the expiry race; the provider keeps numeric values as invariant decimal text for server-side arithmetic; the documented flush and lock limitations match the code.
-- Summary: Ten issues are now tracked. In addition to the five provider correctness gaps, the package can flush the entire shared cluster through a store-level method, (historically) expose a lock that could release a new owner's lock in a read/delete race, forces all named stores onto one server pool, schedules blocking counter network calls on ThreadPool workers, and converts positive sub-second TTLs to Memcached's no-expiry value. The first two are P1 isolation/concurrency vetoes; the remaining architecture vetoes are mandatory before final production acceptance.
+- Summary: Ten issues are now tracked. In addition to the five provider correctness gaps, the package can flush the entire shared cluster through a store-level method, (historically) expose a lock that could release a new owner's lock in a read/delete race, forces all named stores onto one server pool, schedules blocking counter network calls on ThreadPool workers, and has a positive-TTL expiry-boundary risk from whole-second deadline truncation. The first two are P1 isolation/concurrency vetoes; the remaining architecture vetoes are mandatory before final production acceptance.
 
 ## Package and dependency map
 
@@ -191,19 +191,17 @@ The owner later chose to remove Memcached counter support for 0.4.0 instead of i
 - Regression tests required: slow-server concurrency test with bounded worker usage and bounded queueing; cancellation while queued; prove normal application tasks remain schedulable during counter load; verify counter atomicity and first-write TTL after the async implementation.
 - Public API / PDR / release impact: PDR-007's ThreadPool workaround is vetoed as a final architecture. The provider's async public surface should remain truly non-blocking.
 
-### [P2] MCD-010 — Positive sub-second TTLs become no-expiry in Enyim
+### [P2] MCD-010 — Whole-second expiry conversion can expire positive TTLs early
 
-- Remediation state: OPEN.
+- Remediation state: FIXED IN CODE; repeated live-server proof remains open.
 - Architecture disposition: VETO AV-008 — a positive TTL must never be translated into permanent storage.
-- Evidence status: CONFIRMED BY PINNED DEPENDENCY SOURCE; live-server reproduction NOT RUN.
-- Evidence: MemcachedCacheStore.SetAsync passes the caller's TimeSpan directly to Enyim (src/Naravel.Cache.Memcached/MemcachedCacheStore.cs:67-75); the TTL counter path passes it to AddAsync and the synchronous increment overload (lines 103-112). In pinned EnyimMemcachedCore 3.5.2, MemcachedClient.GetExpiration casts validFor.TotalSeconds to uint for values at or below 30 days (MemcachedClient.cs:1474-1484); any positive duration below one second truncates to 0. Memcached interprets expiration 0 as no expiry.
-- Affected contract: SetAsync(key, value, ttl) and IncrementAsync(key, by, ttl) for 0 < ttl < 1s.
-- User impact: a caller that asks for a 100 ms or 900 ms cache lifetime can get a permanent entry instead. For TTL counters this can leave a rate-limit bucket indefinitely, violating the fixed-window contract and causing persistent false rejections.
-- Trigger / failure scenario: call SetAsync("short", value, TimeSpan.FromMilliseconds(500)); Enyim converts the duration to zero expiry. The same conversion applies to TTL-based counter creation.
-- Why existing tests do not catch it: provider TTL tests use whole-second durations (30 seconds); the shared contract uses a 3-second TTL and sleeps. No positive fractional-second boundary is tested.
-- Required correction: normalize every positive TTL to a Memcached-representable expiry that is not zero (for example, round up to at least one second), or reject unsupported sub-second TTL values explicitly. Never silently map a positive TTL to no-expiry.
-- Regression tests required: 1 ms, 500 ms, 999 ms, exactly 1 s, and values across the 30-day relative/absolute boundary for both Set and TTL increment. Use a real Memcached server to prove the item expires rather than remaining indefinitely.
-- Public API / PDR / release impact: implementation correction; amend docs to state the provider's representable precision. No public API change assumed.
+- Historical diagnosis: this finding was originally recorded against Enyim 3.5.2, where positive sub-second durations could truncate to protocol expiry `0` (no expiry). That diagnosis is obsolete after the provider moved to Aerx; Memcached counter operations are unsupported and are not part of this fix.
+- Current evidence: Aerx 3.4.4 converts `(UtcNow + expiration)` to Unix seconds with truncation. CI run [#48981013402](https://github.com/km-arc/Naravel/actions/runs/48981013402) showed a 1-ms entry missing on its immediate read, but its logs did not contain exact client timestamps or server TTL. This is consistent with the absolute deadline being rounded down, not proof of no-expiry behavior.
+- Affected contract: `SetAsync(key, value, ttl)` for positive TTL values.
+- User impact: truncation can expire a value before its requested deadline, including before an immediate client read near a second boundary.
+- Correction: positive values below one second are raised to one second and Naravel ceilings the absolute expiry deadline before passing the remaining duration to Aerx. This can extend storage by almost one second, but avoids early expiry. Zero/negative TTL still removes the value; null still means no expiry.
+- Regression tests: `MemcachedProviderTests.Positive_ttl_ceil_rounds_the_absolute_expiry_second` covers fake-clock exact/near-boundary cases; `MemcachedProviderTests.Real_server_subsecond_expiry_boundaries_round_up_and_expire` covers five repeated concurrent batches, server-reported TTL, client timestamps, non-early expiry, eventual expiry, and zero/negative/null TTLs. The live test was skipped locally because Memcached was unavailable; repeated CI runs are still required.
+- Public API / PDR / release impact: no public API or capability change; user-visible expiry precision and the possible almost-one-second extension are documented. AV-008 remains OPEN pending repeated real-server confirmation.
 
 ### [OBS — OWNER DECISION] MCD-011 — Explicit zero-TTL semantics are not defined consistently
 
@@ -339,14 +337,11 @@ The Memcached findings below are based on the adapter source and, where stated, 
 - **What is not yet proven here:** The source confirms the blocking design. Thread-pool starvation was not load-tested.
 - **Safe outcome and proof:** Use a genuinely asynchronous arithmetic operation or a bounded design that does not consume an unbounded number of workers. Test slow-server concurrency and prove normal application tasks remain schedulable while counters are busy.
 
-### MCD-010 — A positive Memcached lifetime shorter than one second can become “never expire”
+### MCD-010 — Whole-second expiry conversion can expire positive TTLs early
 
-- **In everyday words:** The library turns the lifetime into whole seconds. A positive fraction below one second becomes zero, and Memcached interprets zero as no expiry.
-- **A realistic example:** An application asks to cache something for 500 milliseconds. The item may stay in Memcached indefinitely instead.
-- **What we checked:** `MemcachedCacheStore.SetAsync` and the TTL counter path pass the `TimeSpan` to Enyim; the pinned Enyim 3.5.2 `GetExpiration` implementation converts it to `uint` seconds. The Memcached protocol defines zero as no expiry.
-- **Why that proves the risk:** A positive fraction is truncated to zero before the server receives it.
-- **What is not yet proven here:** The dependency source and protocol support the result; a live-server expiry test was not run.
-- **Safe outcome and proof:** A positive lifetime must never become permanent. Round it up to a supported positive duration or reject it clearly. Test 1 ms, 500 ms, 999 ms, one second and the 30-day boundary for both normal writes and TTL counters.
+- **Historical hypothesis:** Under the former Enyim dependency a positive sub-second duration could become protocol expiry zero. The current provider uses Aerx 3.4.4, and the observed failure is an early miss, not a persistent entry.
+- **Current risk:** Aerx truncates absolute expiry deadlines to Unix seconds; a positive lifetime may therefore expire early near a second boundary.
+- **Safe outcome and proof:** Naravel raises positive sub-second lifetimes to one second and ceilings the absolute expiry deadline. Fake-clock boundary tests pass; the expanded real-server test is still pending repeated live execution.
 
 ### MCD-011 — The meaning of an explicit zero lifetime is different between Memcached and the test fake
 
