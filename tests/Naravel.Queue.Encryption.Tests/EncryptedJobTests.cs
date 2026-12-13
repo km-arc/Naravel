@@ -236,22 +236,23 @@ public sealed class EncryptedJobTests
     [Fact]
     public async Task The_message_in_the_queue_is_ciphertext_and_the_worker_still_runs_the_job()
     {
+        var queue = "encrypted-" + Guid.NewGuid().ToString("N");
         var services = Services();
         services.AddQueueWorker(options =>
         {
             options.Connection = "q";
-            options.Queues = ["default"];
+            options.Queues = [queue];
             options.Rest = TimeSpan.FromMilliseconds(10);
         });
         await using var provider = services.BuildServiceProvider();
         var dispatcher = provider.GetRequiredService<IJobDispatcher>();
 
-        await dispatcher.DispatchAsync(new SecretJob { Secret = Secret });
-        var queued = await provider.GetRequiredService<QueueManager>().Connection("q").PopAsync("default");
+        await dispatcher.DispatchAsync(new SecretJob { Secret = Secret }, options => options.OnQueue(queue));
+        var queued = await provider.GetRequiredService<QueueManager>().Connection("q").PopAsync(queue);
         queued.Should().NotBeNull();
         queued!.Payload.Should().StartWith("naravel:enc:v1:").And.NotContain(Secret);
         JsonSerializer.Serialize(queued).Should().NotContain(Secret);
-        await dispatcher.DispatchAsync(new SecretJob { Secret = Secret });
+        await dispatcher.DispatchAsync(new SecretJob { Secret = Secret }, options => options.OnQueue(queue));
 
         var ran = provider.GetRequiredService<ConcurrentQueue<string>>();
         var workers = provider.GetServices<IHostedService>().ToArray();
@@ -270,11 +271,15 @@ public sealed class EncryptedJobTests
     [Fact]
     public async Task A_chain_carries_ciphertext_for_its_remaining_links()
     {
+        var queue = "chain-" + Guid.NewGuid().ToString("N");
         await using var provider = Services().BuildServiceProvider();
         var dispatcher = provider.GetRequiredService<IJobDispatcher>();
 
-        await dispatcher.DispatchChainAsync([new PlainJob { Note = "first" }, new SecretJob { Secret = Secret }], null, CancellationToken.None);
-        var queued = await provider.GetRequiredService<QueueManager>().Connection("q").PopAsync("default");
+        await dispatcher.DispatchChainAsync(
+            [new PlainJob { Note = "first" }, new SecretJob { Secret = Secret }],
+            options => options.OnQueue(queue),
+            CancellationToken.None);
+        var queued = await provider.GetRequiredService<QueueManager>().Connection("q").PopAsync(queue);
 
         queued.Should().NotBeNull();
         queued!.ChainedJobPayload.Should().NotBeNull().And.Contain("naravel:enc:v1:").And.NotContain(Secret);
@@ -283,11 +288,12 @@ public sealed class EncryptedJobTests
     [Fact]
     public async Task A_failed_job_is_recorded_with_its_ciphertext_not_its_plaintext()
     {
+        var queue = "failed-" + Guid.NewGuid().ToString("N");
         var services = Services();
         services.AddQueueWorker(options =>
         {
             options.Connection = "q";
-            options.Queues = ["default"];
+            options.Queues = [queue];
             options.Rest = TimeSpan.FromMilliseconds(10);
         });
         await using var provider = services.BuildServiceProvider();
@@ -296,7 +302,9 @@ public sealed class EncryptedJobTests
         foreach (var worker in workers) await worker.StartAsync(CancellationToken.None);
         try
         {
-            await provider.GetRequiredService<IJobDispatcher>().DispatchAsync(new FailingSecretJob { Secret = Secret }, options => options.WithMaxAttempts(1));
+            await provider.GetRequiredService<IJobDispatcher>().DispatchAsync(
+                new FailingSecretJob { Secret = Secret },
+                options => options.OnQueue(queue).WithMaxAttempts(1));
 
             (await WaitUntilAsync(() => store.ListAsync(CancellationToken.None).GetAwaiter().GetResult().Count == 1)).Should().BeTrue();
             var failed = (await store.ListAsync(CancellationToken.None)).Single();
