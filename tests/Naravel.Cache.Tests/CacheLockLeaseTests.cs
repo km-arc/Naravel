@@ -709,8 +709,8 @@ public sealed class CacheLockLeaseTests
             // Drain the renewal loop before asserting: a post-loss provider call must not
             // be hidden by the lost signal winning the initial Task.WhenAny race.
             await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
-            cacheLock.RenewalCount.Should().Be(1,
-                "the first renewal was already in flight; no second provider call may start after the deadline");
+            cacheLock.RenewalCount.Should().Be(0,
+                "the scheduler must observe the elapsed deadline before invoking the provider");
         }
         finally
         {
@@ -1135,11 +1135,14 @@ public sealed class CacheLockLeaseTests
             firstRenewalResult.TrySetResult(false);
 
             await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
-            await Task.WhenAny(secondRenewalStarted.Task, Task.Delay(TimeSpan.FromSeconds(1)));
 
+            // The loss transition must finish the renewal loop. If the loop continues,
+            // the second provider call blocks until cancellation and this bounded wait fails.
+            await lease.RenewalCompletion.WaitAsync(TimeSpan.FromSeconds(5));
             secondRenewalStarted.Task.IsCompleted.Should().BeFalse(
                 "a lost lease must stop renewal even when the next renewal interval is already due");
             renewalCalls.Should().Be(1);
+            cacheLock.RenewalCount.Should().Be(1);
         }
         finally
         {
