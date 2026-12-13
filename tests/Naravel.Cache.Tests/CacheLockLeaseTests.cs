@@ -621,6 +621,7 @@ public sealed class CacheLockLeaseTests
             (await cacheLock.ReleaseAsync("job", lease.OwnerToken)).Should().BeTrue();
             replacement = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "new-owner"))!;
             time.Advance(TimeSpan.FromSeconds(1));
+            time.FireDueTimers();
             await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
 
             lease.IsLost.Should().BeTrue();
