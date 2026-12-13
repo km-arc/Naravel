@@ -14,6 +14,9 @@ public sealed class CacheLockLeaseTests
         private readonly List<ControlledTimer> _timers = [];
         private TaskCompletionSource? _nextTimerCreated;
         private TimestampBlock? _timestampBlock;
+        private int _timestampReads;
+
+        public int TimestampReadLimit { get; set; } = int.MaxValue;
 
         private sealed class TimestampBlock
         {
@@ -27,6 +30,9 @@ public sealed class CacheLockLeaseTests
 
         public override long GetTimestamp()
         {
+            if (Interlocked.Increment(ref _timestampReads) > TimestampReadLimit)
+                throw new InvalidOperationException("The controlled clock exceeded its timestamp-read budget.");
+
             var block = Interlocked.Exchange(ref _timestampBlock, null);
             if (block is not null)
             {
@@ -643,6 +649,28 @@ public sealed class CacheLockLeaseTests
             await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
             cacheLock.RenewalCount.Should().Be(0,
                 "the scheduler must observe the elapsed deadline before invoking the provider");
+        }
+        finally
+        {
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
+    public async Task Initial_renewal_waits_for_one_third_of_the_ttl_without_spinning()
+    {
+        var time = new ControlledTimeProvider { TimestampReadLimit = 64 };
+        var cacheLock = new ScriptedLock(time, _ => Task.FromResult(true));
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+
+        try
+        {
+            time.LastTimerDueTime.Should().Be(TimeSpan.FromSeconds(1),
+                "the first renewal must be scheduled for one third of the confirmed TTL");
+            cacheLock.RenewalCount.Should().Be(0,
+                "creating a lease must yield until its first renewal interval rather than renewing immediately");
+            lease.IsLost.Should().BeFalse(
+                "the renewal scheduler must wait instead of spinning through timestamp reads");
         }
         finally
         {
