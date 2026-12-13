@@ -254,7 +254,12 @@ guide.
   Broadcasting stall was not reproduced by a focused parallel run, so it remains recorded as an unresolved
   timing observation rather than a fixed runtime defect.
 - The flaky Memcached TTL assertion observed in R36.1 passed on rerun and passed repeated local <!-- check:allow-count -->
-  provider-loop evidence. Docker was unavailable locally, so real-server confirmation remains CI evidence.
+  provider-loop evidence. That did not establish the absence of an expiry-boundary defect. The later AV-008
+  investigation confirmed early expiry on a real server: CI run [#49096510979](https://github.com/km-arc/Naravel/actions/runs/49096510979)
+  observed server time cross a whole-second boundary before the client deadline, and run
+  [#49097742644](https://github.com/km-arc/Naravel/actions/runs/49097742644) showed a raw one-second relative
+  expiry disappear after 904 ms. The `SetAsync` safety-margin policy and its repeated live verification are recorded
+  in [PDR-028](PDR-028-phase5-veto-verification.md) and [AV-008](../../audits/package-architecture/ARCHITECTURE-VETOES.md).
 
 ### Memcached counter removal decision (2026-12-07)
 
