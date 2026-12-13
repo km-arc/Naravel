@@ -248,9 +248,14 @@ public sealed class MemcachedProviderTests
                 var read = await store.TryGetAsync<string>(key);
                 var afterClientRead = TimeProvider.System.GetUtcNow();
                 var requestedExpiry = beforeWrite + TimeSpan.FromMilliseconds(milliseconds);
+                long? serverTime = serverTtl is null
+                    ? await ReadMemcachedServerUnixTimeAsync(endpoint)
+                    : null;
                 var diagnostic =
                     $"round={round}, ttl={milliseconds}ms, beforeWrite={beforeWrite:O}, afterWrite={afterWrite:O}, " +
-                    $"afterServerTtl={afterTtlRead:O}, afterClientRead={afterClientRead:O}, serverTtl={serverTtl?.ToString(CultureInfo.InvariantCulture) ?? "missing"}";
+                    $"afterServerTtl={afterTtlRead:O}, afterClientRead={afterClientRead:O}, " +
+                    $"serverTtl={serverTtl?.ToString(CultureInfo.InvariantCulture) ?? "missing"}, " +
+                    $"serverTime={serverTime?.ToString(CultureInfo.InvariantCulture) ?? "not-read"}";
 
                 afterWrite.Should().BeOnOrAfter(beforeWrite, diagnostic);
                 afterTtlRead.Should().BeOnOrAfter(afterWrite, diagnostic);
@@ -404,6 +409,36 @@ public sealed class MemcachedProviderTests
         }
 
         return int.Parse(ttlPart.AsSpan(1), NumberStyles.Integer, CultureInfo.InvariantCulture);
+    }
+
+    private static async Task<long> ReadMemcachedServerUnixTimeAsync(string endpoint)
+    {
+        if (!Uri.TryCreate($"tcp://{endpoint}", UriKind.Absolute, out var server) || server.Port < 1)
+        {
+            throw new InvalidOperationException("The Memcached test endpoint must be a single host:port value.");
+        }
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        using var client = new TcpClient();
+        await client.ConnectAsync(server.Host, server.Port, timeout.Token);
+        await using var stream = client.GetStream();
+        using var reader = new StreamReader(stream, Encoding.ASCII, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+
+        await stream.WriteAsync(Encoding.ASCII.GetBytes("stats\r\n"), timeout.Token);
+        long? serverTime = null;
+        string? line;
+        while ((line = await reader.ReadLineAsync(timeout.Token)) is not null && line != "END")
+        {
+            const string timePrefix = "STAT time ";
+            if (line.StartsWith(timePrefix, StringComparison.Ordinal)
+                && long.TryParse(line.AsSpan(timePrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var time))
+            {
+                serverTime = time;
+            }
+        }
+
+        return serverTime
+            ?? throw new InvalidOperationException("Memcached stats did not include its server time.");
     }
 
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]
