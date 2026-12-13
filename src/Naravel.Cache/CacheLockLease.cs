@@ -165,10 +165,17 @@ public sealed class CacheLockLease : IAsyncDisposable
     {
         lock (_gate)
         {
+            // Once loss has been recorded, every concurrent observer must continue to see it,
+            // even if disposal wins the race before this caller reaches the state gate.
+            if (Volatile.Read(ref _lost) != 0)
+            {
+                if (renewalError is not null) Volatile.Write(ref _renewalError, renewalError);
+                return true;
+            }
+
             if (!allowAfterDispose && Volatile.Read(ref _disposed) != 0) return false;
 
             if (renewalError is not null) Volatile.Write(ref _renewalError, renewalError);
-            if (Volatile.Read(ref _lost) != 0) return true;
             Volatile.Write(ref _lossReason, reason);
             Volatile.Write(ref _lost, 1);
         }
