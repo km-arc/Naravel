@@ -569,6 +569,10 @@ public sealed class CacheLockLeaseTests
         beforeExpiry.Should().BeNull("stopping renewal must not release the still-live backend lease");
 
         time.Advance(TimeSpan.FromSeconds(4));
+        dispatchLease.IsLost.Should().BeFalse("stopping renewal without release leaves the inner lease terminal after its TTL elapses");
+        dispatchLease.CancellationToken.IsCancellationRequested.Should().BeFalse(
+            "stopping renewal is not a lease-loss notification");
+
         var next = await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "next-owner");
 
         next.Should().NotBeNull("a dispatch-time unique lock is only kept until its configured expiry unless a worker renews it");
