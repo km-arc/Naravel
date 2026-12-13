@@ -368,9 +368,14 @@ public sealed class CacheLockLeaseTests
 
         lease.IsLost.Should().BeTrue();
         cacheLock.RenewalToken.IsCancellationRequested.Should().BeTrue();
-        renewal.TrySetResult(true);
-        await lease.DisposeAsync();
+
+        // The provider deliberately ignores cancellation. The deadline path must still
+        // detach the late task and let disposal finish without waiting for that provider.
+        await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
         cacheLock.ReleaseCount.Should().Be(1);
+
+        renewal.TrySetResult(true);
+        await Task.Yield();
     }
 
     [Fact]
