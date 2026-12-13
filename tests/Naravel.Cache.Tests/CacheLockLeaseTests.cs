@@ -248,21 +248,31 @@ public sealed class CacheLockLeaseTests
         var time = new FakeTimeProvider();
         var cacheLock = new RenewalCountingLock(new MemoryLock("renew-" + Guid.NewGuid().ToString("N"), time), time);
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+        CacheLockLease? released = null;
 
-        for (var renewal = 1; renewal <= 5; renewal++)
+        try
         {
-            time.Advance(TimeSpan.FromSeconds(1));
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await cacheLock.WaitForRenewalAsync(renewal, timeout.Token);
-        }
+            for (var renewal = 1; renewal <= 5; renewal++)
+            {
+                time.Advance(TimeSpan.FromSeconds(1));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                await cacheLock.WaitForRenewalAsync(renewal, timeout.Token);
+            }
 
-        lease.IsLost.Should().BeFalse();
-        var competitor = await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "competitor");
-        competitor.Should().BeNull("automatic renewal keeps the original owner through the initial TTL");
-        await lease.DisposeAsync();
-        var released = await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "competitor");
-        released.Should().NotBeNull();
-        await released!.DisposeAsync();
+            lease.IsLost.Should().BeFalse();
+            var competitor = await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "competitor");
+            competitor.Should().BeNull("automatic renewal keeps the original owner through the initial TTL");
+            await lease.DisposeAsync();
+            released = await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "competitor");
+            released.Should().NotBeNull();
+        }
+        finally
+        {
+            // A mutation that starves or stops renewals must not leave the background lease loop running.
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            if (released is not null)
+                await released.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
     }
 
     [Fact]
