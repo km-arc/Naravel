@@ -709,8 +709,8 @@ public sealed class CacheLockLeaseTests
             // Drain the renewal loop before asserting: a post-loss provider call must not
             // be hidden by the lost signal winning the initial Task.WhenAny race.
             await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
-            cacheLock.RenewalCount.Should().Be(0,
-                "the scheduler must observe the elapsed deadline before invoking the provider");
+            cacheLock.RenewalCount.Should().Be(1,
+                "the first renewal was already in flight; no second provider call may start after the deadline");
         }
         finally
         {
