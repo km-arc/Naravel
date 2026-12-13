@@ -22,6 +22,7 @@ namespace Naravel.Routing.Cache;
 /// the client address, so it is hashed: the key has a fixed length (at most 93 characters) and only characters that every
 /// counter-capable cache provider accepts (Memcached is cache-only and does not support counters). The cache store adds its own prefix in front.
 /// </para>
+/// <para>Memcached cannot back shared throttling: its counter operations are unsupported under MCD-003. Use Memory or Redis.</para>
 /// <para>
 /// <b>Clock:</b> every instance computes the bucket from its own clock, so instances must keep their clocks within the usual NTP
 /// skew; a skew of a few milliseconds moves the window boundary for that instance by that much and does nothing else. As with every

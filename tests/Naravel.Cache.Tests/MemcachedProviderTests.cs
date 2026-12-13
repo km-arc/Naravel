@@ -1,12 +1,13 @@
 using System.Reflection;
-using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using Aer.Memcached.Client.Commands.Enums;
 using Aer.Memcached.Client.Interfaces;
 using Aer.Memcached.Client.Models;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Naravel.Cache;
 using Naravel.Cache.Memcached;
 using Naravel.Cache.Scoping;
@@ -84,15 +85,25 @@ public sealed class MemcachedProviderTests
 
         await increment.Should()
             .ThrowAsync<NotSupportedException>()
-            .WithMessage("Memcached cache counter operations are not supported. Use a Memory or Redis store.");
+            .WithMessage("The Memcached cache store 'memcached' does not support counter operations because Aerx cannot guarantee atomic TTL-bounded counter creation. Use a Memory or Redis store.");
         await ttlIncrement.Should()
             .ThrowAsync<NotSupportedException>()
-            .WithMessage("Memcached cache counter operations are not supported. Use a Memory or Redis store.");
+            .WithMessage("The Memcached cache store 'memcached' does not support counter operations because Aerx cannot guarantee atomic TTL-bounded counter creation. Use a Memory or Redis store.");
         await decrement.Should()
             .ThrowAsync<NotSupportedException>()
-            .WithMessage("Memcached cache counter operations are not supported. Use a Memory or Redis store.");
+            .WithMessage("The Memcached cache store 'memcached' does not support counter operations because Aerx cannot guarantee atomic TTL-bounded counter creation. Use a Memory or Redis store.");
 
         proxy.StoreCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public void Null_and_unbounded_expirations_remain_unexpired()
+    {
+        var calculator = new MemcachedExpirationCalculator(TimeProvider.System);
+
+        calculator.GetExpiration("null", (TimeSpan?)null).Should().Be(0);
+        calculator.GetExpiration("max", TimeSpan.MaxValue).Should().Be(0);
+        calculator.GetExpiration(new[] { "date-max" }, DateTimeOffset.MaxValue)["date-max"].Should().Be(0);
     }
 
     [Fact]
@@ -181,57 +192,92 @@ public sealed class MemcachedProviderTests
     }
 
     [Theory]
-    [InlineData(1L)]
-    [InlineData(500L)]
-    [InlineData(999L)]
-    public async Task Positive_subsecond_value_ttl_is_rounded_up_to_one_second(long milliseconds)
+    [InlineData(1L, 2U)]
+    [InlineData(10L, 2U)]
+    [InlineData(1000L, 2U)]
+    [InlineData(1001L, 3U)]
+    [InlineData(1500L, 3U)]
+    [InlineData(29999L, 31U)]
+    public void Positive_ttl_ceil_adds_a_safety_second_to_relative_expiry(long milliseconds, uint expectedSeconds)
     {
-        var client = CreateClient(out var proxy);
-        var store = new MemcachedCacheStore("memcached", client, "app");
-        var subSecond = TimeSpan.FromMilliseconds(milliseconds);
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 13, 0, 0, 0, TimeSpan.Zero).AddMilliseconds(999));
+        var calculator = new MemcachedExpirationCalculator(clock);
 
-        await store.SetAsync("short", "value", subSecond);
-        proxy.LastExpiration.Should().Be(TimeSpan.FromSeconds(1));
-
+        calculator.GetExpiration("key", TimeSpan.FromMilliseconds(milliseconds)).Should().Be(expectedSeconds);
     }
 
-    [ServiceFact("NARAVEL_TEST_MEMCACHED")]
-    public async Task Real_server_subsecond_expiry_boundaries_round_up_and_expire()
+    [Fact]
+    public void Relative_expiration_switches_to_absolute_before_the_30_day_protocol_limit()
     {
-        var endpoint = Environment.GetEnvironmentVariable("NARAVEL_TEST_MEMCACHED")!;
+        var now = new DateTimeOffset(2026, 12, 13, 0, 0, 0, TimeSpan.Zero);
+        var calculator = new MemcachedExpirationCalculator(new FakeTimeProvider(now));
+        var fractionalClockCalculator = new MemcachedExpirationCalculator(
+            new FakeTimeProvider(now.AddMilliseconds(999)));
+        const uint maxRelativeExpiry = 30 * 24 * 60 * 60;
+
+        calculator.GetExpiration("relative", TimeSpan.FromDays(30) - TimeSpan.FromSeconds(1))
+            .Should().Be(maxRelativeExpiry);
+        calculator.GetExpiration("absolute-below-boundary", TimeSpan.FromDays(30) - TimeSpan.FromMilliseconds(1))
+            .Should().Be(checked((uint)(now.ToUnixTimeSeconds() + maxRelativeExpiry + 1)));
+        calculator.GetExpiration("absolute-at-boundary", TimeSpan.FromDays(30))
+            .Should().Be(checked((uint)(now.ToUnixTimeSeconds() + maxRelativeExpiry + 1)));
+        calculator.GetExpiration("absolute-above-boundary", TimeSpan.FromDays(30) + TimeSpan.FromMilliseconds(1))
+            .Should().Be(checked((uint)(now.ToUnixTimeSeconds() + maxRelativeExpiry + 2)));
+        fractionalClockCalculator.GetExpiration("absolute-fractional-clock", TimeSpan.FromDays(30))
+            .Should().Be(checked((uint)(now.ToUnixTimeSeconds() + maxRelativeExpiry + 2)));
+    }
+
+    [Fact]
+    public void Expirations_outside_the_memcached_protocol_range_fail_explicitly()
+    {
+        var protocolLimit = DateTimeOffset.FromUnixTimeSeconds(uint.MaxValue);
+        var clock = new FakeTimeProvider(protocolLimit.AddDays(-31));
+        var calculator = new MemcachedExpirationCalculator(clock);
+        Action beyondProtocolLimit = () => calculator.GetExpiration("key", TimeSpan.FromDays(31));
+        Action beyondDateTimeOffset = () => calculator.GetExpiration(
+            new[] { "key" },
+            DateTimeOffset.MaxValue - TimeSpan.FromMilliseconds(500));
+
+        beyondProtocolLimit.Should().Throw<ArgumentOutOfRangeException>()
+            .WithParameterName("expirationTime");
+        beyondDateTimeOffset.Should().Throw<ArgumentOutOfRangeException>()
+            .WithParameterName("expirationTime");
+    }
+
+    [Fact]
+    public void Registered_memcached_expiration_calculator_uses_the_host_time_provider()
+    {
+        var now = new DateTimeOffset(2026, 12, 13, 0, 0, 0, TimeSpan.Zero).AddMilliseconds(999);
+        var clock = new FakeTimeProvider(now);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Cache:Default"] = "memcached",
-            ["Cache:AppPrefix"] = "naravel-expiry:" + Guid.NewGuid().ToString("N"),
             ["Cache:Stores:memcached:Driver"] = "memcached",
-            ["Cache:Stores:memcached:Servers"] = endpoint,
+            ["Cache:Stores:memcached:Servers"] = "127.0.0.1:11211",
         }).Build();
-        await using var host = await CacheProviderTestHost.StartAsync(services =>
-            services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration));
-        await host.WaitForMemcachedNodesAsync();
-        var store = host.Services.GetRequiredService<CacheManager>().Store("memcached");
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration);
+        using var provider = services.BuildServiceProvider();
 
-        var keys = new List<string>();
-        foreach (var milliseconds in new[] { 1L, 500L, 999L, 1000L })
-        {
-            var key = $"ttl-{milliseconds}-" + Guid.NewGuid().ToString("N");
-            keys.Add(key);
-            await store.SetAsync(key, "present", TimeSpan.FromMilliseconds(milliseconds));
-            (await store.TryGetAsync<string>(key)).Should().Be((true, "present"),
-                $"a positive {milliseconds}-ms TTL must not become no-expiry");
-        }
+        var calculator = provider.GetRequiredService<IExpirationCalculator>();
 
-        var stopwatch = Stopwatch.StartNew();
-        while (stopwatch.Elapsed < TimeSpan.FromSeconds(5))
-        {
-            var allMissing = true;
-            foreach (var key in keys)
-                allMissing = allMissing && !(await store.TryGetAsync<string>(key)).Found;
-            if (allMissing) break;
-            await Task.Yield();
-        }
+        calculator.GetExpiration("key", TimeSpan.FromDays(31))
+            .Should().Be(checked((uint)(now.ToUnixTimeSeconds() + 31L * 24 * 60 * 60 + 2)));
+    }
 
-        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
+    [Fact]
+    public async Task Alternate_topology_expiration_calculator_uses_the_registry_time_provider()
+    {
+        var now = new DateTimeOffset(2026, 12, 13, 0, 0, 0, TimeSpan.Zero).AddMilliseconds(999);
+        var clock = new FakeTimeProvider(now);
+        await using var registry = new MemcachedTopologyRegistry(clock);
+        var topology = new MemcachedTopology(new[] { ("127.0.0.1", 11212) }, null, null, null);
+
+        var calculator = registry.GetOrCreate(topology).ExpirationCalculator;
+
+        calculator.GetExpiration("key", TimeSpan.FromDays(31))
+            .Should().Be(checked((uint)(now.ToUnixTimeSeconds() + 31L * 24 * 60 * 60 + 2)));
     }
 
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]

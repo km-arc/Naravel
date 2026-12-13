@@ -127,8 +127,8 @@ Every operation, and what it returns:
 | `PullAsync<T>(key, ct)` | `T?` | Reads and deletes in one call; `default` when the key is missing. |
 | `RememberAsync<T>(key, ttl, factory, ct)` | `T` | Returns the stored value, or runs `factory`, stores its result and returns it. |
 | `RememberForeverAsync<T>(key, factory, ct)` | `T` | The same, with no expiry. |
-| `IncrementAsync(key, by, ct)` and `IncrementAsync(key, by, ttl, ct)` | `long` | Adds `by` to a counter and returns the new value on Memory and Redis. The `ttl` overload sets the expiry only when it creates the key. Memcached throws `NotSupportedException`. |
-| `DecrementAsync(key, by, ct)` | `long` | Subtracts `by` and returns the new value on Memory and Redis. Memcached throws `NotSupportedException`. |
+| `IncrementAsync(key, by, ct)` and `IncrementAsync(key, by, ttl, ct)` | `long` | Adds `by` to a counter and returns the new value on Memory and Redis. The `ttl` overload sets the expiry only when it creates the key. Memcached throws `NotSupportedException` under MCD-003 because Aerx cannot guarantee atomic TTL-bounded counter creation. |
+| `DecrementAsync(key, by, ct)` | `long` | Subtracts `by` and returns the new value on Memory and Redis. Memcached throws `NotSupportedException` under MCD-003 for the same counter-creation limitation. |
 | `FlushAsync(ct)` | `Task` | Removes the keys of this view: everything under the application prefix on `Store()`, and only that scope and the scopes nested under it on `ForUser(...)` and `Scope(...)`. See [Flushing a scope](#flushing-a-scope) and [limitations](#provider-behavior-and-limitations). |
 
 `PullAsync`, `RememberAsync` and `RememberForeverAsync` are extension methods in the `Naravel.Cache` namespace, so add `using Naravel.Cache;` next to `using Naravel.Cache.Abstractions;`. `RememberAsync` takes a factory with or without a `CancellationToken`: `() => ...` or `ct => ...`.
@@ -153,7 +153,7 @@ var message = await cache.PullAsync<string>("flash:message", ct);       // "save
 Three things to know before you rely on these:
 
 - **`RememberAsync` does not lock.** If two requests miss the same key at the same moment, both run the factory and the last write wins. For an expensive or side-effecting factory, wrap the call in a [lock](#locks).
-- **Memcached is value-only in 0.4.0.** It supports `SetAsync` and reads of numeric values, but its counter methods throw `NotSupportedException`. Move counter use and Cache-backed rate limiting to Memory or Redis.
+- **Memcached is value-only in 0.4.0.** It supports `SetAsync` and reads of numeric values, but its counter methods throw `NotSupportedException` under MCD-003: Aerx cannot guarantee atomic Add-only, TTL-bounded counter creation. This also means `CacheRateLimiter` and `Naravel.Routing.Cache` shared throttling cannot use a Memcached store; use Memory or Redis.
 - **Counters that should expire need the `ttl` overload.** On the Memory store the plain `IncrementAsync(key, by, ct)` keeps the counter with no expiry.
 - **A TTL of zero or less removes the key; only `null` means no expiry.** `SetAsync` with such a TTL stores nothing and removes the value that was under the key, in every store and in `CacheFake`, so a lifetime worked out as "time until a deadline" ends in "not cached" once the deadline has passed. A configured TTL of zero switches caching off for that key without an error, so check configured values where you read them. The `IncrementAsync` overload with a `ttl` is different: it still throws for a `ttl` of zero or less.
 
@@ -387,8 +387,11 @@ app.MapPost("/login", async (LoginRequest body, HttpContext http, IRateLimiter l
 
 `ICacheStore.IncrementAsync(key, by, ttl)` atomically increments a counter and only applies TTL when
 the key is created. Redis performs increment and first-expiry assignment in one Lua operation; Memory
-coordinates with its per-key lock. Memcached counter operations are unsupported in 0.4.0 and throw
-`NotSupportedException`; later increments on supported providers never slide the fixed-window boundary.
+coordinates with its per-key lock. Memcached counters remain unsupported under MCD-003 because Aerx
+cannot guarantee atomic Add-only, TTL-bounded creation. `CacheRateLimiter` and `Naravel.Routing.Cache`
+shared throttling use these counter calls and therefore also require Memory or Redis. A Memcached call
+throws `NotSupportedException` naming the selected store and the counter-creation limitation; later
+increments on supported providers never slide the fixed-window boundary.
 
 **Local versus distributed.** The limit is shared by exactly the processes that share the counter:
 
@@ -396,7 +399,7 @@ coordinates with its per-key lock. Memcached counter operations are unsupported 
 |---|---|---|
 | Redis | yes (atomic Lua increment) | one limit for all replicas |
 | Memory | **no** (per process) | **each replica admits the full limit**, so the effective limit is N times higher |
-| Memcached | **not supported** | Counter operations throw `NotSupportedException`; use Redis or Memory |
+| Memcached | **not supported** | MCD-003 disables counters. `CacheRateLimiter` propagates a `NotSupportedException` naming the store and reason; `Naravel.Routing.Cache` treats it as a store failure and follows the policy's configured failure mode (local fallback by default). Use Redis or Memory. |
 | route `throttle` middleware | **no** by default (`System.Threading.RateLimiting`, per process). `Naravel.Routing.Cache` counts in the store you name, with its own one-call counter (it does not use `IRateLimiter`) | default store: same as Memory; shared store: Redis |
 
 Failure behaviour: the limiter takes no lock, so `AttemptAsync` cannot time out while waiting for one. A backend outage surfaces the backend's exception, and the call then neither admits nor rejects, so decide in the caller whether to fail open or closed. If the backend fails after the counter was incremented (in the second call, which records the start of the window), that attempt stays counted although the caller gets the exception. The counter is not rolled back if your own work after an allowed attempt fails.
@@ -429,7 +432,7 @@ Calling a method wrongly fails fast with a standard .NET exception. The messages
 | `ForUser(null)` | `ArgumentNullException` |
 | `Tags()` with no non-empty tag | `ArgumentException`: `At least one non-empty cache tag is required.` |
 | `IncrementAsync(key, by, ttl)` with `by` or `ttl` of zero or less on a supported counter provider | `ArgumentOutOfRangeException` |
-| Any Memcached counter operation | `NotSupportedException`: `Memcached cache counter operations are not supported. Use a Memory or Redis store.` |
+| Any Memcached counter operation | `NotSupportedException`: `The Memcached cache store '<name>' does not support counter operations because Aerx cannot guarantee atomic TTL-bounded counter creation. Use a Memory or Redis store.` |
 | `AcquireAsync`, `BlockAsync` or `TryRunAsync` with a `ttl` of zero or less, or `BlockAsync` with a negative `wait` | `ArgumentOutOfRangeException` |
 | `AcquireAsync(requireFencing: true)` on Memcached | `NotSupportedException`: `Memcached locks do not support fencing.` |
 | Any Memcached lock acquisition, renewal or release | `NotSupportedException`: `Memcached locks are unavailable because this provider cannot safely compare and delete lock owners.` |
@@ -458,7 +461,7 @@ Foundation's own errors (no default store, a disposed manager) are listed in the
 | Redis | JSON via `System.Text.Json` | Atomic counters using Lua | Distributed renewing leases with persistent per-name fencing counters and owner-checked scripts | Scans and deletes only keys under the configured prefix, or under the scope's prefix; never the keys of locks; throws when a primary is not connected |
 | Memcached | Integral values use invariant UTF-8 bytes; other values use `System.Text.Json` UTF-8 bytes; `ttl: null` means no expiry | Unsupported; increment/decrement calls throw `NotSupportedException` | Registered as an explicit capability, but acquisition/renewal/release throw because safe CAS owner comparison is unavailable; fencing is unsupported | A scope or `Store()` flush through `CacheManager` throws `NotSupportedException`. `MemcachedCacheStore.FlushAsync` called on the raw driver throws `NotSupportedException` too, because the only flush Memcached has clears every key on every node, including other applications |
 
-Use tag invalidation instead of `FlushAsync` when using Memcached or when only a subset of keys should be invalidated. Memcached expires values at one-second granularity, so positive sub-second TTLs are clamped up to one second rather than truncating to permanent storage. The provider uses Aerx 3.4.4 and registers Naravel's `ICacheStore`; it does not register `IDistributedCache`. Its wire representation differs from the 0.3.0 Enyim transcoder format, so use a new key prefix or allow existing entries to expire when upgrading. Existing native counter entries without payloads are treated as missing and are not automatically deleted.
+Use tag invalidation instead of `FlushAsync` when using Memcached or when only a subset of keys should be invalidated. Memcached expires values at whole-second granularity. For `SetAsync`, Naravel adds a one-second safety margin: it uses a rounded-up relative expiry below the 30-day protocol boundary and a rounded-up absolute Unix deadline at or above it. This prevents early expiry at the server's second boundary and may retain a value for up to almost two seconds longer than requested. If the adjusted absolute deadline exceeds Memcached's 32-bit expiry range, `SetAsync` throws `ArgumentOutOfRangeException` rather than wrapping; `TimeSpan.MaxValue` remains the no-expiry sentinel. This policy does not add a one-second minimum to the shared cache contract and does not apply to counters; Memcached counters remain unsupported under MCD-003. A zero or negative TTL removes the key; `ttl: null` means no expiry. The provider uses Aerx 3.4.4 and registers Naravel's `ICacheStore`; it does not register `IDistributedCache`. Its wire representation differs from the 0.3.0 Enyim transcoder format, so use a new key prefix or allow existing entries to expire when upgrading. Existing native counter entries without payloads are treated as missing and are not automatically deleted.
 
 Lock operations emit the `naravel.cache.lock.operations` counter and `Naravel.Cache` activity spans with only operation
 and outcome tags. They never include a lock name, owner token or fencing token. Memory state is not shared across app

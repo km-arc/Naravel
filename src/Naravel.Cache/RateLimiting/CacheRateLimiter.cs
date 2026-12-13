@@ -12,9 +12,10 @@ namespace Naravel.Cache.RateLimiting;
 /// <b>Laravel equivalent:</b> the cache rate limiter. It exists for shared quotas and intentionally does not replace ASP.NET Core's local rate-limiting middleware.
 /// <para>
 /// <b>Why it takes no lock:</b> a lock is a lease, and an attempt that outlives its lease is no longer exclusive. Each attempt instead calls <c>ICacheStore.IncrementAsync(key, 1, window)</c>,
-/// which is atomic in every store and hands every caller its own count. The attempt is admitted when its count is not above the limit, however many instances count at the same moment.
+/// which is atomic in every supported counter store and hands every caller its own count. The attempt is admitted when its count is not above the limit, however many instances count at the same moment.
 /// A second key only records when the window began, to work out <c>RetryAfter</c>; it takes no part in the decision.
 /// </para>
+/// <para>Memcached cannot back this limiter: its counter operations are unsupported under MCD-003. Use Memory or Redis.</para>
 /// <para>
 /// <b>Intentionally not ported:</b> Laravel's separate check and hit calls. A caller that checks and then hits can let several callers pass the check together.
 /// </para>
