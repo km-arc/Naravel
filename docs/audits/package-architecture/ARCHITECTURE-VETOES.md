@@ -16,6 +16,8 @@ A veto does not authorize an uncontrolled runtime/API/dependency change. Remedia
 
 This register is authoritative for current veto status; older "Why this is vetoed" and "Required proof" text preserves the original review and is not a claim that the original defect still exists.
 
+AV-008 was revalidated against main at `b496f34` on 2026-12-12; other register entries retain their prior evidence dates.
+
 | Veto | Current status | Evidence / remaining work |
 |---|---|---|
 | AV-001 | VERIFIED CLOSED | Flush behavior fixes are recorded under CCH-001, CRD-002 and MCD-006 in [FINDINGS.md](FINDINGS.md). Optional Memcached epoch/admin flush questions are outside this veto. |
@@ -25,7 +27,7 @@ This register is authoritative for current veto status; older "Why this is vetoe
 | AV-005 | VERIFIED CLOSED | Per-topology client registry and isolation/sharing tests; MCD-008 in [FINDINGS.md](FINDINGS.md). |
 | AV-006 | SUPERSEDED | Owner decision D-84; FND-004 in [FINDINGS.md](FINDINGS.md). |
 | AV-007 | VERIFIED CLOSED | Bounded cache/lock telemetry and cardinality regression coverage; CCH-007 in [FINDINGS.md](FINDINGS.md). |
-| AV-008 | IMPLEMENTED; REAL-SERVER PROOF OPEN | Positive sub-second TTLs round up in mock and real-server boundary coverage; the real-server test is env-gated, so Docker/CI live proof remains pending locally; MCD-010 in [FINDINGS.md](FINDINGS.md). |
+| AV-008 | OPEN — flaky real-server expiry boundary | The real-server boundary test failed on main at `a740466` (CI run [#48981013402](https://github.com/km-arc/Naravel/actions/runs/48981013402)) and passed on later main runs [#48982118434](https://github.com/km-arc/Naravel/actions/runs/48982118434) and [#48982684872](https://github.com/km-arc/Naravel/actions/runs/48982684872); the Cache suite ran without skipped cases in both later runs. One pass does not resolve the observed early expiry; see MCD-010 in [FINDINGS.md](FINDINGS.md). |
 | AV-009 | VERIFIED CLOSED | R36.4 durable dispatch state and reconciliation; QUE-001 and RQR-004 in [FINDINGS.md](FINDINGS.md). |
 | AV-010 | VERIFIED CLOSED | PDR-028 replaces Memory permanent dictionaries with reference-counted reclaimable state and reference-counted File gates; dynamic-probe/concurrency regressions passed locally; MEM-001 and FILE-002 in [FINDINGS.md](FINDINGS.md). |
 | AV-011 | PARTIALLY RESOLVED | Traversal and reserved names are rejected; case-only aliases remain accepted risk D-96; FILE-001 and FILE-007 in [FINDINGS.md](FINDINGS.md). |
@@ -136,18 +138,32 @@ This register is authoritative for current veto status; older "Why this is vetoe
 
 **Affected finding:** MCD-010.
 
-**Current status:** positive TTLs are rounded up to at least one second, and 1/500/999 ms regression cases passed in current main CI. The required real-server expiry-boundary evidence remains open; see MCD-010.
-**2026-12-12 evidence:** `MemcachedProviderTests.Positive_subsecond_value_ttl_is_rounded_up_to_one_second` proves the mock
-boundary and `MemcachedProviderTests.Real_server_subsecond_expiry_boundaries_round_up_and_expire` exercises 1, 500, 999 and
-1000 ms against a real Memcached server when `NARAVEL_TEST_MEMCACHED` is set. Docker is unavailable in the local
-inspection environment, so only the mock/fake path was run locally; the real-server case remains provider-gated until CI
-executes it.
+**Current status: OPEN — real-server result is timing-sensitive.** `MemcachedCacheStore.NormalizeExpiry` rounds a
+positive TTL below one second up to one second, and the mock boundary tests pass. However, that alone does not prove
+the actual server expiry is at least the requested duration.
 
-**Why this is vetoed:** EnyimMemcachedCore 3.5.2 converts a positive TimeSpan to integer seconds by truncation for relative expirations up to 30 days. A positive duration below one second becomes zero; Memcached interprets zero as no expiry. A short-lived key or rate-limit bucket can therefore become permanent.
+**2026-12-12 evidence:** `MemcachedProviderTests.Real_server_subsecond_expiry_boundaries_round_up_and_expire`
+failed on main `a740466` in CI run [#48981013402](https://github.com/km-arc/Naravel/actions/runs/48981013402):
+the 1-ms item was already missing on the immediate read. The same test passed on main `f0b3d8d` in run
+[#48982118434](https://github.com/km-arc/Naravel/actions/runs/48982118434) and on `b496f34` in run
+[#48982684872](https://github.com/km-arc/Naravel/actions/runs/48982684872). The latest provider job ran with
+`NARAVEL_TEST_MEMCACHED` set; the Cache suite passed without skips. Docker is unavailable
+locally, so the real-server test was not run locally. The pass after the failure is evidence of flakiness, not closure.
 
-**Required target design:** round a positive TTL up to the provider's minimum representable expiration or reject unsupported durations explicitly. Never silently map a positive TTL to no-expiry.
+**Why this is vetoed:** Aerx.Memcached.Client 3.4.4 converts expiration to an absolute Unix-second timestamp by
+truncating the expiry time. A one-second relative TTL can therefore be shortened by the fractional part of the
+current second, and near a second boundary an item can expire before an immediate read. The failed real-server
+assertion demonstrates that this is not only a mock concern. Memcached counters are unsupported in 0.4.0, so no
+counter-TTL capability is claimed here.
 
-**Required proof:** real Memcached expiry tests at 1 ms, 500 ms, 999 ms and 1 second for both Set and TTL counters, plus the 30-day relative/absolute boundary.
+**Required target design:** preserve the requested positive lifetime across the provider's coarse absolute-expiry
+representation, or reject a duration that cannot be represented safely. Do not truncate a positive TTL to an earlier
+expiry or to no-expiry.
+
+**Required proof:** real Memcached `Set` expiry tests at 1 ms, 500 ms, 999 ms and 1 second, including writes around
+the server's second boundary, that prove the value remains available for at least its requested lifetime and
+eventually expires. Retain the 30-day relative/absolute boundary check. Do not add counter tests: Memcached counter
+operations are unsupported.
 
 ### AV-009 — P2: Batch dispatch must recover from partial publication
 

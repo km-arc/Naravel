@@ -1,53 +1,53 @@
-# RELEASE-0.4.0 Release Commit Status
+# 0.4.0 Release Readiness Audit
 
-Release commit preparation is in progress on `release/0.4.0`. This branch is not merged. No tag or package publication has been created.
+Audit snapshot: 2026-12-12, latest main `b496f3475a1c51337b28c5586e343bc0087422a7`.
+No tag, GitHub release, or package publication has been created. **Recommendation: NO-GO.**
 
-## Main baseline and audit
+## Status
 
-- [x] Fetch and fast-forward local `main` to `fbe7d92`; the R36 changes and audit PR #371 are in the baseline.
-- [x] Verify CI on main head `fbe7d92` in run `48238785090`; platform, provider, database, mutation, template, service-image and `ci-ok` jobs passed. The tag-only publish job was skipped.
-- [x] Confirm the roadmap's `NEXT` pointer is updated; `ROADMAP.md` is authoritative.
-- [x] Confirm the temporary cache-renewal repetition job and other draft-only CI workarounds are absent from the final branch.
+| Category | Status | Evidence |
+|---|---|---|
+| Version and package versions | PASS | `VersionPrefix=0.4.0`; 36 source packages and the template pack produced 37 packages at `0.4.0`. |
+| Restore and Release build | PASS | `dotnet restore Naravel.slnx`; `dotnet build Naravel.slnx -c Release --no-restore` completed with 0 warnings and 0 errors. |
+| Tests | PASS | Final `dotnet test Naravel.slnx -c Release --no-build` full-suite rerun passed; local environment-gated service tests were skipped. The preceding full run had one transient failure in `CoordinationMiddlewareTests.WithoutOverlapping_can_drop_a_blocked_job_instead_of_releasing_it`; its targeted rerun and the subsequent full rerun passed. |
+| Provider and database CI | PASS | Main CI run [#48982684872](https://github.com/km-arc/Naravel/actions/runs/48982684872): provider tests completed without failures or skipped service tests; MySQL, PostgreSQL, SQL Server, Ubuntu, Windows, macOS, template smoke, lease mutation and `ci-ok` passed. Code Quality run [#48982684205](https://github.com/km-arc/Naravel/actions/runs/48982684205) passed. |
+| Public API shipped baseline | FAIL | `python .github/scripts/check-api-shipped.py` reports 20 Unshipped entries across seven projects: Cache 8, Cache.Redis 1, Queue 3, Queue.Database 3, Queue.File 1, Queue.Memory 3, Queue.Redis 1. Do not move these entries to Shipped without release approval. |
+| Memcached sub-second TTL | FAIL / OPEN | The real-server test failed once on main (`a740466`, CI [#48981013402](https://github.com/km-arc/Naravel/actions/runs/48981013402)) because a 1-ms value was missing on its immediate read, then passed on later main runs [#48982118434](https://github.com/km-arc/Naravel/actions/runs/48982118434) and [#48982684872](https://github.com/km-arc/Naravel/actions/runs/48982684872). Treat as a live-server timing defect until fixed and reliably verified. |
+| Formatting | FAIL | `dotnet format Naravel.slnx --verify-no-changes --no-restore` reports 69,126 diagnostics on this Windows checkout: 68,892 line-ending diagnostics (`core.autocrlf=true`, `.editorconfig` requires LF), plus whitespace, final-newline and import-order findings. |
+| Package contents and metadata | PASS | Local pack checks passed for all 37 packages: README and nuspec metadata, release-version naming, MIT/repository metadata, no test assemblies, and no local-config/secret files in packages. The template intentionally contains test-source templates. |
+| Consumer install and smoke | PASS | `consumer-smoke.py --local <pack-output>` installed all 36 source packages together, loaded each assembly, and passed the AOT smoke program with 0 warnings. |
+| Vulnerability audit | PASS | `dotnet list Naravel.slnx package --vulnerable --include-transitive`: no vulnerable packages reported. |
+| Release infrastructure | BLOCKED | `NUGET_USER` exists in `nuget-release`; no required reviewers are configured. NuGet.org Trusted Publishing/OIDC trust could not be verified without a release operation. |
+| Repository hygiene | BLOCKED | No known credential-token/private-key pattern was detected, and the tracked root `.env.local` value is a placeholder, not a credential. The local config is nevertheless tracked and not ignored; remove it from version control or obtain an explicit owner decision before release. |
 
-## CHANGELOG and migration
+## Package verification
 
-- [x] Review the 0.4.0 `CHANGELOG.md` `BREAKING CHANGES` entries.
-- [x] Cross-check the PDR-027 breaking changes against CHANGELOG and `docs/migration/0.3-to-0.4.md`.
-- [x] Add before/after migration examples for the changed APIs and behaviors.
-- [x] Confirm every breaking item has an owner decision or PDR reference.
-- [x] Review fixed and changed sections for accuracy against current source and tests.
-- [x] Date the release notes `2026-12-09`, the release commit preparation date.
+Commands run successfully:
 
-## Public API baseline
+- `python .github/scripts/check-package-versions.py`
+- `python .github/scripts/check-publish-gates.py`
+- `dotnet pack Naravel.slnx -c Release --no-build -o <temporary-directory>`
+- `python .github/scripts/check-package-readmes.py <temporary-directory>`
+- `python .github/scripts/check-package-metadata.py <temporary-directory>`
+- `python .github/scripts/check-tag-version.py v0.4.0 <temporary-directory>`
+- `python .github/scripts/consumer-smoke.py --local <temporary-directory>`
+- `dotnet list Naravel.slnx package --vulnerable --include-transitive`
 
-- [x] Confirm all 36 `PublicAPI.Unshipped.txt` files are empty and `python .github/scripts/check-api-shipped.py` passes.
-- [x] Review the baseline delta since `v0.3.0`: 13 shipped-baseline files, with 160 added and 56 removed API entries. The removals represent the PDR-027 compatibility changes: asynchronous Redis connection access, the renewed Cache lock lease contract and removed legacy lock APIs, the Aerx Memcached constructor, changed Database enqueue registration, delivery-aware Queue completion and owner-token changes, and constructor changes for injected `TimeProvider`. The new and changed Queue batch, size and quarantine APIs are represented in the shipped baseline as additions.
-- [x] Confirm no unshipped API entries need moving in this release commit; the 0.4.0 baseline is already present on main.
+The 36 `.snupkg` files each contained a PDB with a SourceLink URL. No internal test assemblies or local credential/config files were present in the packages. The release-notes URL is structurally correct, but the `v0.4.0` GitHub release it names does not yet exist.
 
-## Open audit observations
+## Documentation and audit evidence
 
-- [ ] The cause of the historical Memcached counter TTL assertion failure (CI run `47629884661`) remains unproven. R36.2 disables Memcached counter operations for 0.4.0, so the release does not rely on that behavior.
+- [CHANGELOG.md](../CHANGELOG.md) contains the 0.4.0 notes; the `2026-12-09` date is the preparation date, not evidence of publication.
+- [Migration guide](../docs/migration/0.3-to-0.4.md) now reflects generation-specific lease ownership and the no-counter-cleanup rule.
+- [Architecture vetoes](../docs/audits/package-architecture/ARCHITECTURE-VETOES.md) keep AV-008 open because the real-server boundary has both a failure and subsequent passes.
+- `python roadmap/check.py` and `python .github/scripts/check-doc-names.py` passed.
 
-## Version and packages
+## Release controls and remaining actions
 
-- [x] Review the lock-step version configuration and central package metadata; `Directory.Build.props` already sets `VersionPrefix` to `0.4.0`.
-- [x] Verify the template's `NaravelVersion` default is `0.4.0` and its package references use the shared placeholder.
-- [x] Verify no stale `0.3.0` package-version pin remains; update the published-package smoke examples to 0.4.0, retaining historical changelog and migration references.
-- [x] Confirm the 0.4.0 PublicAPI baseline is shipped and no entries need moving.
-- [x] Pack all packages and verify package readmes, icons, metadata and consumer smoke.
-- [x] Verify packed NuGet package names, shared versions and dependency versions.
-- [x] Run the solution vulnerability audit, including transitive dependencies.
-- [x] Run Release restore, build and tests, plus packed-template smoke against local packages. All executed tests passed; service-backed tests are skipped locally without configured Redis, Memcached, RabbitMQ, Kafka and SQL Server/PostgreSQL/MySQL services.
-
-## CI and Git
-
-- [x] Run and verify PR CI for this release branch: CI run `48243259791` and analysis run `48243256607` passed, including service-backed CI jobs.
-- [ ] Re-run full CI on the eventual release merge commit.
-- [x] Require no service-backed suite skips in the prior audit CI; the provider integration suites passed without skips.
-- [x] Run `python roadmap/check.py`, `python .github/scripts/check-doc-names.py`, and `git diff --check` after release-commit edits.
-- [x] Run the temporary cache-renewal repetition job in CI, then remove that job and verify it is absent from the final diff.
-- [x] Verify the NuGet publish job in `.github/workflows/ci.yml` is gated to a `push` event on `refs/tags/v*`, after all required CI gates, with `check-tag-version.py` enforcing the exact package version.
-- [ ] Owner action: verify `NUGET_USER` is configured as a variable for the `nuget-release` environment, required reviewers are configured there, and NuGet.org Trusted Publishing accepts this repository's OIDC identity. The workflow uses `id-token: write`; it does not require a stored API-key secret.
-- [ ] Owner action: review and merge the draft release PR.
-- [ ] Owner action: create tag `v0.4.0` only after the release commit is merged and CI is green.
-- [ ] Owner action: publish packages only through the gated version-tag workflow.
+- The tag-only `Publish to NuGet` job was skipped on the main push; this is expected, but it does not verify publication or OIDC.
+- No remote `release/0.4.0` branch or open release PR exists. Local `release/0.4.0` and `release/0.4.0-audit` refs are ancestors of current main.
+- Resolve the 20 Unshipped API entries through the approved release process.
+- Fix and repeat the Memcached live expiry-boundary test; do not close AV-008 based on a single passing run.
+- Reconcile the formatting findings and the Windows line-ending configuration.
+- Remove or explicitly approve the tracked `.env.local`; configure environment reviewers and verify NuGet.org OIDC trust.
+- Re-run required CI on the intended release commit. Do not create a tag, publish packages, or create a release without explicit human approval.
