@@ -1,0 +1,17 @@
+# R38 — Release 0.4.0: release gates, release commit, published-version smoke
+
+Parity section: `R38` in [../PARITY-MATRIX.md](../PARITY-MATRIX.md).
+Gate: owner approvals (the owner supplies the dispositions and approves the release; tagging and publishing remain owner steps).
+Read: `AGENTS.md`, `ROADMAP.md`, `roadmap/STAGE-TEMPLATE.md`, `roadmap/PARITY-MATRIX.md` (R38 section only), `roadmap/stages/R33-release-0-2-0.md`, `README.md`, `CHANGELOG.md`, `src/**/PublicAPI.Shipped.txt`, `src/**/PublicAPI.Unshipped.txt`, the version files checked by `.github/scripts/check-package-versions.py` and `.github/scripts/check-template-pins.py`, `docs/audits/package-architecture/*`, `roadmap/AUDIT.md`, `.github/scripts/check-api-shipped.py`, `.github/scripts/check-package-versions.py`, `.github/scripts/check-template-pins.py`, `.github/scripts/check-tag-version.py`, `.github/scripts/check-package-metadata.py`, `.github/scripts/check-package-readmes.py`, `.github/workflows/ci.yml`, `.github/workflows/package-smoke.yml`, `.github/workflows/release-notes.yml`.
+Touch: `README.md`, `CHANGELOG.md`, `src/**/PublicAPI.Shipped.txt`, `src/**/PublicAPI.Unshipped.txt`, the version files checked by `.github/scripts/check-package-versions.py` and `.github/scripts/check-template-pins.py`, `docs/audits/package-architecture/*`, `roadmap/AUDIT.md`, `ROADMAP.md`, `roadmap/stages/R38-release-0-4-0.md`.
+Out of scope: changes under `src/` or `tests/`; new features, dependencies, or public API; release versions other than 0.4.0; agent-created tags, publishing, or release actions.
+Decisions: The owner selected 0.4.0. Preserve the lock-step package version and template version at 0.4.0; verify them with the repository checks. Do not invent or infer owner dispositions.
+
+## Tasks
+- [ ] **R38.T01 — Prepare the 0.4.0 release commit:** reconcile `[Unreleased]` into `[0.4.0]` in `CHANGELOG.md` and move every entry from each `PublicAPI.Unshipped.txt` into its matching `PublicAPI.Shipped.txt`. Confirm the package and template version checks remain consistent with 0.4.0. **Accept:** `.github/scripts/check-api-shipped.py`, `.github/scripts/check-package-versions.py`, and `.github/scripts/check-template-pins.py` pass.
+- [ ] **R38.T02 — Record owner dispositions:** record each owner-supplied disposition word for word in both `CHANGELOG.md` and `OWNER-DECISIONS.md`; do not fill in missing or placeholder text. **Accept:** every supplied disposition appears identically in both files.
+- [ ] **R38.T03 — Remove the template availability note:** remove “Naravel.Templates is not on nuget.org yet” from `README.md` as the final commit of the release PR. **Accept:** the note is absent from the final release-PR commit, with no later commits in that PR.
+- [ ] **R38.T04 — Owner: merge, tag, publish, and smoke:** after `ci-ok` is green, merge the release PR, tag the approved merge commit, monitor the publishing run, and run `package-smoke` against the published 0.4.0 without `exclude`. An agent must not perform these release actions. **Accept:** the owner records the merge commit, tag, successful publish run, and successful no-exclude package smoke in the R38 status cell.
+
+## Exit evidence
+Record the release PR and exact commit, all required CI checks, the 0.4.0 tag, the publishing workflow result, and the published-version `package-smoke` result without `exclude` in the `ROADMAP.md` status cell. State what was not run and why; the tag, publishing, and post-publish smoke are owner actions.
