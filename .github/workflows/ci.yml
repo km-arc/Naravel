@@ -51,6 +51,21 @@ jobs:
             exit 1
           fi
 
+      - name: Verify C# formatting (Linux)
+        if: matrix.os == 'ubuntu-latest' && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MERGE_SHA: ${{ github.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          mapfile -t changed_csharp_files < <(git diff --name-only --diff-filter=ACMRT "$BASE_SHA" "$MERGE_SHA" -- '*.cs')
+          if ((${#changed_csharp_files[@]} == 0)); then
+            echo "No changed C# files; formatting verification is not applicable."
+            exit 0
+          fi
+          dotnet format Naravel.slnx --verify-no-changes --no-restore --include "${changed_csharp_files[@]}"
+
       - name: Build
         shell: bash
         run: |
