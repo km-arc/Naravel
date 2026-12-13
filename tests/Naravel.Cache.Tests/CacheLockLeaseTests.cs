@@ -357,6 +357,10 @@ public sealed class CacheLockLeaseTests
             cacheLock.RenewalToken.IsCancellationRequested.Should().BeTrue();
             cacheLock.ReleaseCount.Should().Be(1);
             lease.IsLost.Should().BeFalse("a provider failure observed after disposal must not turn a disposed lease into a lost lease");
+
+            time.Advance(TimeSpan.FromSeconds(10));
+            time.FireDueTimers();
+            lease.IsLost.Should().BeFalse("a disposed lease remains terminal after its original deadline passes");
             lease.CancellationToken.IsCancellationRequested.Should().BeFalse(
                 "disposal is not a lease-loss notification");
         }
