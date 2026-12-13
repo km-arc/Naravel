@@ -187,9 +187,11 @@ public sealed class MemcachedProviderTests
 
     [Theory]
     [InlineData(1L, 0, 1000L)]
-    [InlineData(1L, 999, 1001L)]
+    [InlineData(1L, 999, 1L)]
     [InlineData(10L, 999, 1001L)]
+    [InlineData(100L, 100, 900L)]
     [InlineData(100L, 999, 1001L)]
+    [InlineData(500L, 100, 900L)]
     [InlineData(500L, 999, 1001L)]
     [InlineData(1000L, 0, 1000L)]
     [InlineData(1000L, 999, 1001L)]
@@ -226,7 +228,9 @@ public sealed class MemcachedProviderTests
         await host.WaitForMemcachedNodesAsync();
         var client = host.Services.GetRequiredService<IMemcachedClient>();
         var store = new MemcachedCacheStore("memcached", client, prefix, TimeProvider.System);
-        var finalRoundDeadlines = new ConcurrentDictionary<string, DateTimeOffset>();
+        var finalRoundObservations = new ConcurrentDictionary<
+            string,
+            (DateTimeOffset EarliestExpiry, DateTimeOffset BeforeWrite, DateTimeOffset AfterWrite, int? ServerTtl, long RequestedMilliseconds)>();
         var lifetimes = new[] { 1L, 10L, 100L, 500L, 1000L };
         const int boundaryRounds = 5;
 
@@ -243,6 +247,7 @@ public sealed class MemcachedProviderTests
                 var afterTtlRead = TimeProvider.System.GetUtcNow();
                 var read = await store.TryGetAsync<string>(key);
                 var afterClientRead = TimeProvider.System.GetUtcNow();
+                var requestedExpiry = beforeWrite + TimeSpan.FromMilliseconds(milliseconds);
                 var diagnostic =
                     $"round={round}, ttl={milliseconds}ms, beforeWrite={beforeWrite:O}, afterWrite={afterWrite:O}, " +
                     $"afterServerTtl={afterTtlRead:O}, afterClientRead={afterClientRead:O}, serverTtl={serverTtl?.ToString(CultureInfo.InvariantCulture) ?? "missing"}";
@@ -250,13 +255,32 @@ public sealed class MemcachedProviderTests
                 afterWrite.Should().BeOnOrAfter(beforeWrite, diagnostic);
                 afterTtlRead.Should().BeOnOrAfter(afterWrite, diagnostic);
                 afterClientRead.Should().BeOnOrAfter(afterTtlRead, diagnostic);
-                serverTtl.Should().NotBeNull(diagnostic);
-                serverTtl!.Value.Should().BeGreaterThanOrEqualTo(1, diagnostic);
-                read.Should().Be((true, "present"), diagnostic);
+                if (serverTtl is { } ttlSeconds)
+                {
+                    ttlSeconds.Should().BeGreaterThanOrEqualTo(0, diagnostic);
+                }
+                else
+                {
+                    afterTtlRead.Should().BeOnOrAfter(requestedExpiry, diagnostic);
+                }
+
+                if (read.Found)
+                {
+                    read.Value.Should().Be("present", diagnostic);
+                }
+                else
+                {
+                    afterClientRead.Should().BeOnOrAfter(requestedExpiry, diagnostic);
+                }
 
                 if (round == boundaryRounds - 1)
                 {
-                    finalRoundDeadlines[key] = beforeWrite + TimeSpan.FromMilliseconds(Math.Max(milliseconds, 1000));
+                    finalRoundObservations[key] = (
+                        requestedExpiry,
+                        beforeWrite,
+                        afterWrite,
+                        serverTtl,
+                        milliseconds);
                 }
             });
             await Task.WhenAll(writes);
@@ -289,7 +313,7 @@ public sealed class MemcachedProviderTests
         while (stopwatch.Elapsed < TimeSpan.FromSeconds(4))
         {
             allMissing = true;
-            foreach (var (key, earliestExpiry) in finalRoundDeadlines)
+            foreach (var (key, observation) in finalRoundObservations)
             {
                 var read = await store.TryGetAsync<string>(key);
                 var observedAt = TimeProvider.System.GetUtcNow();
@@ -299,8 +323,12 @@ public sealed class MemcachedProviderTests
                     continue;
                 }
 
-                observedAt.Should().BeOnOrAfter(earliestExpiry,
-                    $"key {key} must not expire before its requested positive TTL");
+                var elapsed = observedAt - observation.BeforeWrite;
+                observedAt.Should().BeOnOrAfter(
+                    observation.EarliestExpiry,
+                    $"key {key}, requested={observation.RequestedMilliseconds}ms, " +
+                    $"beforeWrite={observation.BeforeWrite:O}, afterWrite={observation.AfterWrite:O}, " +
+                    $"observedMissing={observedAt:O}, elapsed={elapsed}, initialServerTtl={observation.ServerTtl}");
             }
 
             if (allMissing)

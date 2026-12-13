@@ -196,10 +196,10 @@ The owner later chose to remove Memcached counter support for 0.4.0 instead of i
 - Remediation state: FIXED IN CODE; repeated live-server proof remains open.
 - Architecture disposition: VETO AV-008 — a positive TTL must never be translated into permanent storage.
 - Historical diagnosis: this finding was originally recorded against Enyim 3.5.2, where positive sub-second durations could truncate to protocol expiry `0` (no expiry). That diagnosis is obsolete after the provider moved to Aerx; Memcached counter operations are unsupported and are not part of this fix.
-- Current evidence: Aerx 3.4.4 converts `(UtcNow + expiration)` to Unix seconds with truncation. CI run [#48981013402](https://github.com/km-arc/Naravel/actions/runs/48981013402) showed a 1-ms entry missing on its immediate read, but its logs did not contain exact client timestamps or server TTL. This is consistent with the absolute deadline being rounded down, not proof of no-expiry behavior.
+- Current evidence: Aerx 3.4.4 converts `(UtcNow + expiration)` to Unix seconds with truncation. CI run [#48981013402](https://github.com/km-arc/Naravel/actions/runs/48981013402) showed a 1-ms entry missing on its immediate read, but the invocation took 33 ms and the logs did not contain exact client timestamps or server TTL. Since the assertion expected presence after the requested 1-ms lifetime, this is not by itself evidence of early expiry. The dependency truncation is independently confirmed in its pinned source and can shorten other positive TTLs.
 - Affected contract: `SetAsync(key, value, ttl)` for positive TTL values.
 - User impact: truncation can expire a value before its requested deadline, including before an immediate client read near a second boundary.
-- Correction: positive values below one second are raised to one second and Naravel ceilings the absolute expiry deadline before passing the remaining duration to Aerx. This can extend storage by almost one second, but avoids early expiry. Zero/negative TTL still removes the value; null still means no expiry.
+- Correction: Naravel ceilings the requested absolute expiry deadline before passing the remaining duration to Aerx, without adding a fixed one-second minimum. This can extend storage by almost one second, but avoids early expiry. Zero/negative TTL still removes the value; null still means no expiry.
 - Regression tests: `MemcachedProviderTests.Positive_ttl_ceil_rounds_the_absolute_expiry_second` covers fake-clock exact/near-boundary cases; `MemcachedProviderTests.Real_server_subsecond_expiry_boundaries_round_up_and_expire` covers five repeated concurrent batches, server-reported TTL, client timestamps, non-early expiry, eventual expiry, and zero/negative/null TTLs. The live test was skipped locally because Memcached was unavailable; repeated CI runs are still required.
 - Public API / PDR / release impact: no public API or capability change; user-visible expiry precision and the possible almost-one-second extension are documented. AV-008 remains OPEN pending repeated real-server confirmation.
 
@@ -341,7 +341,7 @@ The Memcached findings below are based on the adapter source and, where stated, 
 
 - **Historical hypothesis:** Under the former Enyim dependency a positive sub-second duration could become protocol expiry zero. The current provider uses Aerx 3.4.4, and the observed failure is an early miss, not a persistent entry.
 - **Current risk:** Aerx truncates absolute expiry deadlines to Unix seconds; a positive lifetime may therefore expire early near a second boundary.
-- **Safe outcome and proof:** Naravel raises positive sub-second lifetimes to one second and ceilings the absolute expiry deadline. Fake-clock boundary tests pass; the expanded real-server test is still pending repeated live execution.
+- **Safe outcome and proof:** Naravel ceilings the requested absolute expiry deadline. Fake-clock boundary tests pass; the expanded real-server test is still pending repeated live execution.
 
 ### MCD-011 — The meaning of an explicit zero lifetime is different between Memcached and the test fake
 

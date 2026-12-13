@@ -27,7 +27,7 @@ AV-008 was revalidated against main at `b496f34` on 2026-12-12; other register e
 | AV-005 | VERIFIED CLOSED | Per-topology client registry and isolation/sharing tests; MCD-008 in [FINDINGS.md](FINDINGS.md). |
 | AV-006 | SUPERSEDED | Owner decision D-84; FND-004 in [FINDINGS.md](FINDINGS.md). |
 | AV-007 | VERIFIED CLOSED | Bounded cache/lock telemetry and cardinality regression coverage; CCH-007 in [FINDINGS.md](FINDINGS.md). |
-| AV-008 | OPEN — repeated live confirmation pending | The initial 1-ms immediate-read failure is explained by Aerx 3.4.4 truncating an absolute expiry deadline to Unix seconds. Naravel now ceilings that deadline; deterministic boundary cases and a real-server test that repeats five near-boundary batches, records client timestamps, checks Memcached meta-protocol TTL, and verifies expiry are added. Keep this veto OPEN until the updated live test is stable across repeated CI runs; local Memcached was unavailable. See MCD-010 in [FINDINGS.md](FINDINGS.md). |
+| AV-008 | OPEN — repeated live confirmation pending | The original test's missing 1-ms item is not by itself a defect reproduction: it asserted immediate presence after a 1-ms TTL, while the test invocation took 33 ms. Independently, Aerx 3.4.4 truncates absolute deadlines to Unix seconds and can expire longer positive TTLs early. Naravel now ceilings the requested deadline; deterministic boundary cases and a real-server test that repeats five near-boundary batches, records client timestamps, checks Memcached meta-protocol TTL, and verifies expiry are added. Keep this veto OPEN until the updated live test is stable across repeated CI runs; local Memcached was unavailable. See MCD-010 in [FINDINGS.md](FINDINGS.md). |
 | AV-009 | VERIFIED CLOSED | R36.4 durable dispatch state and reconciliation; QUE-001 and RQR-004 in [FINDINGS.md](FINDINGS.md). |
 | AV-010 | VERIFIED CLOSED | PDR-028 replaces Memory permanent dictionaries with reference-counted reclaimable state and reference-counted File gates; dynamic-probe/concurrency regressions passed locally; MEM-001 and FILE-002 in [FINDINGS.md](FINDINGS.md). |
 | AV-011 | PARTIALLY RESOLVED | Traversal and reserved names are rejected; case-only aliases remain accepted risk D-96; FILE-001 and FILE-007 in [FINDINGS.md](FINDINGS.md). |
@@ -139,17 +139,18 @@ AV-008 was revalidated against main at `b496f34` on 2026-12-12; other register e
 **Affected finding:** MCD-010.
 
 **Current status: OPEN — repeated real-server confirmation is pending.** Aerx 3.4.4 truncates an absolute expiry
-deadline to whole Unix seconds. Naravel now raises positive TTLs below one second to one second and ceilings the
-absolute deadline before passing the remaining duration to Aerx. This can retain a value for almost one second longer
-than requested; it is intended to prevent early expiry, not to provide sub-second precision.
+deadline to whole Unix seconds. Naravel now ceilings the requested absolute deadline before passing the remaining
+duration to Aerx, without adding a fixed one-second minimum. This can retain a value for almost one second longer than
+requested; it is intended to prevent early expiry, not to provide sub-second precision.
 
 **2026-12-12 evidence:** `MemcachedProviderTests.Real_server_subsecond_expiry_boundaries_round_up_and_expire`
 failed on main `a740466` in CI run [#48981013402](https://github.com/km-arc/Naravel/actions/runs/48981013402):
-the 1-ms item was already missing on the immediate read. The log did not record server TTL or exact write/read
-timestamps. The same test passed on main `f0b3d8d` in run
+the 1-ms item was missing on the immediate read. The test invocation took 33 ms, so the read happened after the
+requested lifetime; that result alone does not demonstrate early expiry. The log did not record server TTL or exact
+write/read timestamps. Independently, Aerx 3.4.4 truncates absolute expiry deadlines with `ToUnixTimeSeconds()`,
+which can shorten other positive TTLs by the fractional part of a second. The same test passed on main `f0b3d8d` in run
 [#48982118434](https://github.com/km-arc/Naravel/actions/runs/48982118434) and on `b496f34` in run
-[#48982684872](https://github.com/km-arc/Naravel/actions/runs/48982684872). Inspection of Aerx 3.4.4 confirmed
-that it converts `(UtcNow + expiration)` with `ToUnixTimeSeconds()`, truncating the absolute deadline.
+[#48982684872](https://github.com/km-arc/Naravel/actions/runs/48982684872).
 
 **Remediation evidence:** `MemcachedProviderTests.Positive_ttl_ceil_rounds_the_absolute_expiry_second` uses a fake
 clock for exact/near-second cases at 1, 10, 100, 500, 1000 and 1500 ms. The env-gated real-server test now runs five

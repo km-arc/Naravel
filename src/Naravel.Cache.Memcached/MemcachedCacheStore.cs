@@ -206,8 +206,7 @@ public sealed class MemcachedCacheStore : ICacheStore
             return ttl;
         }
 
-        var lifetime = ttl < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : ttl;
-        var requestedExpiry = now + lifetime;
+        var requestedExpiry = now + ttl;
         var expiryUnixSeconds = requestedExpiry.ToUnixTimeSeconds();
         if (requestedExpiry.UtcDateTime.Ticks % TimeSpan.TicksPerSecond != 0)
         {
