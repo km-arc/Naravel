@@ -27,7 +27,7 @@ AV-008 was revalidated against main at `b496f34` on 2026-12-12; its final `SetAs
 | AV-005 | VERIFIED CLOSED | Per-topology client registry and isolation/sharing tests; MCD-008 in [FINDINGS.md](FINDINGS.md). |
 | AV-006 | SUPERSEDED | Owner decision D-84; FND-004 in [FINDINGS.md](FINDINGS.md). |
 | AV-007 | VERIFIED CLOSED | Bounded cache/lock telemetry and cardinality regression coverage; CCH-007 in [FINDINGS.md](FINDINGS.md). |
-| AV-008 | VERIFIED CLOSED — `SetAsync` scope | Two live Memcached provider CI attempts on PR #388 commit `6021ec5` passed with no skipped Cache/provider tests. Both real-server tests repeat boundary trials and inspect server TTL, near-expiry survival, and eventual expiry. See MCD-010 in [FINDINGS.md](FINDINGS.md). |
+| AV-008 | VERIFIED CLOSED — `SetAsync` scope | Repeated real-server CI on commit `6021ec5` and [follow-up run #49101705848](https://github.com/km-arc/Naravel/actions/runs/49101705848) completed without skipped provider cases. Both boundary checks inspect server TTL, near-expiry survival, and eventual expiry. See MCD-010 in [FINDINGS.md](FINDINGS.md). |
 | AV-009 | VERIFIED CLOSED | R36.4 durable dispatch state and reconciliation; QUE-001 and RQR-004 in [FINDINGS.md](FINDINGS.md). |
 | AV-010 | VERIFIED CLOSED | PDR-028 replaces Memory permanent dictionaries with reference-counted reclaimable state and reference-counted File gates; dynamic-probe/concurrency regressions passed locally; MEM-001 and FILE-002 in [FINDINGS.md](FINDINGS.md). |
 | AV-011 | PARTIALLY RESOLVED | Traversal and reserved names are rejected; case-only aliases remain accepted risk D-96; FILE-001 and FILE-007 in [FINDINGS.md](FINDINGS.md). |
@@ -155,7 +155,8 @@ almost two seconds. Counters are not covered and remain unsupported under MCD-00
 DI paths. `Real_server_subsecond_expiry_boundaries_round_up_and_expire` and
 `Real_server_relative_one_second_expiry_survives_nine_tenths_of_a_second` exercise production `SetAsync`, inspect
 server TTL, repeat boundary trials, and verify survival/eventual expiry. Both tests passed in two provider CI
-attempts on PR #388 commit `6021ec5`; the Cache and provider suites had no skipped tests.
+attempts on commit `6021ec5` and in [follow-up run #49101705848](https://github.com/km-arc/Naravel/actions/runs/49101705848);
+the Cache and provider suites had no skipped cases.
 Local live tests were unavailable because `NARAVEL_TEST_MEMCACHED` was unset.
 
 ### AV-009 — P2: Batch dispatch must recover from partial publication

@@ -45,6 +45,6 @@ This record covers AV-008, AV-010 and the evidence revalidation of AV-011 and AV
 - Memory: 500 dynamic empty-queue probes and 100 concurrent dynamic push/pop/ack operations leave no empty process state.
 - File: 500 dynamic queue probes leave no gate entry and 16-worker exact-once tests retain their existing behavior.
 - Memcached: fake-clock tests cover the safety second and 30-day relative/absolute encoding boundary. The live
-  `SetAsync` boundary cases completed successfully on [PR #388](https://github.com/km-arc/Naravel/pull/388); none were skipped.
+  `SetAsync` boundary cases completed successfully in [follow-up CI run #49101705848](https://github.com/km-arc/Naravel/actions/runs/49101705848); none were skipped.
 - Database: JSON-null, expanded InsertGetId bindings, direct raw markers, stale ambient scopes and transaction lease
   cleanup retain their existing named SQLite/matrix regressions.
