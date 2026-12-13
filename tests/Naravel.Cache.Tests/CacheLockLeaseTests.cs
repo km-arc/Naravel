@@ -510,10 +510,16 @@ public sealed class CacheLockLeaseTests
 
             outcome.Should().BeSameAs(lost.Task);
             lease.IsLost.Should().BeTrue();
+
+            // Drain the renewal loop before asserting: a post-loss provider call must not
+            // be hidden by the lost signal winning the initial Task.WhenAny race.
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            cacheLock.RenewalStarted.Task.IsCompleted.Should().BeFalse(
+                "the lease is already lost at its confirmed deadline, so the provider must not receive another renewal");
         }
         finally
         {
-            await lease.DisposeAsync();
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
         }
     }
 
@@ -525,6 +531,10 @@ public sealed class CacheLockLeaseTests
         var dispatchLease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "owner"))!;
 
         await dispatchLease.StopRenewingWithoutReleaseAsync();
+
+        var beforeExpiry = await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "too-early");
+        beforeExpiry.Should().BeNull("stopping renewal must not release the still-live backend lease");
+
         time.Advance(TimeSpan.FromSeconds(4));
         var next = await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "next-owner");
 
