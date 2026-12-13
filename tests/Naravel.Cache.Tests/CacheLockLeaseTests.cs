@@ -26,6 +26,14 @@ public sealed class CacheLockLeaseTests
 
         public TimeSpan LastTimerDueTime { get; private set; }
 
+        public int ActiveTimerCount
+        {
+            get
+            {
+                lock (_gate) return _timers.Count(timer => timer.IsActive);
+            }
+        }
+
         public override DateTimeOffset GetUtcNow() => _inner.GetUtcNow();
 
         public override long GetTimestamp()
@@ -105,6 +113,11 @@ public sealed class CacheLockLeaseTests
             public bool IsDue(DateTimeOffset now)
             {
                 lock (owner._gate) return _due is { } due && due <= now;
+            }
+
+            public bool IsActive
+            {
+                get { lock (owner._gate) return _due is not null; }
             }
 
             public void Fire(DateTimeOffset now)
@@ -512,6 +525,37 @@ public sealed class CacheLockLeaseTests
             await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
             cacheLock.ReleaseCount.Should().Be(1,
                 "disposing a lease after deadline loss must still perform exactly one owner-checked release");
+            await WaitUntilAsync(() => IsCancellationSourceDisposed(cacheLock.RenewalToken));
+        }
+    }
+
+    [Fact]
+    public async Task A_completed_renewal_cancels_its_deadline_timer()
+    {
+        var time = new ControlledTimeProvider();
+        var renewalResult = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cacheLock = new ScriptedLock(time, _ => renewalResult.Task);
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+
+        try
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            time.FireDueTimers();
+            await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var nextTimerCreated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            time.ObserveNextTimerCreation(nextTimerCreated);
+            renewalResult.TrySetResult(true);
+            await nextTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            time.ActiveTimerCount.Should().Be(1,
+                "the completed renewal's deadline timer must be cancelled before the next renewal timer is scheduled");
+            cacheLock.RenewalCount.Should().Be(1);
+        }
+        finally
+        {
+            renewalResult.TrySetResult(true);
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
         }
     }
 
@@ -1037,6 +1081,9 @@ public sealed class CacheLockLeaseTests
 
             lease.IsLost.Should().BeTrue();
             lease.CreateLostException(null).InnerException.Should().BeSameAs(renewalFailure);
+            Action accessDisposedRenewalHandle = () => _ = cacheLock.RenewalToken.WaitHandle;
+            accessDisposedRenewalHandle.Should().Throw<ObjectDisposedException>(
+                "a synchronous provider failure must dispose its linked cancellation source");
         }
         finally
         {
@@ -1092,6 +1139,19 @@ public sealed class CacheLockLeaseTests
         {
             firstRenewalResult.TrySetResult(false);
             await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    private static bool IsCancellationSourceDisposed(CancellationToken token)
+    {
+        try
+        {
+            _ = token.WaitHandle;
+            return false;
+        }
+        catch (ObjectDisposedException)
+        {
+            return true;
         }
     }
 
