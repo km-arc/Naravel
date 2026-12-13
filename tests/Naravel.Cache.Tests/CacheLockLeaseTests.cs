@@ -248,21 +248,31 @@ public sealed class CacheLockLeaseTests
         var time = new FakeTimeProvider();
         var cacheLock = new RenewalCountingLock(new MemoryLock("renew-" + Guid.NewGuid().ToString("N"), time), time);
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+        CacheLockLease? released = null;
 
-        for (var renewal = 1; renewal <= 5; renewal++)
+        try
         {
-            time.Advance(TimeSpan.FromSeconds(1));
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await cacheLock.WaitForRenewalAsync(renewal, timeout.Token);
-        }
+            for (var renewal = 1; renewal <= 5; renewal++)
+            {
+                time.Advance(TimeSpan.FromSeconds(1));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                await cacheLock.WaitForRenewalAsync(renewal, timeout.Token);
+            }
 
-        lease.IsLost.Should().BeFalse();
-        var competitor = await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "competitor");
-        competitor.Should().BeNull("automatic renewal keeps the original owner through the initial TTL");
-        await lease.DisposeAsync();
-        var released = await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "competitor");
-        released.Should().NotBeNull();
-        await released!.DisposeAsync();
+            lease.IsLost.Should().BeFalse();
+            var competitor = await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "competitor");
+            competitor.Should().BeNull("automatic renewal keeps the original owner through the initial TTL");
+            await lease.DisposeAsync();
+            released = await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "competitor");
+            released.Should().NotBeNull();
+        }
+        finally
+        {
+            // A mutation that starves or stops renewals must not leave the background lease loop running.
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            if (released is not null)
+                await released.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
     }
 
     [Fact]
@@ -487,7 +497,7 @@ public sealed class CacheLockLeaseTests
     public async Task Renewal_is_not_attempted_when_the_scheduler_wakes_at_the_lease_deadline()
     {
         var time = new ControlledTimeProvider();
-        var cacheLock = new ScriptedLock(time, _ => Task.FromResult(true));
+        var cacheLock = new ScriptedLock(time, BlockRenewalUntilCancelledAsync);
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var lostRegistration = lease.CancellationToken.Register(() => lost.TrySetResult());
@@ -576,13 +586,21 @@ public sealed class CacheLockLeaseTests
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var lostRegistration = lease.CancellationToken.Register(() => lost.TrySetResult());
 
-        time.Advance(TimeSpan.FromSeconds(1));
-        await cacheLock.RenewalStarted.Task;
-        await lost.Task;
-        time.Advance(TimeSpan.FromSeconds(10));
+        try
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await lost.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            time.Advance(TimeSpan.FromSeconds(10));
 
-        renewals.Should().Be(1);
-        await lease.DisposeAsync();
+            renewals.Should().Be(1);
+        }
+        finally
+        {
+            // A missing lost-state transition must fail this test without leaving the renewal loop alive.
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
         cacheLock.ReleaseCount.Should().Be(1);
     }
 
@@ -723,7 +741,7 @@ public sealed class CacheLockLeaseTests
         var renewalCalls = 0;
         var cacheLock = new ScriptedLock(
             time,
-            _ => Task.FromResult(true),
+            BlockRenewalUntilCancelledAsync,
             () => Interlocked.Increment(ref renewalCalls));
         // Task.Delay timers have millisecond resolution on CI hosts; use real timer-scale
         // durations so this manual-time test advances the scheduled timer rather than waiting forever.
@@ -824,6 +842,12 @@ public sealed class CacheLockLeaseTests
             firstRenewalResult.TrySetResult(false);
             await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
         }
+    }
+
+    private static async Task<bool> BlockRenewalUntilCancelledAsync(CancellationToken cancellationToken)
+    {
+        await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        return true;
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)
