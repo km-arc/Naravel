@@ -577,6 +577,7 @@ public sealed class CacheLockLeaseTests
         cacheLock.RenewalToken.IsCancellationRequested.Should().BeTrue();
         cacheLock.ReleaseCount.Should().Be(1);
         renewal.TrySetResult(true);
+        await WaitUntilAsync(() => IsCancellationSourceDisposed(cacheLock.RenewalToken));
     }
 
     [Fact]
