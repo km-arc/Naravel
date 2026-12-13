@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
 using Aer.Memcached.Client.Commands.Enums;
 using Aer.Memcached.Client.Interfaces;
 using Aer.Memcached.Client.Models;
@@ -347,6 +348,48 @@ public sealed class MemcachedProviderTests
         allMissing.Should().BeTrue("every positive-TTL item should eventually expire on the real Memcached server");
     }
 
+    [ServiceFact("NARAVEL_TEST_MEMCACHED")]
+    public async Task Real_server_relative_one_second_expiry_survives_nine_tenths_of_a_second()
+    {
+        var endpoint = Environment.GetEnvironmentVariable("NARAVEL_TEST_MEMCACHED")!;
+        var prefix = "naravel-relative-expiry:" + Guid.NewGuid().ToString("N");
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Cache:Default"] = "memcached",
+            ["Cache:AppPrefix"] = prefix,
+            ["Cache:Stores:memcached:Driver"] = "memcached",
+            ["Cache:Stores:memcached:Servers"] = endpoint,
+        }).Build();
+        await using var host = await CacheProviderTestHost.StartAsync(services =>
+            services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration));
+        await host.WaitForMemcachedNodesAsync();
+        var store = host.Services.GetRequiredService<CacheManager>().Store("memcached");
+        var payload = JsonSerializer.SerializeToUtf8Bytes("present");
+
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            await WaitForSecondBoundaryAsync();
+            var key = $"relative-{attempt}-" + Guid.NewGuid().ToString("N");
+            var fullKey = prefix + ":" + key;
+            await SetMemcachedRelativeAsync(endpoint, fullKey, 1, payload);
+            var elapsed = Stopwatch.StartNew();
+            while (elapsed.Elapsed < TimeSpan.FromMilliseconds(900))
+            {
+                await Task.Yield();
+            }
+
+            var read = await store.TryGetAsync<string>(key);
+            var observedAt = TimeProvider.System.GetUtcNow();
+            long? serverTime = read.Found ? null : await ReadMemcachedServerUnixTimeAsync(endpoint);
+            read.Found.Should().BeTrue(
+                $"a 1-second relative expiry should still exist after 900ms; attempt={attempt}, " +
+                $"observedAt={observedAt:O}, elapsed={elapsed.Elapsed}, " +
+                $"serverTime={serverTime?.ToString(CultureInfo.InvariantCulture) ?? "not-read"}");
+            read.Value.Should().Be("present");
+            await store.RemoveAsync(key);
+        }
+    }
+
     private static async Task WaitForSecondBoundaryAsync()
     {
         var stopwatch = Stopwatch.StartNew();
@@ -364,6 +407,30 @@ public sealed class MemcachedProviderTests
             }
 
             await Task.Yield();
+        }
+    }
+
+    private static async Task SetMemcachedRelativeAsync(string endpoint, string key, int expirySeconds, byte[] payload)
+    {
+        if (!Uri.TryCreate($"tcp://{endpoint}", UriKind.Absolute, out var server) || server.Port < 1)
+        {
+            throw new InvalidOperationException("The Memcached test endpoint must be a single host:port value.");
+        }
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        using var client = new TcpClient();
+        await client.ConnectAsync(server.Host, server.Port, timeout.Token);
+        await using var stream = client.GetStream();
+        using var reader = new StreamReader(stream, Encoding.ASCII, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+
+        var header = Encoding.ASCII.GetBytes($"set {key} 0 {expirySeconds} {payload.Length}\r\n");
+        await stream.WriteAsync(header, timeout.Token);
+        await stream.WriteAsync(payload, timeout.Token);
+        await stream.WriteAsync(Encoding.ASCII.GetBytes("\r\n"), timeout.Token);
+        var response = await reader.ReadLineAsync(timeout.Token);
+        if (response != "STORED")
+        {
+            throw new InvalidOperationException($"Memcached failed to store the relative-expiry probe: {response ?? "no response"}");
         }
     }
 
