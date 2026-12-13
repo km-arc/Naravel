@@ -504,15 +504,15 @@ public sealed class CacheLockLeaseTests
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var registration = lease.CancellationToken.Register(lost.SetResult);
 
-        time.Advance(TimeSpan.FromSeconds(1));
-        time.FireDueTimers();
-        await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        time.Advance(TimeSpan.FromSeconds(2));
-        time.FireDueTimers();
-        await lost.Task.WaitAsync(TimeSpan.FromSeconds(5));
-
         try
         {
+            time.Advance(TimeSpan.FromSeconds(1));
+            time.FireDueTimers();
+            await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            time.Advance(TimeSpan.FromSeconds(2));
+            time.FireDueTimers();
+            await lost.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
             lease.IsLost.Should().BeTrue();
             cacheLock.RenewalToken.IsCancellationRequested.Should().BeTrue();
             await lease.RenewalCompletion.WaitAsync(TimeSpan.FromSeconds(5));
@@ -572,16 +572,24 @@ public sealed class CacheLockLeaseTests
         var cacheLock = new ScriptedLock(time, _ => renewal.Task);
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
 
-        time.Advance(TimeSpan.FromSeconds(1));
-        time.FireDueTimers();
-        await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            time.FireDueTimers();
+            await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
 
-        lease.IsLost.Should().BeFalse();
-        lease.CancellationToken.IsCancellationRequested.Should().BeFalse();
-        cacheLock.RenewalToken.IsCancellationRequested.Should().BeTrue();
-        cacheLock.ReleaseCount.Should().Be(1);
-        renewal.TrySetResult(true);
+            lease.IsLost.Should().BeFalse();
+            lease.CancellationToken.IsCancellationRequested.Should().BeFalse();
+            cacheLock.RenewalToken.IsCancellationRequested.Should().BeTrue();
+            cacheLock.ReleaseCount.Should().Be(1);
+        }
+        finally
+        {
+            renewal.TrySetResult(true);
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
         await WaitUntilAsync(() => IsCancellationSourceDisposed(cacheLock.RenewalToken));
     }
 
@@ -603,19 +611,27 @@ public sealed class CacheLockLeaseTests
     [Fact]
     public async Task Lost_renewal_cancels_the_lease_token()
     {
-        var time = new FakeTimeProvider();
+        var time = new ControlledTimeProvider { TimestampReadLimit = 64 };
         var cacheLock = new MemoryLock("lost-" + Guid.NewGuid().ToString("N"), time);
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "old-owner"))!;
+        CacheLockLease? replacement = null;
 
-        (await cacheLock.ReleaseAsync("job", lease.OwnerToken)).Should().BeTrue();
-        var replacement = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "new-owner"))!;
-        time.Advance(TimeSpan.FromSeconds(1));
-        await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
+        try
+        {
+            (await cacheLock.ReleaseAsync("job", lease.OwnerToken)).Should().BeTrue();
+            replacement = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "new-owner"))!;
+            time.Advance(TimeSpan.FromSeconds(1));
+            await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
 
-        lease.IsLost.Should().BeTrue();
-        replacement.FencingToken!.Value.Should().BeGreaterThan(lease.FencingToken!.Value);
-        await lease.DisposeAsync();
-        await replacement.DisposeAsync();
+            lease.IsLost.Should().BeTrue();
+            replacement.FencingToken!.Value.Should().BeGreaterThan(lease.FencingToken!.Value);
+        }
+        finally
+        {
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            if (replacement is not null)
+                await replacement.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
     }
 
     [Fact]
@@ -940,27 +956,48 @@ public sealed class CacheLockLeaseTests
     [Fact]
     public async Task Release_failure_is_preserved_when_disposal_follows_a_lost_lease()
     {
-        var time = new FakeTimeProvider();
+        var time = new ControlledTimeProvider { TimestampReadLimit = 64 };
         var releaseFailure = new IOException("release failed");
+        var renewalCalls = 0;
         var cacheLock = new ScriptedLock(
             time,
-            _ => Task.FromResult(false),
+            cancellationToken =>
+            {
+                if (Interlocked.Increment(ref renewalCalls) == 1) return Task.FromResult(false);
+                return BlockRenewalUntilCancelledAsync(cancellationToken);
+            },
             release: _ => Task.FromException<bool>(releaseFailure));
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
 
-        time.Advance(TimeSpan.FromSeconds(1));
-        await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await WaitUntilAsync(() => lease.IsLost);
+        try
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            time.FireDueTimers();
+            await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await WaitUntilAsync(() => lease.IsLost);
 
-        var disposing = lease.DisposeAsync().AsTask();
-        (await Assert.ThrowsAsync<IOException>(() => disposing)).Should().BeSameAs(releaseFailure);
-        var lostException = lease.CreateLostException(null);
-        lostException.InnerException.Should().BeSameAs(releaseFailure);
-        lostException.Message.Should().Contain("provider reports that this owner no longer holds the lock");
+            var disposing = lease.DisposeAsync().AsTask();
+            (await Assert.ThrowsAsync<IOException>(() => disposing)).Should().BeSameAs(releaseFailure);
+            var lostException = lease.CreateLostException(null);
+            lostException.InnerException.Should().BeSameAs(releaseFailure);
+            lostException.Message.Should().Contain("provider reports that this owner no longer holds the lock");
 
-        var operationFailure = new InvalidOperationException("scheduled operation failed");
-        lease.CreateLostException(operationFailure).InnerException.Should().BeSameAs(operationFailure,
-            "the operation failure is more useful than a secondary cleanup failure");
+            var operationFailure = new InvalidOperationException("scheduled operation failed");
+            lease.CreateLostException(operationFailure).InnerException.Should().BeSameAs(operationFailure,
+                "the operation failure is more useful than a secondary cleanup failure");
+            renewalCalls.Should().Be(1);
+        }
+        finally
+        {
+            try
+            {
+                await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (IOException ex) when (ReferenceEquals(ex, releaseFailure))
+            {
+                // Disposal's owner-checked release failure is the behavior asserted above.
+            }
+        }
     }
 
     [Fact]
