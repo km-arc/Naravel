@@ -47,6 +47,7 @@ public static class MemcachedCacheServiceCollectionExtensions
         }
 
         var primary = serverGroups[0];
+        services.TryAddSingleton<TimeProvider>(TimeProvider.System);
         var clientConfiguration = new Dictionary<string, string?>
         {
             ["MemcachedConfiguration:Diagnostics:DisableDiagnostics"] = "true",
@@ -70,11 +71,13 @@ public static class MemcachedCacheServiceCollectionExtensions
         var packageRegistrationStart = services.Count;
         services.AddMemcached(new ConfigurationBuilder().AddInMemoryCollection(clientConfiguration).Build());
         foreach (var registration in services.Skip(packageRegistrationStart)
-            .Where(descriptor => descriptor.ServiceType == typeof(IMemcachedClient))
+            .Where(descriptor => descriptor.ServiceType == typeof(IMemcachedClient)
+                || descriptor.ServiceType == typeof(IExpirationCalculator))
             .ToArray())
         {
             services.Remove(registration);
         }
+        services.AddSingleton<IExpirationCalculator, MemcachedExpirationCalculator>();
         services.AddSingleton<IMemcachedClient, NaravelMemcachedClient>();
 
         services.TryAddSingleton<MemcachedTopologyRegistry>();
@@ -96,15 +99,13 @@ public static class MemcachedCacheServiceCollectionExtensions
                     return new MemcachedCacheStore(
                         storeSection.Key,
                         provider.GetRequiredService<IMemcachedClient>(),
-                        storeSection["Prefix"] ?? storeSection.Key,
-                        provider.GetService<TimeProvider>() ?? TimeProvider.System);
+                        storeSection["Prefix"] ?? storeSection.Key);
                 }
                 var entry = provider.GetRequiredService<MemcachedTopologyRegistry>().GetOrCreate(topology);
                 return new MemcachedCacheStore(
                     storeSection.Key,
                     entry.Client,
-                    storeSection["Prefix"] ?? storeSection.Key,
-                    provider.GetService<TimeProvider>() ?? TimeProvider.System);
+                    storeSection["Prefix"] ?? storeSection.Key);
             });
         }
 

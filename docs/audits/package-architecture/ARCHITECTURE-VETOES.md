@@ -138,36 +138,45 @@ AV-008 was revalidated against main at `b496f34` on 2026-12-12; other register e
 
 **Affected finding:** MCD-010.
 
-**Current status: OPEN — repeated real-server confirmation is pending.** Aerx 3.4.4 truncates an absolute expiry
-deadline to whole Unix seconds. Naravel now ceilings the requested absolute deadline before passing the remaining
-duration to Aerx, without adding a fixed one-second minimum. This can retain a value for almost one second longer than
-requested; it is intended to prevent early expiry, not to provide sub-second precision.
+**Current status: OPEN — repeated live confirmation of the final `SetAsync` policy is pending.** The Memcached
+provider now installs a custom Aerx expiration calculator. For positive `SetAsync` TTLs, it adds a one-second safety
+margin, encodes relative seconds below the 30-day protocol boundary, and otherwise encodes a rounded-up absolute Unix
+deadline. Memcached remains whole-second precision, and this policy may retain a value for up to almost two seconds
+longer than requested. It does not change the shared cache contract or apply to counters; counters remain unsupported
+under MCD-003.
 
-**2026-12-12 evidence:** `MemcachedProviderTests.Real_server_subsecond_expiry_boundaries_round_up_and_expire`
-failed on main `a740466` in CI run [#48981013402](https://github.com/km-arc/Naravel/actions/runs/48981013402):
-the 1-ms item was missing on the immediate read. The test invocation took 33 ms, so the read happened after the
-requested lifetime; that result alone does not demonstrate early expiry. The log did not record server TTL or exact
-write/read timestamps. Independently, Aerx 3.4.4 truncates absolute expiry deadlines with `ToUnixTimeSeconds()`,
-which can shorten other positive TTLs by the fractional part of a second. The same test passed on main `f0b3d8d` in run
-[#48982118434](https://github.com/km-arc/Naravel/actions/runs/48982118434) and on `b496f34` in run
-[#48982684872](https://github.com/km-arc/Naravel/actions/runs/48982684872).
+**Live failure evidence:** the original 1-ms immediate-read test failed in CI run
+[#48981013402](https://github.com/km-arc/Naravel/actions/runs/48981013402), but the test invocation took 33 ms, so
+that result alone did not prove early expiry. A later instrumented real-server run
+[#49096510979](https://github.com/km-arc/Naravel/actions/runs/49096510979) observed Memcached's server time advance
+to the next Unix second while the client clock was still before the requested deadline, confirming early expiration
+from whole-second absolute-deadline truncation. A separate raw-protocol probe with a literal one-second relative
+expiry failed after 904 ms in run [#49097742644](https://github.com/km-arc/Naravel/actions/runs/49097742644);
+therefore simply rounding the relative TTL upward is insufficient. The probe was diagnostic, not a test of the final
+`SetAsync` policy. Earlier successful runs
+[#48982118434](https://github.com/km-arc/Naravel/actions/runs/48982118434) and
+[#48982684872](https://github.com/km-arc/Naravel/actions/runs/48982684872) did not establish stability.
 
-**Remediation evidence:** `MemcachedProviderTests.Positive_ttl_ceil_rounds_the_absolute_expiry_second` uses a fake
-clock for exact/near-second cases at 1, 10, 100, 500, 1000 and 1500 ms. The env-gated real-server test now runs five
-concurrent batches near second boundaries, captures timestamps before/after writes and reads, checks server TTL with
-Memcached meta-get, verifies eventual expiry, and checks zero, negative and null TTL behavior. Local execution
-skipped that test because `NARAVEL_TEST_MEMCACHED` is unset and Docker is unavailable. AV-008 stays OPEN until this
-expanded live test passes repeatedly on the CI Memcached service; the earlier passing runs do not establish that.
+**Remediation evidence:** deterministic tests `Positive_ttl_ceil_adds_a_safety_second_to_relative_expiry`,
+`Relative_expiration_switches_to_absolute_before_the_30_day_protocol_limit`,
+`Expirations_outside_the_memcached_protocol_range_fail_explicitly`, and
+`Null_and_unbounded_expirations_remain_unexpired` cover rounding, protocol bounds and preserved no-expiry values.
+`Registered_memcached_expiration_calculator_uses_the_host_time_provider` and
+`Alternate_topology_expiration_calculator_uses_the_registry_time_provider` cover both client-registration paths.
+`Real_server_subsecond_expiry_boundaries_round_up_and_expire` checks Memcached server TTL and eventual expiry.
+`Real_server_relative_one_second_expiry_survives_nine_tenths_of_a_second` exercises production `SetAsync` rather than
+a raw protocol write, repeats five attempts near second boundaries, and verifies survival after about 900 ms. These
+live tests were skipped locally because `NARAVEL_TEST_MEMCACHED` is unset. AV-008 stays OPEN until the final
+implementation passes repeated live Memcached runs; no passing run of this final policy is recorded yet.
 
-**Why this is vetoed:** Aerx.Memcached.Client 3.4.4 converts expiration to an absolute Unix-second timestamp by
-truncating the expiry time. A one-second relative TTL can therefore be shortened by the fractional part of the
-current second, and near a second boundary an item can expire before an immediate read. The failed real-server
-assertion demonstrates that this is not only a mock concern. Memcached counters are unsupported in 0.4.0, so no
-counter-TTL capability is claimed here.
+**Why this is vetoed:** Aerx.Memcached.Client 3.4.4's default calculator truncates absolute deadlines, and Memcached
+also evaluates relative expirations against whole-second server time. Both paths have produced real-server early
+expiry. The new custom calculator is intended to protect `SetAsync` with a safety second; its repeated live evidence
+is still required before closure. Memcached counters are unsupported under MCD-003 and are outside this veto.
 
-**Required target design:** preserve the requested positive lifetime across the provider's coarse absolute-expiry
-representation, or reject a duration that cannot be represented safely. Do not truncate a positive TTL to an earlier
-expiry or to no-expiry.
+**Required target design:** retain the approved provider-specific safety margin and verify it repeatedly against a
+real Memcached server at both relative/absolute encoding boundaries. Do not change Memory/Redis TTL precision or add
+a shared-contract minimum TTL.
 
 **Required proof:** real Memcached `Set` expiry tests at 1 ms, 500 ms, 999 ms and 1 second, including writes around
 the server's second boundary, that prove the value remains available for at least its requested lifetime and

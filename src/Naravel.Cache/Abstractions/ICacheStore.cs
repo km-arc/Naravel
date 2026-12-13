@@ -25,10 +25,12 @@ public interface ICacheStore
     Task<bool> ExistsAsync(string key, CancellationToken cancellationToken = default);
 
     /// <summary>Atomically increments an integer value by the given amount.</summary>
+    /// <remarks>Memcached does not support counters under MCD-003 because its client cannot guarantee atomic TTL-bounded counter creation. Cache-backed rate limiting and shared routing throttles also require counters; use Memory or Redis.</remarks>
     /// <exception cref="NotSupportedException">The selected provider does not support counter operations.</exception>
     Task<long> IncrementAsync(string key, long by, CancellationToken cancellationToken = default);
 
     /// <summary>Atomically increments an integer value and sets its expiry only when the key is first created.</summary>
+    /// <remarks>Memcached does not support counters under MCD-003 because its client cannot guarantee atomic TTL-bounded counter creation. Cache-backed rate limiting and shared routing throttles also require counters; use Memory or Redis.</remarks>
     /// <exception cref="NotSupportedException">The selected provider does not support counter operations.</exception>
     Task<long> IncrementAsync(string key, long by, TimeSpan ttl, CancellationToken cancellationToken = default);
 

@@ -13,9 +13,13 @@ This record covers AV-008, AV-010 and the evidence revalidation of AV-011 and AV
 
 ## Decisions
 
-1. **Memcached sub-second TTLs.** Preserve the existing round-up rule: every positive TTL below one second is represented
-   as one second. Never map it to a Memcached no-expiry value. Environment-gated real-server tests must prove immediate
-   reads and eventual expiry boundaries; mock tests remain useful but do not close the veto.
+1. **Memcached `SetAsync` TTLs.** Memcached counts expiry in whole seconds, and a one-second relative expiry can expire
+   before one second of client-observed time. For positive `SetAsync` TTLs, add one safety second: use `ceil(TTL) + 1`
+   as relative seconds only when the result is below the 30-day protocol boundary; otherwise encode the rounded-up
+   absolute deadline plus the safety second. This may retain values for up to almost two seconds longer than requested.
+   The shared cache contract is unchanged. Counters are explicitly out of scope under MCD-003 because Memcached
+   counters are unsupported. Environment-gated server tests must prove the boundary behavior; mocks alone do not close
+   the veto.
 2. **Memory queue state.** Replace the three permanent queue/lock/failed dictionaries with one reference-counted process
    state per connection and queue. Empty states are removed after the last operation. A state with a live queued or
    reserved message remains. The inaccessible private failed-message dictionary is removed because it has no read or
@@ -40,6 +44,7 @@ This record covers AV-008, AV-010 and the evidence revalidation of AV-011 and AV
 
 - Memory: 500 dynamic empty-queue probes and 100 concurrent dynamic push/pop/ack operations leave no empty process state.
 - File: 500 dynamic queue probes leave no gate entry and 16-worker exact-once tests retain their existing behavior.
-- Memcached: real-server 1 ms, 500 ms, 999 ms and 1-second boundary tests run only with `NARAVEL_TEST_MEMCACHED`.
+- Memcached: fake-clock tests cover the safety second and 30-day relative/absolute encoding boundary. Real-server
+  `SetAsync` boundary tests run only with `NARAVEL_TEST_MEMCACHED` and are required to close AV-008.
 - Database: JSON-null, expanded InsertGetId bindings, direct raw markers, stale ambient scopes and transaction lease
   cleanup retain their existing named SQLite/matrix regressions.

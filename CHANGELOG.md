@@ -11,9 +11,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 - **Unique-job lease generations:** `IUniqueJobGate.TryAcquireForDispatchAsync` returns the generation token needed to release dispatch-time claims while preserving compatibility for custom gates. `UniqueUntilProcessing` jobs proceed when a newer dispatch owns the key, but their stale release cannot clear that newer owner's claim.
 - **Memory and File queue state:** memory queue dictionaries and File queue gates now reclaim empty/dormant process-local entries after the last operation, including dynamic queue-name stress cases. Existing queue sharing and cross-process File lock behavior are preserved.
 
+### Changed
+
+- **Memcached counter errors:** unsupported counter calls now name the selected store and explain that Aerx cannot guarantee atomic TTL-bounded creation. `CacheRateLimiter` and `Naravel.Routing.Cache` shared throttling require Memory or Redis; shared routing throttles apply their configured store-failure policy on first use.
+
 ### Fixed
 
-- **Memcached TTL boundaries:** positive expirations now round the absolute deadline up to the next whole Unix second, preventing Aerx's second truncation from expiring values early; requested TTLs may be extended by almost one second.
+- **Memcached `SetAsync` TTL boundaries:** positive expirations now include a one-second safety margin, using rounded-up relative seconds below the 30-day protocol boundary and a rounded-up absolute Unix deadline at or above it. This prevents early expiry at Memcached's whole-second boundary and may retain values for up to almost two seconds longer than requested; an adjusted absolute deadline outside the 32-bit protocol range fails explicitly. The shared cache contract is unchanged. Memcached counters remain unsupported under MCD-003.
 - **Cache lock leases:** renewal failures racing with disposal no longer mark a successfully released lease lost, and leases longer than 24 hours wait for their actual confirmed deadline.
 - **SQL Server dependency audit:** pin the transitive `Microsoft.Bcl.Cryptography` dependency to patched 10.0.16 for GHSA-jhxf-6qff-p2jg.
 
