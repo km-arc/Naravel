@@ -321,7 +321,9 @@ public sealed class CacheLockLeaseTests
     public async Task Lease_reports_fencing_guarantee_and_compatibility_capability()
     {
         var time = new ControlledTimeProvider();
-        var fencedLock = new MemoryLock("fencing-capability-" + Guid.NewGuid().ToString("N"), time);
+        var fencedLock = new RenewalCountingLock(
+            new MemoryLock("fencing-capability-" + Guid.NewGuid().ToString("N"), time),
+            time);
         var fenced = (await fencedLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
         fenced.FencingGuarantee.Should().Be(FencingGuarantee.MonotonicWithinProcess);
         fenced.SupportsFencing.Should().BeTrue();
@@ -670,7 +672,7 @@ public sealed class CacheLockLeaseTests
     public async Task Initial_renewal_waits_for_one_third_of_the_ttl_without_spinning()
     {
         var time = new ControlledTimeProvider { TimestampReadLimit = 64 };
-        var cacheLock = new ScriptedLock(time, _ => Task.FromResult(true));
+        var cacheLock = new ScriptedLock(time, BlockRenewalUntilCancelledAsync);
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
 
         try
