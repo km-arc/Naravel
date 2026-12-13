@@ -212,9 +212,11 @@ public sealed class CacheLockLeaseTests
     private sealed class RenewalCountingLock(MemoryLock inner, TimeProvider timeProvider) : ICacheLock
     {
         private int _renewals;
+        private int _renewalAttempts;
         private readonly SemaphoreSlim _renewalSignal = new(0);
 
         public int Renewals => Volatile.Read(ref _renewals);
+        public int RenewalAttempts => Volatile.Read(ref _renewalAttempts);
 
         public bool IsShared => false;
 
@@ -269,6 +271,10 @@ public sealed class CacheLockLeaseTests
             TimeSpan ttl,
             CancellationToken cancellationToken)
         {
+            var attempt = Interlocked.Increment(ref _renewalAttempts);
+            if (attempt > 5)
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+
             var renewed = await inner.RenewAsync(name, ownerToken, ttl, cancellationToken);
             Interlocked.Increment(ref _renewals);
             _renewalSignal.Release();
@@ -291,6 +297,8 @@ public sealed class CacheLockLeaseTests
                 time.Advance(TimeSpan.FromSeconds(1));
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
                 await cacheLock.WaitForRenewalAsync(renewal, timeout.Token);
+                cacheLock.RenewalAttempts.Should().Be(renewal,
+                    "exactly one renewal attempt should occur for each elapsed one-third-TTL interval");
             }
 
             lease.IsLost.Should().BeFalse();
@@ -319,7 +327,7 @@ public sealed class CacheLockLeaseTests
         fenced.SupportsFencing.Should().BeTrue();
         await fenced.DisposeAsync();
 
-        var unfencedLock = new ScriptedLock(time, _ => Task.FromResult(true));
+        var unfencedLock = new ScriptedLock(time, BlockRenewalUntilCancelledAsync);
         var unfenced = (await unfencedLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
         unfenced.FencingGuarantee.Should().Be(FencingGuarantee.None);
         unfenced.SupportsFencing.Should().BeFalse();
@@ -330,7 +338,9 @@ public sealed class CacheLockLeaseTests
     public async Task Same_stable_owner_after_expiry_gets_a_new_generation_and_stale_lease_cannot_change_it()
     {
         var time = new ControlledTimeProvider();
-        var cacheLock = new MemoryLock("generation-" + Guid.NewGuid().ToString("N"), time);
+        var cacheLock = new RenewalCountingLock(
+            new MemoryLock("generation-" + Guid.NewGuid().ToString("N"), time),
+            time);
         var stale = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(1), "stable-owner"))!;
         await stale.StopRenewingWithoutReleaseAsync();
 
@@ -357,7 +367,7 @@ public sealed class CacheLockLeaseTests
     public async Task IsLost_does_not_report_loss_when_disposal_wins_an_in_flight_deadline_check()
     {
         var time = new ControlledTimeProvider();
-        var cacheLock = new ScriptedLock(time, _ => Task.FromResult(true));
+        var cacheLock = new ScriptedLock(time, BlockRenewalUntilCancelledAsync);
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
         var (entered, releaseTimestamp) = time.BlockNextTimestamp();
         var observation = Task.Run(() => lease.IsLost);
@@ -608,7 +618,7 @@ public sealed class CacheLockLeaseTests
     public async Task Active_lease_is_lost_at_its_exact_confirmed_deadline()
     {
         var time = new ControlledTimeProvider();
-        var cacheLock = new ScriptedLock(time, _ => Task.FromResult(true));
+        var cacheLock = new ScriptedLock(time, BlockRenewalUntilCancelledAsync);
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
 
         try
@@ -777,7 +787,7 @@ public sealed class CacheLockLeaseTests
         var time = new FakeTimeProvider();
         var cacheLock = new ScriptedLock(
             time,
-            _ => Task.FromResult(true),
+            BlockRenewalUntilCancelledAsync,
             release: _ => Task.FromResult(false));
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
 
@@ -1047,7 +1057,7 @@ public sealed class CacheLockLeaseTests
             {
                 if (Interlocked.Increment(ref renewalCalls) == 1) return firstRenewalResult.Task;
                 secondRenewalStarted.TrySetResult();
-                return Task.FromResult(true);
+                return BlockRenewalUntilCancelledAsync(cancellationToken);
             },
             () =>
             {
