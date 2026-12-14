@@ -1296,6 +1296,35 @@ public sealed class CacheLockLeaseTests
     }
 
     [Fact]
+    public async Task Provider_cancellation_while_active_marks_the_lease_lost_and_preserves_the_cause()
+    {
+        var time = new ControlledTimeProvider();
+        var renewalFailure = new OperationCanceledException("provider cancelled while the lease was active");
+        var cacheLock = new ScriptedLock(time, _ => Task.FromException<bool>(renewalFailure));
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+
+        try
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            await time.FireDueTimersAsync();
+            await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await lease.RenewalCompletion.WaitAsync(TimeSpan.FromSeconds(5));
+
+            lease.IsLost.Should().BeTrue(
+                "provider cancellation without a stop request means the lease can no longer be proven held");
+            lease.CancellationToken.IsCancellationRequested.Should().BeTrue();
+            lease.CreateLostException(null).InnerException.Should().BeSameAs(renewalFailure);
+            cacheLock.RenewalCount.Should().Be(1);
+            IsCancellationSourceDisposed(cacheLock.RenewalToken).Should().BeTrue(
+                "an active provider cancellation must dispose the linked renewal source");
+        }
+        finally
+        {
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
     public async Task A_synchronous_provider_renewal_exception_marks_the_lease_lost_and_preserves_the_cause()
     {
         var time = new ControlledTimeProvider();
