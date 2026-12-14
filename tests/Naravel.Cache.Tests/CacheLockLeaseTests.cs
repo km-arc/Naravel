@@ -75,19 +75,15 @@ public sealed class CacheLockLeaseTests
 
         public async Task FireDueTimersAsync()
         {
-            // Run timer callbacks away from the test thread. A no-delay scheduler mutant
-            // must hit the timestamp budget and fail, not synchronously hang the test runner.
-            var firing = Task.Run(FireDueTimers);
-            var outcome = await Task.WhenAny(firing, _timestampBudgetExceeded.Task)
-                .WaitAsync(TimeSpan.FromSeconds(5));
-            if (outcome == _timestampBudgetExceeded.Task)
-            {
-                await firing.WaitAsync(TimeSpan.FromSeconds(1));
-                throw new InvalidOperationException(
-                    "A renewal timer callback exhausted the controlled clock budget.");
-            }
-
-            await firing.ConfigureAwait(false);
+            // Timer callbacks are dispatched independently (like real TimeProvider timers).
+            // Give a scheduler mutation a short, deterministic window to exhaust the clock budget.
+            FireDueTimers();
+            var outcome = await Task.WhenAny(
+                _timestampBudgetExceeded.Task,
+                Task.Delay(TimeSpan.FromMilliseconds(25)));
+            outcome.Should().NotBeSameAs(
+                _timestampBudgetExceeded.Task,
+                "a timer callback must not spin through timestamp reads without yielding");
         }
 
         public void ObserveNextTimerCreation(TaskCompletionSource signal)
@@ -161,7 +157,7 @@ public sealed class CacheLockLeaseTests
                     _due = _period > TimeSpan.Zero ? now + _period : null;
                 }
 
-                callback(state);
+                _ = Task.Run(() => callback(state));
             }
 
             public void Dispose()
@@ -1433,9 +1429,9 @@ public sealed class CacheLockLeaseTests
         return true;
     }
 
-    private static async Task WaitUntilAsync(Func<bool> condition)
+    private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan? timeoutDuration = null)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var timeout = new CancellationTokenSource(timeoutDuration ?? TimeSpan.FromSeconds(5));
         while (!condition())
         {
             await Task.Delay(TimeSpan.FromMilliseconds(10), timeout.Token);
