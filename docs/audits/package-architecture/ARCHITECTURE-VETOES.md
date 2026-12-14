@@ -8,7 +8,7 @@ Scope: the twenty reviewed packages Naravel.Foundation, Naravel.Cache, Naravel.R
 
 This is a principal-architect decision, not a suggestion list. Some of the designs below were explicitly approved in earlier PDRs and documented as intentional limitations. That historical approval explains the implementation; it does not make the trade-off safe or acceptable as the target architecture for a reliable, isolated and scalable platform.
 
-**Current disposition:** Database statuses below are revalidated against `main` at `235ea59`; the older release-specific discussions later in this file are historical unless restated in the current-status register. AV-001, AV-004, AV-005, AV-007 through AV-010 and AV-013 through AV-018 are VERIFIED CLOSED. AV-006 is superseded by D-84. AV-002 and AV-019 remain open. AV-003 and AV-012 retain architecture-level proof gaps. AV-008 is verified closed for `SetAsync` by repeated live Memcached runs on PR #388; counters remain unsupported under MCD-003. AV-011's traversal and reserved-name cases are fixed; the owner accepted the case-folding limitation in D-96, so the veto is not fully closed.
+**Current disposition:** Database statuses below are revalidated against `main` at `235ea59`; the older release-specific discussions later in this file are historical unless restated in the current-status register. AV-001, AV-004, AV-005, AV-007 through AV-010 and AV-013 through AV-018 are VERIFIED CLOSED. AV-006 is superseded by D-84. AV-002 and AV-019 remain open. AV-003 and AV-012 retain architecture-level proof gaps. AV-008 / MCD-010 is closed on the owner's 20-run gate; both real-server expiry tests passed with zero failures and inconclusive attempts. The earlier failure's cause is not established; diagnostics now include encoded expiry, elapsed time and server time, and the veto reopens if a failure recurs. Counters remain unsupported under MCD-003. AV-011's traversal and reserved-name cases are fixed; the owner accepted the case-folding limitation in D-96, so the veto is not fully closed.
 
 A veto does not authorize an uncontrolled runtime/API/dependency change. Remediation must be a separate, scoped task with an updated PDR where required. An old PDR approval alone is not a valid reason to move a veto to ACCEPTED RISK.
 
@@ -16,7 +16,7 @@ A veto does not authorize an uncontrolled runtime/API/dependency change. Remedia
 
 This register is authoritative for current veto status; older "Why this is vetoed" and "Required proof" text preserves the original review and is not a claim that the original defect still exists.
 
-AV-008 was revalidated against main at `b496f34` on 2026-12-12; its final `SetAsync` closure evidence is from PR #388 below. Other register entries retain their prior evidence dates.
+AV-008's final `SetAsync` closure evidence is the owner's 20-run gate below and is recorded in [OWNER-DECISIONS.md](OWNER-DECISIONS.md). Other register entries retain their prior evidence dates.
 
 | Veto | Current status | Evidence / remaining work |
 |---|---|---|
@@ -27,7 +27,7 @@ AV-008 was revalidated against main at `b496f34` on 2026-12-12; its final `SetAs
 | AV-005 | VERIFIED CLOSED | Per-topology client registry and isolation/sharing tests; MCD-008 in [FINDINGS.md](FINDINGS.md). |
 | AV-006 | SUPERSEDED | Owner decision D-84; FND-004 in [FINDINGS.md](FINDINGS.md). |
 | AV-007 | VERIFIED CLOSED | Bounded cache/lock telemetry and cardinality regression coverage; CCH-007 in [FINDINGS.md](FINDINGS.md). |
-| AV-008 | VERIFIED CLOSED — `SetAsync` scope | Repeated real-server CI on commit `6021ec5` and [follow-up run #49101705848](https://github.com/km-arc/Naravel/actions/runs/49101705848) completed without skipped provider cases. Both boundary checks inspect server TTL, near-expiry survival, and eventual expiry. See MCD-010 in [FINDINGS.md](FINDINGS.md). |
+| AV-008 | VERIFIED CLOSED — `SetAsync` scope | Owner's 20-run gate: 49247942116, 49248196078, 49248384927, 49248545437, 49248713381, 49248896588, 49249039835, 49249215496, 49249379464, 49249539533, 49249717344, 49249905745, 49250086173, 49250244270, 49250424919, 49250614937, 49250997575, 49251192862, 49251368958, 49251541072. Both real-server expiry tests passed; 0 failures and 0 inconclusive attempts. Run #49236237558 failed once before the tests were corrected; its cause was not established. The tests now report encoded expiry, elapsed time and server time; the veto reopens if a failure recurs. See MCD-010 in [FINDINGS.md](FINDINGS.md). | <!-- check:allow-count -->
 | AV-009 | VERIFIED CLOSED | R36.4 durable dispatch state and reconciliation; QUE-001 and RQR-004 in [FINDINGS.md](FINDINGS.md). |
 | AV-010 | VERIFIED CLOSED | PDR-028 replaces Memory permanent dictionaries with reference-counted reclaimable state and reference-counted File gates; dynamic-probe/concurrency regressions passed locally; MEM-001 and FILE-002 in [FINDINGS.md](FINDINGS.md). |
 | AV-011 | PARTIALLY RESOLVED | Traversal and reserved names are rejected; case-only aliases remain accepted risk D-96; FILE-001 and FILE-007 in [FINDINGS.md](FINDINGS.md). |
@@ -138,9 +138,12 @@ AV-008 was revalidated against main at `b496f34` on 2026-12-12; its final `SetAs
 
 **Affected finding:** MCD-010.
 
-**Status: VERIFIED CLOSED for positive `SetAsync` TTLs.** Aerx 3.4.4 truncates absolute deadlines to Unix seconds;
-instrumented Redis-independent Memcached runs confirmed early expiry. The original 1-ms failure was inconclusive
-(33-ms invocation), and a raw relative-TTL probe failed after 904 ms, showing ceiling alone was insufficient.
+**Status: VERIFIED CLOSED for positive `SetAsync` TTLs on the owner's 20-run gate.** Both real-server expiry tests
+passed in runs 49247942116, 49248196078, 49248384927, 49248545437, 49248713381, 49248896588, 49249039835,
+49249215496, 49249379464, 49249539533, 49249717344, 49249905745, 49250086173, 49250244270, 49250424919,
+49250614937, 49250997575, 49251192862, 49251368958 and 49251541072, with 0 failures and 0 inconclusive attempts. <!-- check:allow-count -->
+Run #49236237558 failed once before the tests were corrected; its cause was not established. <!-- check:allow-count --> The tests now
+report encoded expiry, elapsed time and server time. The veto reopens if a failure recurs. <!-- check:allow-count -->
 
 The provider-specific calculator adds a one-second safety margin, uses relative expiry below the 30-day boundary and
 rounded-up absolute expiry at/above it. Whole-second precision remains, so retention can exceed the requested TTL by
@@ -149,14 +152,14 @@ almost two seconds. Counters are not covered and remain unsupported under MCD-00
 **Evidence:** `Positive_ttl_ceil_adds_a_safety_second_to_relative_expiry`,
 `Relative_expiration_switches_to_absolute_before_the_30_day_protocol_limit`,
 `Expirations_outside_the_memcached_protocol_range_fail_explicitly`,
-`Null_and_unbounded_expirations_remain_unexpired`,
+`Null_zero_and_negative_relative_expirations_have_expected_protocol_values`,
 `Registered_memcached_expiration_calculator_uses_the_host_time_provider`, and
 `Alternate_topology_expiration_calculator_uses_the_registry_time_provider` cover deterministic boundaries and both
 DI paths. `Real_server_subsecond_expiry_boundaries_round_up_and_expire` and
 `Real_server_relative_one_second_expiry_survives_nine_tenths_of_a_second` exercise production `SetAsync`, inspect
-server TTL, repeat boundary trials, and verify survival/eventual expiry. Both tests passed in two provider CI
-attempts on commit `6021ec5` and in [follow-up run #49101705848](https://github.com/km-arc/Naravel/actions/runs/49101705848);
-the Cache and provider suites had no skipped cases.
+server TTL, repeat boundary trials, and verify survival/eventual expiry. Both tests passed in the 20 runs listed
+above. They report the encoded expiry, elapsed time and server time. Memcached TTL granularity is documented; values
+may live up to about two seconds longer than requested.
 Local live tests were unavailable because `NARAVEL_TEST_MEMCACHED` was unset.
 
 ### AV-009 — P2: Batch dispatch must recover from partial publication
