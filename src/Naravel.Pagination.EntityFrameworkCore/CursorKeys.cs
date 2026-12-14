@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Reflection;
 
@@ -6,7 +7,7 @@ namespace Naravel.Pagination;
 /// <summary>Declares the keys a cursor page is ordered and filtered by, for example <c>k =&gt; k.By(p =&gt; p.CreatedAt).Then(p =&gt; p.Id)</c>.</summary>
 /// <remarks>
 /// <para><b>Laravel equivalent:</b> the <c>orderBy</c> columns that <c>cursorPaginate</c> reads from the query.</para>
-/// <para><b>Why keys are declared instead of read from the query:</b> the helper then writes <b>both</b> the <c>ORDER BY</c> and the <c>WHERE</c>, so they cannot disagree, and it never has to inspect an arbitrary expression tree. Together the keys must be <b>unique</b> (end with the primary key); the helper cannot check that. A key must be a plain property or field access (<c>p =&gt; p.Id</c>, <c>p =&gt; p.Author.Id</c>), its type must have a comparison the database can run (numbers, <see cref="DateTime"/>, <see cref="DateTimeOffset"/>, <see cref="TimeSpan"/>, <see cref="DateOnly"/>, <see cref="TimeOnly"/>, <see cref="string"/>; not <see cref="Guid"/>, enums or <see cref="bool"/>), and its value must not be <see langword="null"/>.</para>
+/// <para><b>Why keys are declared instead of read from the query:</b> the helper then writes <b>both</b> the <c>ORDER BY</c> and the <c>WHERE</c>, so they cannot disagree, and it never has to inspect an arbitrary expression tree. Together the keys must be <b>unique</b> (end with the primary key); the helper cannot check that. A key must be a plain property or field access (<c>p =&gt; p.Id</c>, <c>p =&gt; p.Author.Id</c>), its CLR type and member path must be non-nullable, its type must have a comparison the database can run (numbers, <see cref="DateTime"/>, <see cref="DateTimeOffset"/>, <see cref="TimeSpan"/>, <see cref="DateOnly"/>, <see cref="TimeOnly"/>, <see cref="string"/>; not <see cref="Guid"/>, enums or <see cref="bool"/>), and its value must not be <see langword="null"/>. Nullable keys throw <see cref="NotSupportedException"/> when declared. EF model optionality applied to a CLR-nonnullable member is not available here, so a null value at a page boundary still throws <see cref="InvalidOperationException"/>.</para>
 /// </remarks>
 /// <typeparam name="T">The item type.</typeparam>
 public sealed class CursorKeys<T>
@@ -23,6 +24,7 @@ public sealed class CursorKeys<T>
     /// <typeparam name="TKey">The key type.</typeparam>
     /// <param name="key">A property or field access such as <c>p =&gt; p.Id</c>.</param>
     /// <param name="descending">Whether the key is ordered from high to low.</param>
+    /// <exception cref="NotSupportedException">The key type or member path is nullable, or the database cannot compare its type.</exception>
     public CursorKeys<T> By<TKey>(Expression<Func<T, TKey>> key, bool descending = false)
     {
         if (_keys.Count != 0) throw new InvalidOperationException("By declares the first key; use Then for the others.");
@@ -34,6 +36,7 @@ public sealed class CursorKeys<T>
     /// <typeparam name="TKey">The key type.</typeparam>
     /// <param name="key">A property or field access such as <c>p =&gt; p.Id</c>.</param>
     /// <param name="descending">Whether the key is ordered from high to low.</param>
+    /// <exception cref="NotSupportedException">The key type or member path is nullable, or the database cannot compare its type.</exception>
     public CursorKeys<T> Then<TKey>(Expression<Func<T, TKey>> key, bool descending = false)
     {
         if (_keys.Count == 0) throw new InvalidOperationException("Declare the first key with By before Then.");
@@ -62,6 +65,7 @@ internal abstract class CursorKey<T>
 
 internal sealed class CursorKey<T, TKey> : CursorKey<T>
 {
+    private static readonly ConcurrentDictionary<MemberInfo, bool> NullableMemberCache = new();
     private readonly Expression<Func<T, TKey>> _selector;
     private readonly MemberInfo[] _path;
 
@@ -86,6 +90,11 @@ internal sealed class CursorKey<T, TKey> : CursorKey<T>
 
         _path = path.ToArray();
         Name = string.Join('.', path.Select(member => member.Name));
+
+        if (Nullable.GetUnderlyingType(typeof(TKey)) is not null || _path.Any(IsNullable))
+        {
+            throw new NotSupportedException($"The cursor key '{Name}' is nullable; cursor keys must be non-null.");
+        }
 
         // Fail when the key is declared, not on the first request that happens to use a cursor.
         // Guid, bool and enums have no portable database ordering even where .NET offers a comparison operator (Guid has one since .NET 9).
@@ -153,6 +162,17 @@ internal sealed class CursorKey<T, TKey> : CursorKey<T>
     // and not as an inlined literal.
     private static Expression Right(object value) =>
         Expression.Field(Expression.Constant(new ValueBox<TKey> { Value = (TKey)value }), typeof(ValueBox<TKey>).GetField(nameof(ValueBox<TKey>.Value))!);
+
+    private static bool IsNullable(MemberInfo member) => NullableMemberCache.GetOrAdd(member, static member =>
+    {
+        var context = new NullabilityInfoContext();
+        return member switch
+        {
+            PropertyInfo property => context.Create(property).ReadState == NullabilityState.Nullable,
+            FieldInfo field => context.Create(field).ReadState == NullabilityState.Nullable,
+            _ => false
+        };
+    });
 }
 
 internal sealed class ValueBox<TValue>

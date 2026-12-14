@@ -194,19 +194,24 @@ public sealed class DocsExampleTests
             .Should().ThrowAsync<NotSupportedException>()
             .WithMessage("The cursor key 'Token' has type Guid, which has no ordering the databases agree on. " +
                          "Use a number, DateTime, DateTimeOffset, TimeSpan, DateOnly, TimeOnly or string key (or its underlying number).");
+
+        var nullableKey = new CursorKeys<Post>();
+        FluentActions.Invoking(() => nullableKey.By(p => p.NullableTitle))
+            .Should().Throw<NotSupportedException>()
+            .WithMessage("The cursor key 'NullableTitle' is nullable; cursor keys must be non-null.");
     }
 
     [Fact]
     public async Task A_null_key_value_on_the_page_edge_carries_the_message_in_the_guide()
     {
         using var db = new PostDb(5);
-        db.Context.Posts.Add(new Post { Id = 99, Title = "no-score", Score = null });
+        db.Context.Posts.Add(new Post { Id = 99, Title = "no-score", OptionalTitle = null! });
         await db.Context.SaveChangesAsync();
 
-        // SQLite sorts NULL first, so with one row per page the null row is the last row of the first page and its key goes into the cursor.
-        await FluentActions.Invoking(() => db.Context.Posts.CursorPaginateAsync(k => k.By(p => p.Score).Then(p => p.Id), 1, null))
+        // SQLite sorts NULL first, so with one row per page the null row is the first row and must be written into the cursor.
+        await FluentActions.Invoking(() => db.Context.Posts.CursorPaginateAsync(k => k.By(p => p.OptionalTitle).Then(p => p.Id), 1, null))
             .Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("The cursor key 'Score' is null on an item at the edge of the page; null key values are not supported. Use a key that is never null.");
+            .WithMessage("The cursor key 'OptionalTitle' is null on an item at the edge of the page; null key values are not supported. Use a key that is never null.");
     }
 
     [Fact]

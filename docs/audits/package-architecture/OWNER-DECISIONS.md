@@ -319,3 +319,7 @@ Add `GetSizesAsync(queue)` to `IQueueDriver`, returning ready, delayed, and null
 ## AV-007 / CCH-007 — Bounded Cache and Lock telemetry (owner decision, 2026-12-02)
 
 Provide one Meter and one ActivitySource for `ICacheStore` and `ICacheLock` operations. Tags are only store name, operation and result; never emit keys, values, subjects, tokens or secrets. Rate-limiter telemetry uses registered policy names and maps every other string to the constant `unregistered`. Implemented by PR #361; the distinct-name cardinality regression is green in current main CI [run](https://github.com/km-arc/Naravel/actions/runs/48256044063).
+
+## PGE-001 — Nullable EF Core cursor keys
+
+Reject nullable CLR cursor key types and member paths at `By`/`Then` declaration with a property-specific `NotSupportedException`; do not implement portable null ordering or add an option. The adapter has no EF model metadata at declaration time, so optionality configured on a CLR-nonnullable property is not detectable there; retain the runtime null-boundary guard and document this limitation. PR #391's implementation commit passed CI run [#49235367480](https://github.com/km-arc/Naravel/actions/runs/49235367480) and CodeQL run [#49235363713](https://github.com/km-arc/Naravel/actions/runs/49235363713). A later run [#49236237558](https://github.com/km-arc/Naravel/actions/runs/49236237558) failed on the unrelated Memcached AV-008 real-server expiry test; PGE-001 remains OPEN pending owner merge. <!-- check:allow-count -->
