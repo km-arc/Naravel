@@ -33,6 +33,14 @@ public sealed class CacheLockLeaseTests
 
         public TimeSpan LastTimerDueTime { get; private set; }
 
+        public int TimerCreationCount
+        {
+            get
+            {
+                lock (_gate) return _timers.Count;
+            }
+        }
+
         public int ActiveTimerCount
         {
             get
@@ -335,8 +343,10 @@ public sealed class CacheLockLeaseTests
 
         try
         {
+            await WaitUntilAsync(() => time.TimerCreationCount >= 1);
             for (var renewal = 1; renewal <= 5; renewal++)
             {
+                var timersBeforeRenewal = time.TimerCreationCount;
                 time.Advance(TimeSpan.FromSeconds(1));
                 await time.FireDueTimersAsync();
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
@@ -353,6 +363,7 @@ public sealed class CacheLockLeaseTests
                     renewalObserved,
                     "an unexpected busy renewal loop must fail this test instead of starving the expected interval");
                 await renewalObserved;
+                await WaitUntilAsync(() => time.TimerCreationCount >= timersBeforeRenewal + 2);
                 cacheLock.RenewalAttempts.Should().Be(renewal,
                     "exactly one renewal attempt should occur for each elapsed one-third-TTL interval");
                 time.TimestampReadBudgetExceeded.Should().BeFalse(
