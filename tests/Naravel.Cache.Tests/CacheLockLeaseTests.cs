@@ -576,11 +576,56 @@ public sealed class CacheLockLeaseTests
     }
 
     [Fact]
+    public async Task Synchronous_provider_cancellation_during_disposal_releases_linked_sources()
+    {
+        var time = new ControlledTimeProvider();
+        CacheLockLease? lease = null;
+        Task? disposal = null;
+        var cacheLock = new ScriptedLock(
+            time,
+            _ => throw new OperationCanceledException("provider cancelled during disposal"),
+            onRenewalStarted: () => disposal = lease!.DisposeAsync().AsTask());
+        lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+        var stopToken = lease.StopToken;
+
+        try
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            time.FireDueTimers();
+            await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await disposal!.WaitAsync(TimeSpan.FromSeconds(5));
+            await lease.RenewalCompletion.WaitAsync(TimeSpan.FromSeconds(5));
+
+            lease.IsLost.Should().BeFalse("cancellation caused by disposal is not lease loss");
+            lease.CancellationToken.IsCancellationRequested.Should().BeFalse();
+            cacheLock.ReleaseCount.Should().Be(1);
+            Action accessDisposedRenewalHandle = () => _ = cacheLock.RenewalToken.WaitHandle;
+            accessDisposedRenewalHandle.Should().Throw<ObjectDisposedException>(
+                "the synchronous cancellation path must dispose the linked renewal source");
+            Action accessDisposedStopHandle = () => _ = stopToken.WaitHandle;
+            accessDisposedStopHandle.Should().Throw<ObjectDisposedException>(
+                "disposing the lease must dispose its stop source after the renewal loop exits");
+            time.TimestampReadBudgetExceeded.Should().BeFalse();
+        }
+        finally
+        {
+            if (disposal is not null)
+                await disposal.WaitAsync(TimeSpan.FromSeconds(5));
+            else
+                await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
     public async Task Disposal_cancels_deadline_wait_while_an_uncancellable_renewal_is_in_flight()
     {
         var time = new ControlledTimeProvider();
         var renewal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var cacheLock = new ScriptedLock(time, _ => renewal.Task);
+        var deadlineTimerCreated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cacheLock = new ScriptedLock(
+            time,
+            _ => renewal.Task,
+            () => time.ObserveNextTimerCreation(deadlineTimerCreated));
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
 
         try
@@ -588,6 +633,7 @@ public sealed class CacheLockLeaseTests
             time.Advance(TimeSpan.FromSeconds(1));
             time.FireDueTimers();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await deadlineTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
 
             lease.IsLost.Should().BeFalse();
