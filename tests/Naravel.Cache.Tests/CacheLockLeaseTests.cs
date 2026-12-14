@@ -15,10 +15,14 @@ public sealed class CacheLockLeaseTests
         private TaskCompletionSource? _nextTimerCreated;
         private TimestampBlock? _timestampBlock;
         private int _timestampReads;
+        private readonly TaskCompletionSource _timestampBudgetExceeded =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public int TimestampReadLimit { get; set; } = 64;
 
         public bool TimestampReadBudgetExceeded => Volatile.Read(ref _timestampReads) > TimestampReadLimit;
+
+        public Task TimestampBudgetExceeded => _timestampBudgetExceeded.Task;
 
         private sealed class TimestampBlock
         {
@@ -41,7 +45,10 @@ public sealed class CacheLockLeaseTests
         public override long GetTimestamp()
         {
             if (Interlocked.Increment(ref _timestampReads) > TimestampReadLimit)
+            {
+                _timestampBudgetExceeded.TrySetResult();
                 throw new InvalidOperationException("The controlled clock exceeded its timestamp-read budget.");
+            }
 
             var block = Interlocked.Exchange(ref _timestampBlock, null);
             if (block is not null)
@@ -312,7 +319,25 @@ public sealed class CacheLockLeaseTests
                 time.Advance(TimeSpan.FromSeconds(1));
                 time.FireDueTimers();
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                await cacheLock.WaitForRenewalAsync(renewal, timeout.Token);
+                var renewalObserved = cacheLock.WaitForRenewalAsync(renewal, timeout.Token);
+                var outcome = await Task.WhenAny(renewalObserved, time.TimestampBudgetExceeded)
+                    .WaitAsync(timeout.Token);
+                if (outcome != renewalObserved)
+                {
+                    timeout.Cancel();
+                    try
+                    {
+                        await renewalObserved;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                }
+
+                outcome.Should().BeSameAs(
+                    renewalObserved,
+                    "an unexpected busy renewal loop must fail this test instead of starving the expected interval");
+                await renewalObserved;
                 cacheLock.RenewalAttempts.Should().Be(renewal,
                     "exactly one renewal attempt should occur for each elapsed one-third-TTL interval");
                 time.TimestampReadBudgetExceeded.Should().BeFalse(
@@ -474,6 +499,7 @@ public sealed class CacheLockLeaseTests
         time.FireDueTimers();
         await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
+        var renewalToken = cacheLock.RenewalToken;
         var disposal = lease.DisposeAsync().AsTask();
         try
         {
@@ -491,6 +517,7 @@ public sealed class CacheLockLeaseTests
             lease.IsLost.Should().BeFalse("a disposed lease remains terminal after its original deadline passes");
             lease.CancellationToken.IsCancellationRequested.Should().BeFalse(
                 "disposal is not a lease-loss notification");
+            await WaitUntilAsync(() => IsCancellationSourceDisposed(renewalToken));
         }
         finally
         {
@@ -1100,8 +1127,13 @@ public sealed class CacheLockLeaseTests
             time.Advance(TimeSpan.FromSeconds(2));
             renewalResult.TrySetResult(true);
             await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
+            await lease.RenewalCompletion.WaitAsync(TimeSpan.FromSeconds(5));
 
             lease.IsLost.Should().BeTrue();
+            cacheLock.RenewalCount.Should().Be(1,
+                "a renewal completing at the confirmed deadline must not be followed by another provider renewal");
+            time.TimestampReadBudgetExceeded.Should().BeFalse(
+                "deadline loss must be recorded before the renewal loop can spin");
         }
         finally
         {
