@@ -12,6 +12,13 @@ checked against the referenced Laravel 13 API page when implementing, not duplic
 - Native baseline: .NET `TimeProvider`, async cancellation and database/Lua/file atomic primitives; RabbitMQ/Kafka own redelivery.
 - API reference: stage-specific audit AV-002/AV-020 through AV-024; no additional Laravel API is claimed.
 
+## R38 — Release 0.4.0: release gates, release commit, published-version smoke
+
+- Laravel surface: none; this is release engineering for the packages that already exist.
+- Naravel: validate the 0.4.0 package and public API baselines, record owner-approved dispositions, remove the stale template availability note in the release PR, and have the owner complete the tag, publish and no-exclude package smoke.
+- Value: the 0.4.0 release has an explicit API baseline and accurate release notes, and its published packages are verified together from a consumer project.
+- Native baseline: none; the release uses the repository's existing check scripts and workflows.
+
 ## R00 — Queue correctness and project verification
 
 - Laravel surface: `Illuminate\Contracts\Queue\ShouldQueue`, `Illuminate\Bus\PendingChain`, chain continuation and job

@@ -8,7 +8,7 @@ Scope: the twenty reviewed packages Naravel.Foundation, Naravel.Cache, Naravel.R
 
 This is a principal-architect decision, not a suggestion list. Some of the designs below were explicitly approved in earlier PDRs and documented as intentional limitations. That historical approval explains the implementation; it does not make the trade-off safe or acceptable as the target architecture for a reliable, isolated and scalable platform.
 
-**Current disposition:** Database statuses below are revalidated against `main` at `235ea59`; the older release-specific discussions later in this file are historical unless restated in the current-status register. AV-001, AV-004, AV-005, AV-007, AV-009, AV-010, AV-013 through AV-018 are VERIFIED CLOSED. AV-006 is superseded by D-84. AV-002 and AV-019 remain open. AV-003, AV-008 and AV-012 have implementation evidence but retain architecture-level proof gaps. AV-011's traversal and reserved-name cases are fixed; the owner accepted the case-folding limitation in D-96, so the veto is not fully closed.
+**Current disposition:** Database statuses below are revalidated against `main` at `235ea59`; the older release-specific discussions later in this file are historical unless restated in the current-status register. AV-001, AV-004, AV-005, AV-007 through AV-010 and AV-013 through AV-018 are VERIFIED CLOSED. AV-006 is superseded by D-84. AV-002 and AV-019 remain open. AV-003 and AV-012 retain architecture-level proof gaps. AV-008 is verified closed for `SetAsync` by repeated live Memcached runs on PR #388; counters remain unsupported under MCD-003. AV-011's traversal and reserved-name cases are fixed; the owner accepted the case-folding limitation in D-96, so the veto is not fully closed.
 
 A veto does not authorize an uncontrolled runtime/API/dependency change. Remediation must be a separate, scoped task with an updated PDR where required. An old PDR approval alone is not a valid reason to move a veto to ACCEPTED RISK.
 
@@ -16,7 +16,7 @@ A veto does not authorize an uncontrolled runtime/API/dependency change. Remedia
 
 This register is authoritative for current veto status; older "Why this is vetoed" and "Required proof" text preserves the original review and is not a claim that the original defect still exists.
 
-AV-008 was revalidated against main at `b496f34` on 2026-12-12; other register entries retain their prior evidence dates.
+AV-008 was revalidated against main at `b496f34` on 2026-12-12; its final `SetAsync` closure evidence is from PR #388 below. Other register entries retain their prior evidence dates.
 
 | Veto | Current status | Evidence / remaining work |
 |---|---|---|
@@ -27,7 +27,7 @@ AV-008 was revalidated against main at `b496f34` on 2026-12-12; other register e
 | AV-005 | VERIFIED CLOSED | Per-topology client registry and isolation/sharing tests; MCD-008 in [FINDINGS.md](FINDINGS.md). |
 | AV-006 | SUPERSEDED | Owner decision D-84; FND-004 in [FINDINGS.md](FINDINGS.md). |
 | AV-007 | VERIFIED CLOSED | Bounded cache/lock telemetry and cardinality regression coverage; CCH-007 in [FINDINGS.md](FINDINGS.md). |
-| AV-008 | OPEN — flaky real-server expiry boundary | The real-server boundary test failed on main at `a740466` (CI run [#48981013402](https://github.com/km-arc/Naravel/actions/runs/48981013402)) and passed on later main runs [#48982118434](https://github.com/km-arc/Naravel/actions/runs/48982118434) and [#48982684872](https://github.com/km-arc/Naravel/actions/runs/48982684872); the Cache suite ran without skipped cases in both later runs. One pass does not resolve the observed early expiry; see MCD-010 in [FINDINGS.md](FINDINGS.md). |
+| AV-008 | VERIFIED CLOSED — `SetAsync` scope | Repeated real-server CI on commit `6021ec5` and [follow-up run #49101705848](https://github.com/km-arc/Naravel/actions/runs/49101705848) completed without skipped provider cases. Both boundary checks inspect server TTL, near-expiry survival, and eventual expiry. See MCD-010 in [FINDINGS.md](FINDINGS.md). |
 | AV-009 | VERIFIED CLOSED | R36.4 durable dispatch state and reconciliation; QUE-001 and RQR-004 in [FINDINGS.md](FINDINGS.md). |
 | AV-010 | VERIFIED CLOSED | PDR-028 replaces Memory permanent dictionaries with reference-counted reclaimable state and reference-counted File gates; dynamic-probe/concurrency regressions passed locally; MEM-001 and FILE-002 in [FINDINGS.md](FINDINGS.md). |
 | AV-011 | PARTIALLY RESOLVED | Traversal and reserved names are rejected; case-only aliases remain accepted risk D-96; FILE-001 and FILE-007 in [FINDINGS.md](FINDINGS.md). |
@@ -138,32 +138,26 @@ AV-008 was revalidated against main at `b496f34` on 2026-12-12; other register e
 
 **Affected finding:** MCD-010.
 
-**Current status: OPEN — real-server result is timing-sensitive.** `MemcachedCacheStore.NormalizeExpiry` rounds a
-positive TTL below one second up to one second, and the mock boundary tests pass. However, that alone does not prove
-the actual server expiry is at least the requested duration.
+**Status: VERIFIED CLOSED for positive `SetAsync` TTLs.** Aerx 3.4.4 truncates absolute deadlines to Unix seconds;
+instrumented Redis-independent Memcached runs confirmed early expiry. The original 1-ms failure was inconclusive
+(33-ms invocation), and a raw relative-TTL probe failed after 904 ms, showing ceiling alone was insufficient.
 
-**2026-12-12 evidence:** `MemcachedProviderTests.Real_server_subsecond_expiry_boundaries_round_up_and_expire`
-failed on main `a740466` in CI run [#48981013402](https://github.com/km-arc/Naravel/actions/runs/48981013402):
-the 1-ms item was already missing on the immediate read. The same test passed on main `f0b3d8d` in run
-[#48982118434](https://github.com/km-arc/Naravel/actions/runs/48982118434) and on `b496f34` in run
-[#48982684872](https://github.com/km-arc/Naravel/actions/runs/48982684872). The latest provider job ran with
-`NARAVEL_TEST_MEMCACHED` set; the Cache suite passed without skips. Docker is unavailable
-locally, so the real-server test was not run locally. The pass after the failure is evidence of flakiness, not closure.
+The provider-specific calculator adds a one-second safety margin, uses relative expiry below the 30-day boundary and
+rounded-up absolute expiry at/above it. Whole-second precision remains, so retention can exceed the requested TTL by
+almost two seconds. Counters are not covered and remain unsupported under MCD-003.
 
-**Why this is vetoed:** Aerx.Memcached.Client 3.4.4 converts expiration to an absolute Unix-second timestamp by
-truncating the expiry time. A one-second relative TTL can therefore be shortened by the fractional part of the
-current second, and near a second boundary an item can expire before an immediate read. The failed real-server
-assertion demonstrates that this is not only a mock concern. Memcached counters are unsupported in 0.4.0, so no
-counter-TTL capability is claimed here.
-
-**Required target design:** preserve the requested positive lifetime across the provider's coarse absolute-expiry
-representation, or reject a duration that cannot be represented safely. Do not truncate a positive TTL to an earlier
-expiry or to no-expiry.
-
-**Required proof:** real Memcached `Set` expiry tests at 1 ms, 500 ms, 999 ms and 1 second, including writes around
-the server's second boundary, that prove the value remains available for at least its requested lifetime and
-eventually expires. Retain the 30-day relative/absolute boundary check. Do not add counter tests: Memcached counter
-operations are unsupported.
+**Evidence:** `Positive_ttl_ceil_adds_a_safety_second_to_relative_expiry`,
+`Relative_expiration_switches_to_absolute_before_the_30_day_protocol_limit`,
+`Expirations_outside_the_memcached_protocol_range_fail_explicitly`,
+`Null_and_unbounded_expirations_remain_unexpired`,
+`Registered_memcached_expiration_calculator_uses_the_host_time_provider`, and
+`Alternate_topology_expiration_calculator_uses_the_registry_time_provider` cover deterministic boundaries and both
+DI paths. `Real_server_subsecond_expiry_boundaries_round_up_and_expire` and
+`Real_server_relative_one_second_expiry_survives_nine_tenths_of_a_second` exercise production `SetAsync`, inspect
+server TTL, repeat boundary trials, and verify survival/eventual expiry. Both tests passed in two provider CI
+attempts on commit `6021ec5` and in [follow-up run #49101705848](https://github.com/km-arc/Naravel/actions/runs/49101705848);
+the Cache and provider suites had no skipped cases.
+Local live tests were unavailable because `NARAVEL_TEST_MEMCACHED` was unset.
 
 ### AV-009 — P2: Batch dispatch must recover from partial publication
 
