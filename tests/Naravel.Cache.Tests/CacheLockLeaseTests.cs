@@ -898,10 +898,14 @@ public sealed class CacheLockLeaseTests
 
             lease.IsLost.Should().BeTrue();
             lease.CreateLostException(null).InnerException.Should().BeSameAs(renewalFailure);
+            await lease.RenewalCompletion.WaitAsync(TimeSpan.FromSeconds(5));
+            Action accessDisposedRenewalHandle = () => _ = cacheLock.RenewalToken.WaitHandle;
+            accessDisposedRenewalHandle.Should().Throw<ObjectDisposedException>(
+                "a completed failed renewal must dispose its linked cancellation source");
         }
         finally
         {
-            await lease.DisposeAsync();
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
         }
     }
 
