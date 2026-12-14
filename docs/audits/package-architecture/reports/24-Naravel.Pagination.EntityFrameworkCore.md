@@ -7,15 +7,16 @@
 - Source-review baseline: `main` at `198b36f9e2753ccfb68354a02480cdc25e7eabc7`; this audit branch contains that commit.
 - Review date: 2026-11-09.
 - Reviewer mode: principal-architect source and contract review; independent second review NOT RUN.
-- Status: REVIEWED WITH FINDINGS (1 P2; source inspection only).
+- Status: REMEDIATION IMPLEMENTED LOCALLY — PENDING CI VERIFICATION (1 P2 remains open).
 - Files inspected: `CursorKeys.cs`, `PaginationQueryableExtensions.cs`, EF project references, `CursorPagingTests`, `OffsetPagingTests`, NuGet README and pagination guide..
 - Dependencies: EF Core Relational and `Naravel.Pagination`..
 - Verification performed: source-to-contract tracing and inspection of the listed tests and documentation.
-- Verification NOT RUN: .NET restore/build/test, live provider or service execution unless explicitly stated below, full CI and mutation testing.
+- Verification NOT RUN: full-solution build/test, PR CI, live provider or service execution, and mutation testing.
+- Follow-up local verification: `dotnet test tests/Naravel.Pagination.EntityFrameworkCore.Tests/Naravel.Pagination.EntityFrameworkCore.Tests.csproj` passed (all discovered tests).
 
 ## Executive assessment
 
-The adapter builds offset and keyset (cursor) pages from EF Core queries. It preserves filters, enforces ordering for offset pages, binds cursor values, validates cursor text and supports compound keys. A nullable cursor key is accepted, but the cursor predicate does not define how null values are ordered; rows with null keys can be skipped by SQL comparisons.
+The adapter builds offset and keyset (cursor) pages from EF Core queries. It preserves filters, enforces ordering for offset pages, binds cursor values, validates cursor text and supports compound keys. The approved remediation rejects nullable CLR key types and member paths when `By`/`Then` declares them. EF model optionality applied to a CLR-nonnullable member is unavailable at declaration time, so the existing runtime guard remains for null page-boundary values. CI verification is pending; PGE-001 remains open.
 
 ## Package and dependency map
 
@@ -29,17 +30,15 @@ The adapter builds offset and keyset (cursor) pages from EF Core queries. It pre
 
 ### [P2] PGE-001 — Nullable cursor keys can make later pages skip rows
 
-- Remediation state: OPEN.
-- Evidence status: CONFIRMED BY SOURCE; runtime reproduction NOT RUN.
-- Exact source evidence: `CursorKey<T,TKey>` unwraps nullable types for its rejection check, so nullable numeric/date/string keys remain allowed. `PaginationQueryableExtensions.After` builds ordinary equality and greater/less comparisons and has no explicit null-rank rule. `CursorCodec.Encode` rejects null only after a row is read at a page edge.
+- Remediation state: IMPLEMENTED LOCALLY; OPEN PENDING CI.
+- Evidence status: BASELINE REGRESSION REPRODUCED BY TESTS; implementation test project passed locally; CI verification pending.
+- Exact source evidence: `CursorKey<T,TKey>` now rejects nullable value types and nullable members in the declared path before query execution. `PaginationQueryableExtensions.After` still uses ordinary equality and greater/less comparisons and has no null-rank rule. The runtime encoder continues to reject a null boundary value, including EF optionality configured on a CLR-nonnullable member.
 - Affected API/configuration: `CursorPaginateAsync` with nullable `By` or `Then` keys.
 - User impact: Some database sort orders put null rows after non-null rows. A later-page predicate such as `Score > @cursorScore` does not match SQL NULL, so the feed can look finished while null rows remain.
 - Trigger/example: Rows have normal scores followed by null scores. The cursor reaches the final non-null score and the next query filters with a greater-than expression.
 - Why this proves the concern: SQL comparisons with NULL do not evaluate as true. The generated predicate contains no separate branch to include null rows.
-- Existing test gap: SQLite tests exercise a null that sorts to the page edge and a nullable column with no null data. No cross-provider test covers null rows that sort after the cursor.
-- Required safe outcome: Either reject nullable key types when declared, or define and implement portable null ordering in both order and cursor predicate. Do not silently omit rows.
-- Regression tests required: Walk rows with null and non-null keys in ascending and descending order on SQLite, PostgreSQL, MySQL and SQL Server; each row must occur once, or declaration must fail before query execution.
-- Owner decision: Owner approval is needed if the selected correction rejects nullable key types that are currently accepted.
+- Regression coverage: nullable value-type `By` and nullable reference-type `Then` keys fail at declaration; an EF-optional CLR-nonnullable column retains runtime boundary protection; the non-nullable cursor walk remains covered.
+- Owner decision: reject nullable CLR key types and member paths at declaration with a property-specific `NotSupportedException`. Do not implement portable null ordering or add an option. EF model nullability is unavailable at declaration time; document this limitation and retain the runtime boundary guard.
 
 #### Plain-language explanation
 
@@ -47,39 +46,39 @@ The adapter builds offset and keyset (cursor) pages from EF Core queries. It pre
 
 **A realistic example:** A feed is sorted by optional score. All scored rows are shown first, then rows without a score. After the last scored row the query asks for a score greater than that value; the NULL rows do not match and the feed stops early.
 
-**What we checked:** `CursorKey<T,TKey>` unwraps nullable types for its rejection check, so nullable numeric/date/string keys remain allowed. `PaginationQueryableExtensions.After` builds ordinary equality and greater/less comparisons and has no explicit null-rank rule. `CursorCodec.Encode` rejects null only after a row is read at a page edge.
+**What changed:** `CursorKey<T,TKey>` rejects nullable CLR key types and member paths when declared. It does not inspect EF model metadata. `PaginationQueryableExtensions.After` still has no explicit null-rank rule, so nullable keys must not reach it; the runtime boundary guard remains for EF optionality configured on CLR-nonnullable members.
 
 **Why that proves the concern:** SQL comparisons with NULL do not evaluate as true. The generated predicate contains no separate branch to include null rows.
 
-**What is not yet proven:** the review inspected source and existing test code only. The behavior was not reproduced by running a test or a live service in this review.
+**What is not yet proven:** the implementation and regression tests have not yet passed CI. PGE-001 remains open until the CI run is green and its run ID is recorded.
 
-**What should change:** Either reject nullable key types when declared, or define and implement portable null ordering in both order and cursor predicate. Do not silently omit rows.
+**Approved correction:** Reject nullable CLR key types and member paths at declaration; do not define portable null ordering. EF model optionality configured for a CLR-nonnullable property remains protected by the runtime boundary guard.
 
-**How we will prove the fix:** Walk rows with null and non-null keys in ascending and descending order on SQLite, PostgreSQL, MySQL and SQL Server; each row must occur once, or declaration must fail before query execution.
+**How we will prove the fix:** CI must run the nullable value-type and reference-type declaration regressions, the EF-optional runtime null-boundary regression, and existing non-nullable cursor paging tests. Keep the finding open until that run is green and recorded.
 
 
 ## Test assessment
 
-- Existing tests inspected: `CursorPagingTests` and `OffsetPagingTests`..
-- Coverage seen in source: forward/backward walks, tie-breakers, descending and mixed-order keys, inserts, invalid cursors, null at a SQLite page edge, page limits and ordered offset queries..
-- Gaps: nullable cursor behavior with null rows on PostgreSQL, MySQL and SQL Server; all-provider null ordering contract.
-- Tests actually run for this review: NONE.
-- Build/restore: NOT RUN.
+- Existing tests inspected: `CursorPagingTests` and `OffsetPagingTests`.
+- Coverage seen in source: forward/backward walks, tie-breakers, descending and mixed-order keys, inserts, invalid cursors, null at a SQLite page edge, nullable declaration rejection, page limits and ordered offset queries.
+- Gaps: CI verification of this change; no all-provider null ordering contract is intended.
+- Tests run: the two new declaration tests failed against the baseline as expected; `dotnet test tests/Naravel.Pagination.EntityFrameworkCore.Tests/Naravel.Pagination.EntityFrameworkCore.Tests.csproj` passed after the change.
+- Build/restore: the test command restored/built the affected projects successfully; full solution build NOT RUN.
 - External service/provider integration: NOT RUN.
 - Mutation testing: NOT RUN.
 - Independent review: NOT RUN.
 
 ## Documentation and packaging assessment
 
-The guide states that null boundary values are unsupported and compound keys must be unique. The source accepts nullable key types but does not reject them before the query.
+The guide and package page now state the nullable CLR-key declaration rule, the limitation that EF model optionality is not inspectable at declaration time, and the retained runtime guard for null boundary values.
 
 ## Risk summary and next action
 
 - P2: PGE-001.
 - P0 / P1 / P3 / OBS / DOC: none recorded.
 
-Recommended next task: settle nullable-key policy and add multi-provider contract tests before claiming cursor paging is cross-provider verified. Do not change runtime code in this audit without owner approval.
+Next step: obtain green PR CI and record its run ID before closing PGE-001. No all-provider null-ordering claim is made; nullable CLR keys are rejected by contract.
 
 ## Plain-language explanation
 
-This package adds database paging to EF Core. Only source and test files were inspected; no build, automated test or relational provider execution ran.
+This package adds database paging to EF Core. The focused test project passed locally; PR CI and cross-provider execution have not run, so the finding remains open.

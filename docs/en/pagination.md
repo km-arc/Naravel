@@ -141,7 +141,7 @@ k => k.By(p => p.CreatedAt, descending: true).Then(p => p.Id)
 Rules, each enforced:
 
 - **Together the keys must be unique.** End with the primary key. If two rows share all keys, one can be skipped or repeated; the helper cannot check this.
-- A key is a plain member access (`p => p.Id`, `p => p.Author.Id`); anything else is an `ArgumentException`.
+- A key is a plain member access (`p => p.Id`, `p => p.Author.Id`); anything else is an `ArgumentException`. The CLR key type and every member in the path must be non-nullable; nullable value or reference keys throw `NotSupportedException` when declared. The adapter has no EF model metadata at declaration time, so it cannot detect `.IsRequired(false)` applied to a CLR-nonnullable property. If that mapping returns a null boundary value, the existing runtime guard throws `InvalidOperationException`.
 - Key types: numbers, `DateTime`, `DateTimeOffset`, `TimeSpan`, `DateOnly`, `TimeOnly`, `string` (strings compare with the database's collation). `Guid`, enums and `bool` throw `NotSupportedException` when declared, not on the first request that has a cursor.
 - A key value must not be `null`; a `null` on a boundary item is an `InvalidOperationException` naming the key. Use a column that is never null.
 - An `OrderBy` already on the query is replaced: the declared keys are the primary order. Filters are kept.
@@ -193,8 +193,9 @@ The messages below are the ones in the source. .NET adds ` (Parameter 'name')` t
 | `Then` before `By` | `InvalidOperationException`: `Declare the first key with By before Then.` |
 | `By` called twice | `InvalidOperationException`: `By declares the first key; use Then for the others.` |
 | A key that is not a member access, such as `p => p.Id + 1` | `ArgumentException`, parameter `selector`: `A cursor key must be a property or field access such as p => p.Id.` |
+| A nullable value-type key or nullable reference-type member path, such as `p => p.Score` or `p => p.NullableTitle` | `NotSupportedException`: `The cursor key 'Score' is nullable; cursor keys must be non-null.` (the member name changes to the declared key) |
 | A `Guid`, `bool` or enum key (`Token` is the name of the key in this example; the type name is the CLR one, so `Boolean` for `bool`) | `NotSupportedException`: `The cursor key 'Token' has type Guid, which has no ordering the databases agree on. Use a number, DateTime, DateTimeOffset, TimeSpan, DateOnly, TimeOnly or string key (or its underlying number).` A type that has no comparison the database can run gets the same sentence with `which has no comparison the database can run` in place of `which has no ordering the databases agree on`. |
-| A `null` key value on the first or last item of a page, when the cursor for it is written | `InvalidOperationException`, thrown from the task: `The cursor key 'Score' is null on an item at the edge of the page; null key values are not supported. Use a key that is never null.` |
+| A `null` key value on the first or last item of a page, when the cursor for it is written | `InvalidOperationException`, thrown from the task: `The cursor key 'OptionalTitle' is null on an item at the edge of the page; null key values are not supported. Use a key that is never null.` |
 
 **The cursor a client sends.** Every rejection is an `InvalidCursorException`. It derives from `Exception`, not from `ArgumentException` or `InvalidOperationException`, so catch it by its own type. The message never contains the cursor.
 

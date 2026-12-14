@@ -246,23 +246,36 @@ public class CursorPagingTests
     public async Task A_null_key_value_on_the_page_edge_is_a_clear_error()
     {
         using var db = new PostDb(5);
-        db.Context.Posts.Add(new Post { Id = 99, Title = "no-score", Score = null });
+        db.Context.Posts.Add(new Post { Id = 99, Title = "no-score", OptionalTitle = null! });
         await db.Context.SaveChangesAsync();
 
-        // SQLite sorts NULL first, so with one row per page the null row is the last row of the first page and its key must be written into the cursor.
-        var call = () => db.Context.Posts.CursorPaginateAsync(k => k.By(p => p.Score).Then(p => p.Id), 1, null);
+        // SQLite sorts NULL first, so with one row per page the null row is the first row and must be written into the cursor.
+        var call = () => db.Context.Posts.CursorPaginateAsync(k => k.By(p => p.OptionalTitle).Then(p => p.Id), 1, null);
 
-        (await FluentActions.Awaiting(call).Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("Score").And.Contain("null");
+        (await FluentActions.Awaiting(call).Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("OptionalTitle").And.Contain("null");
     }
 
     [Fact]
-    public async Task A_nullable_key_works_when_no_value_is_null()
+    public void By_rejects_a_nullable_value_key_when_declared()
     {
-        using var db = new PostDb(12);
+        var keys = new CursorKeys<Post>();
 
-        var ids = await WalkForward(db.Context.Posts, k => k.By(p => p.Score).Then(p => p.Id), 5);
+        Action declare = () => keys.By(post => post.Score);
 
-        ids.Should().Equal(Enumerable.Range(1, 12));
+        declare.Should().Throw<NotSupportedException>()
+            .WithMessage("The cursor key 'Score' is nullable; cursor keys must be non-null.");
+    }
+
+    [Fact]
+    public void Then_rejects_a_nullable_reference_key_when_declared()
+    {
+        var keys = new CursorKeys<Post>();
+        keys.By(post => post.Id);
+
+        Action declare = () => keys.Then(post => post.NullableTitle);
+
+        declare.Should().Throw<NotSupportedException>()
+            .WithMessage("The cursor key 'NullableTitle' is nullable; cursor keys must be non-null.");
     }
 
     [Fact]
