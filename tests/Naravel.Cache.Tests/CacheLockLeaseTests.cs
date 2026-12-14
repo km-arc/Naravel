@@ -1308,9 +1308,18 @@ public sealed class CacheLockLeaseTests
             time.Advance(TimeSpan.FromSeconds(1));
             await time.FireDueTimersAsync();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
+
+            var loopOutcome = await Task.WhenAny(
+                lease.RenewalCompletion,
+                Task.Delay(TimeSpan.FromMilliseconds(500)));
+            loopOutcome.Should().BeSameAs(
+                lease.RenewalCompletion,
+                "a synchronous provider exception must mark the lease lost and stop the renewal loop immediately");
+            await lease.RenewalCompletion;
 
             lease.IsLost.Should().BeTrue();
+            cacheLock.RenewalCount.Should().Be(1,
+                "the provider must not be called again after a synchronous renewal exception");
             lease.CreateLostException(null).InnerException.Should().BeSameAs(renewalFailure);
             Action accessDisposedRenewalHandle = () => _ = cacheLock.RenewalToken.WaitHandle;
             accessDisposedRenewalHandle.Should().Throw<ObjectDisposedException>(
