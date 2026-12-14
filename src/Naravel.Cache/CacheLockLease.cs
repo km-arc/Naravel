@@ -258,6 +258,7 @@ public sealed class CacheLockLease : IAsyncDisposable
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested)
                 {
+                    return;
                 }
 
                 return;
