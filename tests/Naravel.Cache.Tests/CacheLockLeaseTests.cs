@@ -16,7 +16,9 @@ public sealed class CacheLockLeaseTests
         private TimestampBlock? _timestampBlock;
         private int _timestampReads;
 
-        public int TimestampReadLimit { get; set; } = int.MaxValue;
+        public int TimestampReadLimit { get; set; } = 64;
+
+        public bool TimestampReadBudgetExceeded => Volatile.Read(ref _timestampReads) > TimestampReadLimit;
 
         private sealed class TimestampBlock
         {
@@ -298,7 +300,7 @@ public sealed class CacheLockLeaseTests
     [Fact]
     public async Task Memory_lease_renews_past_its_original_ttl()
     {
-        var time = new FakeTimeProvider();
+        var time = new ControlledTimeProvider();
         var cacheLock = new RenewalCountingLock(new MemoryLock("renew-" + Guid.NewGuid().ToString("N"), time), time);
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
         CacheLockLease? released = null;
@@ -308,10 +310,13 @@ public sealed class CacheLockLeaseTests
             for (var renewal = 1; renewal <= 5; renewal++)
             {
                 time.Advance(TimeSpan.FromSeconds(1));
+                time.FireDueTimers();
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
                 await cacheLock.WaitForRenewalAsync(renewal, timeout.Token);
                 cacheLock.RenewalAttempts.Should().Be(renewal,
                     "exactly one renewal attempt should occur for each elapsed one-third-TTL interval");
+                time.TimestampReadBudgetExceeded.Should().BeFalse(
+                    "renewal scheduling must wait for the next interval rather than spin on the clock");
             }
 
             lease.IsLost.Should().BeFalse();
@@ -503,6 +508,7 @@ public sealed class CacheLockLeaseTests
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var registration = lease.CancellationToken.Register(lost.SetResult);
+        var stopToken = lease.StopToken;
 
         try
         {
@@ -516,6 +522,8 @@ public sealed class CacheLockLeaseTests
             lease.IsLost.Should().BeTrue();
             cacheLock.RenewalToken.IsCancellationRequested.Should().BeTrue();
             await lease.RenewalCompletion.WaitAsync(TimeSpan.FromSeconds(5));
+            time.TimestampReadBudgetExceeded.Should().BeFalse(
+                "deadline loss must be reached through the deadline timer rather than a polling loop");
         }
         finally
         {
@@ -526,6 +534,9 @@ public sealed class CacheLockLeaseTests
             cacheLock.ReleaseCount.Should().Be(1,
                 "disposing a lease after deadline loss must still perform exactly one owner-checked release");
             await WaitUntilAsync(() => IsCancellationSourceDisposed(cacheLock.RenewalToken));
+            Action accessDisposedStopHandle = () => _ = stopToken.WaitHandle;
+            accessDisposedStopHandle.Should().Throw<ObjectDisposedException>(
+                "disposing the lease must release its private stop cancellation source");
         }
     }
 
@@ -750,6 +761,8 @@ public sealed class CacheLockLeaseTests
                 "creating a lease must yield until its first renewal interval rather than renewing immediately");
             lease.IsLost.Should().BeFalse(
                 "the renewal scheduler must wait instead of spinning through timestamp reads");
+            time.TimestampReadBudgetExceeded.Should().BeFalse(
+                "the scheduler must not burn its timestamp budget before the initial interval");
         }
         finally
         {
@@ -819,6 +832,8 @@ public sealed class CacheLockLeaseTests
             time.FireDueTimers();
             await secondRenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             cacheLock.RenewalCount.Should().Be(2);
+            time.TimestampReadBudgetExceeded.Should().BeFalse(
+                "the scheduler must wait between provider calls rather than poll the clock");
         }
         finally
         {
@@ -1062,6 +1077,8 @@ public sealed class CacheLockLeaseTests
             outcome.Should().BeSameAs(nextDelayCreated.Task);
             lease.IsLost.Should().BeFalse("the confirmed lease still has 24 hours remaining");
             cacheLock.RenewalToken.IsCancellationRequested.Should().BeFalse();
+            time.TimestampReadBudgetExceeded.Should().BeFalse(
+                "long-deadline chunking must yield instead of polling the clock");
         }
         finally
         {
