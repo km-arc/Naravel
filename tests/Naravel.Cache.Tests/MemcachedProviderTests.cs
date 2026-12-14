@@ -110,11 +110,14 @@ public sealed class MemcachedProviderTests
     }
 
     [Fact]
-    public void Null_and_unbounded_expirations_remain_unexpired()
+    public void Null_zero_and_negative_relative_expirations_have_expected_protocol_values()
     {
         var calculator = new MemcachedExpirationCalculator(TimeProvider.System);
 
         calculator.GetExpiration("null", (TimeSpan?)null).Should().Be(0);
+        calculator.GetExpiration("zero", TimeSpan.Zero).Should().Be(0);
+        calculator.GetExpiration("negative", TimeSpan.FromTicks(-1))
+            .Should().Be(30u * 24u * 60u * 60u + 1u);
         calculator.GetExpiration("max", TimeSpan.MaxValue).Should().Be(0);
         calculator.GetExpiration(new[] { "date-max" }, DateTimeOffset.MaxValue)["date-max"].Should().Be(0);
     }
