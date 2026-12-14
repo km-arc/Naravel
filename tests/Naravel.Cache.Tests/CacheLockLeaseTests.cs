@@ -73,6 +73,23 @@ public sealed class CacheLockLeaseTests
             foreach (var timer in due) timer.Fire(now);
         }
 
+        public async Task FireDueTimersAsync()
+        {
+            // Run timer callbacks away from the test thread. A no-delay scheduler mutant
+            // must hit the timestamp budget and fail, not synchronously hang the test runner.
+            var firing = Task.Run(FireDueTimers);
+            var outcome = await Task.WhenAny(firing, _timestampBudgetExceeded.Task)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            if (outcome == _timestampBudgetExceeded.Task)
+            {
+                await firing.WaitAsync(TimeSpan.FromSeconds(1));
+                throw new InvalidOperationException(
+                    "A renewal timer callback exhausted the controlled clock budget.");
+            }
+
+            await firing.ConfigureAwait(false);
+        }
+
         public void ObserveNextTimerCreation(TaskCompletionSource signal)
         {
             if (Interlocked.CompareExchange(ref _nextTimerCreated, signal, null) is not null)
@@ -325,7 +342,7 @@ public sealed class CacheLockLeaseTests
             for (var renewal = 1; renewal <= 5; renewal++)
             {
                 time.Advance(TimeSpan.FromSeconds(1));
-                time.FireDueTimers();
+                await time.FireDueTimersAsync();
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
                 var renewalObserved = cacheLock.WaitForRenewalAsync(renewal, timeout.Token);
                 var outcome = await Task.WhenAny(renewalObserved, time.TimestampBudgetExceeded)
@@ -453,7 +470,7 @@ public sealed class CacheLockLeaseTests
         {
             await entered.WaitAsync(TimeSpan.FromSeconds(5));
             time.Advance(TimeSpan.FromSeconds(1));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
 
@@ -498,7 +515,7 @@ public sealed class CacheLockLeaseTests
             });
         var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
         time.Advance(TimeSpan.FromSeconds(1));
-        time.FireDueTimers();
+        await time.FireDueTimersAsync();
         await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         var renewalToken = cacheLock.RenewalToken;
@@ -515,7 +532,7 @@ public sealed class CacheLockLeaseTests
             lease.IsLost.Should().BeFalse("a provider failure observed after disposal must not turn a disposed lease into a lost lease");
 
             time.Advance(TimeSpan.FromSeconds(10));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             lease.IsLost.Should().BeFalse("a disposed lease remains terminal after its original deadline passes");
             lease.CancellationToken.IsCancellationRequested.Should().BeFalse(
                 "disposal is not a lease-loss notification");
@@ -542,10 +559,10 @@ public sealed class CacheLockLeaseTests
         try
         {
             time.Advance(TimeSpan.FromSeconds(1));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             time.Advance(TimeSpan.FromSeconds(2));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await lost.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
             lease.IsLost.Should().BeTrue();
@@ -584,7 +601,7 @@ public sealed class CacheLockLeaseTests
         try
         {
             time.Advance(TimeSpan.FromSeconds(1));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await deadlineTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -620,7 +637,7 @@ public sealed class CacheLockLeaseTests
         try
         {
             time.Advance(TimeSpan.FromSeconds(1));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await disposal!.WaitAsync(TimeSpan.FromSeconds(5));
             await lease.RenewalCompletion.WaitAsync(TimeSpan.FromSeconds(5));
@@ -662,7 +679,7 @@ public sealed class CacheLockLeaseTests
         try
         {
             time.Advance(TimeSpan.FromSeconds(1));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await deadlineTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -707,7 +724,7 @@ public sealed class CacheLockLeaseTests
         try
         {
             time.Advance(TimeSpan.FromSeconds(1));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await deadlineTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
@@ -754,7 +771,7 @@ public sealed class CacheLockLeaseTests
             (await cacheLock.ReleaseAsync("job", lease.OwnerToken)).Should().BeTrue();
             replacement = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "new-owner"))!;
             time.Advance(TimeSpan.FromSeconds(1));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
 
             lease.IsLost.Should().BeTrue();
@@ -787,7 +804,7 @@ public sealed class CacheLockLeaseTests
 
         await callbackStarted.Task;
         time.Advance(TimeSpan.FromSeconds(1));
-        time.FireDueTimers();
+        await time.FireDueTimersAsync();
         await cacheLock.RenewalStarted.Task;
 
         Func<Task> act = async () => await operation;
@@ -813,7 +830,7 @@ public sealed class CacheLockLeaseTests
 
         await callbackStarted.Task;
         time.Advance(TimeSpan.FromSeconds(1));
-        time.FireDueTimers();
+        await time.FireDueTimersAsync();
         await cacheLock.RenewalStarted.Task;
 
         Func<Task> act = async () => await operation;
@@ -856,7 +873,7 @@ public sealed class CacheLockLeaseTests
         try
         {
             time.Advance(TimeSpan.FromSeconds(3));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             var outcome = await Task.WhenAny(lost.Task, cacheLock.RenewalStarted.Task).WaitAsync(TimeSpan.FromSeconds(5));
 
             outcome.Should().BeSameAs(lost.Task);
@@ -941,7 +958,7 @@ public sealed class CacheLockLeaseTests
             time.ObserveNextTimerCreation(deadlineTimerCreated);
 
             time.Advance(TimeSpan.FromSeconds(1));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await firstRenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await deadlineTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -957,7 +974,7 @@ public sealed class CacheLockLeaseTests
                 "a three-second lease renews after one second, not one tick or immediately");
 
             time.Advance(TimeSpan.FromSeconds(1));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await secondRenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             cacheLock.RenewalCount.Should().Be(2);
             time.TimestampReadBudgetExceeded.Should().BeFalse(
@@ -1021,7 +1038,7 @@ public sealed class CacheLockLeaseTests
         try
         {
             time.Advance(TimeSpan.FromSeconds(1));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
 
@@ -1056,7 +1073,7 @@ public sealed class CacheLockLeaseTests
         try
         {
             time.Advance(TimeSpan.FromSeconds(1));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await lost.Task.WaitAsync(TimeSpan.FromSeconds(2));
             time.Advance(TimeSpan.FromSeconds(10));
@@ -1088,7 +1105,7 @@ public sealed class CacheLockLeaseTests
         try
         {
             time.Advance(TimeSpan.FromSeconds(1));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             var disposing = lease.DisposeAsync().AsTask();
             cacheLock.RenewalToken.IsCancellationRequested.Should().BeTrue();
@@ -1127,7 +1144,7 @@ public sealed class CacheLockLeaseTests
         try
         {
             time.Advance(TimeSpan.FromSeconds(1));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await WaitUntilAsync(() => lease.IsLost);
 
@@ -1170,7 +1187,7 @@ public sealed class CacheLockLeaseTests
         try
         {
             time.Advance(TimeSpan.FromSeconds(1));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await deadlineTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
             time.Advance(TimeSpan.FromSeconds(2));
@@ -1206,7 +1223,7 @@ public sealed class CacheLockLeaseTests
         try
         {
             time.Advance(TimeSpan.FromHours(24));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await deadlineTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -1215,7 +1232,7 @@ public sealed class CacheLockLeaseTests
             time.ObserveNextTimerCreation(nextDelayCreated);
             using var lostRegistration = lease.CancellationToken.Register(() => lost.TrySetResult());
             time.Advance(TimeSpan.FromHours(24));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             var outcome = await Task.WhenAny(nextDelayCreated.Task, lost.Task).WaitAsync(TimeSpan.FromSeconds(5));
 
             outcome.Should().BeSameAs(nextDelayCreated.Task);
@@ -1255,11 +1272,11 @@ public sealed class CacheLockLeaseTests
             await firstTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
             time.Advance(TimeSpan.FromMilliseconds(999));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             renewalCalls.Should().Be(0, "renewal must not start before one third of the TTL");
 
             time.Advance(TimeSpan.FromMilliseconds(1));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             renewalCalls.Should().Be(1, "the renewal-start hook records the attempt before the start signal is published");
         }
@@ -1280,7 +1297,7 @@ public sealed class CacheLockLeaseTests
         try
         {
             time.Advance(TimeSpan.FromSeconds(1));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
 
@@ -1323,7 +1340,7 @@ public sealed class CacheLockLeaseTests
         try
         {
             time.Advance(TimeSpan.FromSeconds(1));
-            time.FireDueTimers();
+            await time.FireDueTimersAsync();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await deadlineTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
