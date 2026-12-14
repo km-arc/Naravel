@@ -54,6 +54,8 @@ app.MapGet("/feed", async (AppDb db, string? cursor, CancellationToken ct) =>
 
 The keys together must be unique, so end with the primary key: if two rows share every key, one of them can be skipped or repeated, and the helper cannot check that. A cursor is a position, not a secret and not a permission. It is not signed, so a client can edit it, and one that cannot be read throws `InvalidCursorException`.
 
+Cursor key CLR types and member paths must be non-nullable; nullable `By`/`Then` keys throw `NotSupportedException` when declared. EF optionality configured on a CLR-nonnullable member cannot be inspected at declaration time, so a null page-boundary value still throws `InvalidOperationException`. See the [cursor key rules](https://github.com/km-arc/Naravel/blob/main/docs/en/pagination.md#cursor-paging).
+
 ## Related packages
 
 | Package | Adds |

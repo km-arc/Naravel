@@ -89,6 +89,7 @@ public static class PaginationQueryableExtensions
     /// <param name="cursor">The cursor from the previous result, or <see langword="null"/> for the first page.</param>
     /// <param name="cancellationToken">Cancels the statement.</param>
     /// <exception cref="InvalidCursorException">The cursor cannot be read; map it to HTTP 400.</exception>
+    /// <exception cref="NotSupportedException">A declared key has a nullable CLR type or member path, or its type cannot be compared by the database.</exception>
     /// <exception cref="InvalidOperationException">A key value of an item on the page boundary is <see langword="null"/>.</exception>
     public static Task<CursorPaginated<T>> CursorPaginateAsync<T>(this IQueryable<T> query, Func<CursorKeys<T>, CursorKeys<T>> keys, int perPage, string? cursor, CancellationToken cancellationToken = default) =>
         CursorPaginateAsync(query, keys, perPage, cursor, null, cancellationToken);
@@ -101,6 +102,8 @@ public static class PaginationQueryableExtensions
     /// <param name="cursor">The cursor from the previous result, or <see langword="null"/> for the first page.</param>
     /// <param name="options">The limits, or <see langword="null"/> for <see cref="PaginationOptions.Default"/>.</param>
     /// <param name="cancellationToken">Cancels the statement.</param>
+    /// <exception cref="NotSupportedException">A declared key has a nullable CLR type or member path, or its type cannot be compared by the database.</exception>
+    /// <exception cref="InvalidOperationException">A key value of an item on the page boundary is <see langword="null"/>.</exception>
     public static Task<CursorPaginated<T>> CursorPaginateAsync<T>(this IQueryable<T> query, Func<CursorKeys<T>, CursorKeys<T>> keys, int perPage, string? cursor, PaginationOptions? options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(query);
