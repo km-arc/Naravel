@@ -737,7 +737,7 @@ public sealed class CacheLockLeaseTests
 
         await callbackStarted.Task;
         time.Advance(TimeSpan.FromSeconds(1));
-            time.FireDueTimers();
+        time.FireDueTimers();
         await cacheLock.RenewalStarted.Task;
 
         Func<Task> act = async () => await operation;
