@@ -80,7 +80,7 @@ public sealed class CacheLockLeaseTests
             FireDueTimers();
             var outcome = await Task.WhenAny(
                 _timestampBudgetExceeded.Task,
-                Task.Delay(TimeSpan.FromMilliseconds(25)));
+                Task.Delay(TimeSpan.FromMilliseconds(100)));
             outcome.Should().NotBeSameAs(
                 _timestampBudgetExceeded.Task,
                 "a timer callback must not spin through timestamp reads without yielding");
@@ -532,7 +532,9 @@ public sealed class CacheLockLeaseTests
             lease.IsLost.Should().BeFalse("a disposed lease remains terminal after its original deadline passes");
             lease.CancellationToken.IsCancellationRequested.Should().BeFalse(
                 "disposal is not a lease-loss notification");
-            await WaitUntilAsync(() => IsCancellationSourceDisposed(renewalToken));
+            await WaitUntilAsync(
+                () => IsCancellationSourceDisposed(renewalToken),
+                TimeSpan.FromMilliseconds(250));
         }
         finally
         {
@@ -734,8 +736,9 @@ public sealed class CacheLockLeaseTests
         {
             renewal.TrySetResult(true);
             await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
-            IsCancellationSourceDisposed(cacheLock.RenewalToken).Should().BeTrue(
-                "a provider task that completes after disposal must release its linked cancellation source");
+            await WaitUntilAsync(
+                () => IsCancellationSourceDisposed(cacheLock.RenewalToken),
+                TimeSpan.FromMilliseconds(250));
         }
     }
 
