@@ -13,6 +13,7 @@ public sealed class CacheLockLeaseTests
         private readonly object _gate = new();
         private readonly List<ControlledTimer> _timers = [];
         private TaskCompletionSource? _nextTimerCreated;
+        private Action? _nextTimerDisposed;
         private TimestampBlock? _timestampBlock;
         private int _timestampReads;
         private readonly TaskCompletionSource _timestampBudgetExceeded =
@@ -86,6 +87,12 @@ public sealed class CacheLockLeaseTests
             return (block.Entered.Task, () => block.Release.TrySetResult());
         }
 
+        public void ObserveNextTimerDisposal(Action callback)
+        {
+            if (Interlocked.CompareExchange(ref _nextTimerDisposed, callback, null) is not null)
+                throw new InvalidOperationException("A timer disposal is already being observed.");
+        }
+
         public override ITimer CreateTimer(
             TimerCallback callback,
             object? state,
@@ -143,6 +150,7 @@ public sealed class CacheLockLeaseTests
             public void Dispose()
             {
                 lock (owner._gate) _due = null;
+                Interlocked.Exchange(ref owner._nextTimerDisposed, null)?.Invoke();
             }
 
             public ValueTask DisposeAsync()
@@ -636,6 +644,53 @@ public sealed class CacheLockLeaseTests
         }
         finally
         {
+            if (disposal is not null)
+                await disposal.WaitAsync(TimeSpan.FromSeconds(5));
+            else
+                await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
+    public async Task Disposal_racing_with_a_completed_renewal_observes_and_releases_the_linked_source()
+    {
+        var time = new ControlledTimeProvider();
+        var renewalResult = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deadlineTimerCreated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cacheLock = new ScriptedLock(
+            time,
+            _ => renewalResult.Task,
+            () => time.ObserveNextTimerCreation(deadlineTimerCreated));
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+        var stopToken = lease.StopToken;
+        Task? disposal = null;
+
+        try
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            time.FireDueTimers();
+            await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await deadlineTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var renewalToken = cacheLock.RenewalToken;
+            time.ObserveNextTimerDisposal(() => disposal = lease.DisposeAsync().AsTask());
+            renewalResult.TrySetResult(true);
+
+            await WaitUntilAsync(() => disposal is not null);
+            await disposal!.WaitAsync(TimeSpan.FromSeconds(5));
+            await lease.RenewalCompletion.WaitAsync(TimeSpan.FromSeconds(5));
+            await WaitUntilAsync(() => IsCancellationSourceDisposed(renewalToken));
+
+            lease.IsLost.Should().BeFalse("disposal racing with a successful provider result is not lease loss");
+            lease.CancellationToken.IsCancellationRequested.Should().BeFalse();
+            cacheLock.ReleaseCount.Should().Be(1);
+            Action accessDisposedStopHandle = () => _ = stopToken.WaitHandle;
+            accessDisposedStopHandle.Should().Throw<ObjectDisposedException>();
+            time.TimestampReadBudgetExceeded.Should().BeFalse();
+        }
+        finally
+        {
+            renewalResult.TrySetResult(true);
             if (disposal is not null)
                 await disposal.WaitAsync(TimeSpan.FromSeconds(5));
             else
