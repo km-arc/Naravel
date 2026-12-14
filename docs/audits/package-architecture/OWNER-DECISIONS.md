@@ -4,7 +4,7 @@ Date: 2026-12-09
 Branch: `docs/package-audit-reconciliation`
 Baseline: `main` at `eeae0c074e7f1638fb7be8d7e60b14b4216e6275` (CI run [#48256044063](https://github.com/km-arc/Naravel/actions/runs/48256044063) passed)
 
-This register separates **architectural recommendations** from **owner-approved decisions**. Nothing is approved by implication. The statuses below are reconciled against current main: AV-001, AV-004, AV-005, AV-007, AV-009, AV-013 and AV-017 are verified closed; AV-002, AV-010, AV-014 through AV-016 and AV-018 through AV-019 remain open. AV-003, AV-008 and AV-012 retain implementation or partial-verification notes in [ARCHITECTURE-VETOES.md](ARCHITECTURE-VETOES.md); AV-006 was superseded by D-84.
+This register separates **architectural recommendations** from **owner-approved decisions**. Nothing is approved by implication. The statuses below are reconciled against current main: AV-001, AV-004, AV-005, AV-007, AV-009, AV-013 and AV-017 are verified closed; AV-002, AV-010, AV-014 through AV-016 and AV-018 through AV-019 remain open. AV-003 and AV-012 retain implementation or partial-verification notes in [ARCHITECTURE-VETOES.md](ARCHITECTURE-VETOES.md); AV-008 / MCD-010 is closed for positive `SetAsync` TTLs under the owner's 20-run gate; AV-006 was superseded by D-84.
 
 ## AD-001 — Explicit zero TTL for `ICacheStore.SetAsync`
 
@@ -304,6 +304,10 @@ The original decision defined non-negative counters, decrement flooring at zero,
 
 **AV-008 scope clarification (owner-confirmed):** the sub-second expiry correction applies only to Memcached `ICacheStore.SetAsync`. Counter methods remain unsupported under MCD-003; do not add or document a Memcached counter window as part of AV-008. The Memcached-specific safety margin does not change the shared cache TTL contract.
 
+## AV-008 / MCD-010 — Memcached positive TTL closure
+
+AV-008 / MCD-010: closed on the owner's 20-run gate (runs 49247942116, 49248196078, 49248384927, 49248545437, 49248713381, 49248896588, 49249039835, 49249215496, 49249379464, 49249539533, 49249717344, 49249905745, 49250086173, 49250244270, 49250424919, 49250614937, 49250997575, 49251192862, 49251368958, 49251541072; both real-server expiry tests, 0 failures and 0 inconclusive attempts). The cause of the single earlier failure in run #49236237558 was not established; the tests now report the encoded expiry, elapsed time and server time, and the veto reopens if a failure recurs. Memcached TTL granularity is documented.
+
 ## MCD-008 — Independent Memcached topologies (owner decision, 2026-12-02)
 
 Allow one Memcached client per normalized topology, keyed by the sorted normalized server list plus authentication/protocol options. Equivalent topologies share; different ones remain isolated. Use ref-counted ownership, exactly-once disposal and hot-reload-safe retirement. Remove the single-cluster restriction. Implemented by PR #361; topology sharing/isolation coverage is green in current main CI [run](https://github.com/km-arc/Naravel/actions/runs/48256044063).
@@ -322,4 +326,4 @@ Provide one Meter and one ActivitySource for `ICacheStore` and `ICacheLock` oper
 
 ## PGE-001 — Nullable EF Core cursor keys
 
-Reject nullable CLR cursor key types and member paths at `By`/`Then` declaration with a property-specific `NotSupportedException`; do not implement portable null ordering or add an option. The adapter has no EF model metadata at declaration time, so optionality configured on a CLR-nonnullable property is not detectable there; retain the runtime null-boundary guard and document this limitation. PR #391's implementation commit passed CI run [#49235367480](https://github.com/km-arc/Naravel/actions/runs/49235367480) and CodeQL run [#49235363713](https://github.com/km-arc/Naravel/actions/runs/49235363713). A later run [#49236237558](https://github.com/km-arc/Naravel/actions/runs/49236237558) failed on the unrelated Memcached AV-008 real-server expiry test; PGE-001 remains OPEN pending owner merge. <!-- check:allow-count -->
+Reject nullable CLR cursor key types and member paths at `By`/`Then` declaration with a property-specific `NotSupportedException`; do not implement portable null ordering or add an option. The adapter has no EF model metadata at declaration time, so optionality configured on a CLR-nonnullable property is not detectable there; retain the runtime null-boundary guard and document this limitation. PR #391's implementation commit passed CI run [#49235367480](https://github.com/km-arc/Naravel/actions/runs/49235367480) and CodeQL run [#49235363713](https://github.com/km-arc/Naravel/actions/runs/49235363713). A later run [#49236237558](https://github.com/km-arc/Naravel/actions/runs/49236237558) failed once in the separate AV-008 Memcached expiry test before that test was corrected; its cause was not established. PGE-001 remains OPEN pending owner merge. <!-- check:allow-count -->
