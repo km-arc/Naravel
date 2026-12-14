@@ -333,13 +333,7 @@ public sealed class CacheLockLeaseTests
                 if (outcome != renewalObserved)
                 {
                     timeout.Cancel();
-                    try
-                    {
-                        await renewalObserved;
-                    }
-                    catch (OperationCanceledException)
-                    {
-                    }
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => renewalObserved);
                 }
 
                 outcome.Should().BeSameAs(
