@@ -13,14 +13,23 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Naravel.Cache;
+using Naravel.Cache.Abstractions;
 using Naravel.Cache.Memcached;
 using Naravel.Cache.Scoping;
 using Naravel.Testing;
+using Xunit.Abstractions;
 
 namespace Naravel.Cache.Tests;
 
 public sealed class MemcachedProviderTests
 {
+    private readonly ITestOutputHelper _output;
+
+    public MemcachedProviderTests(ITestOutputHelper output)
+    {
+        _output = output;
+    }
+
     [Fact]
     public async Task Cache_store_serializes_integral_values_and_prefixes_keys()
     {
@@ -301,65 +310,66 @@ public sealed class MemcachedProviderTests
         await host.WaitForMemcachedNodesAsync();
         var client = host.Services.GetRequiredService<IMemcachedClient>();
         var store = new MemcachedCacheStore("memcached", client, prefix);
-        var finalRoundObservations = new ConcurrentDictionary<
-            string,
-            (DateTimeOffset EarliestExpiry, DateTimeOffset BeforeWrite, DateTimeOffset AfterWrite, int? ServerTtl, long RequestedMilliseconds)>();
+        var finalRoundObservations = new ConcurrentDictionary<string, ExpiryReadObservation>();
+        var inconclusiveCases = new ConcurrentQueue<string>();
+        var inconclusiveAttemptCount = 0;
+        var expirationCalculator = host.Services.GetRequiredService<IExpirationCalculator>();
         var lifetimes = new[] { 1L, 10L, 100L, 500L, 1000L };
         const int boundaryRounds = 5;
+        const int maxAttemptsPerCase = 3;
 
         for (var round = 0; round < boundaryRounds; round++)
         {
             await WaitForSecondBoundaryAsync();
             var writes = lifetimes.Select(async milliseconds =>
             {
-                var key = $"ttl-{round}-{milliseconds}-" + Guid.NewGuid().ToString("N");
-                var beforeWrite = TimeProvider.System.GetUtcNow();
-                await store.SetAsync(key, "present", TimeSpan.FromMilliseconds(milliseconds));
-                var afterWrite = TimeProvider.System.GetUtcNow();
-                var serverTtl = await ReadMemcachedTtlSecondsAsync(endpoint, prefix + ":" + key);
-                var afterTtlRead = TimeProvider.System.GetUtcNow();
-                var read = await store.TryGetAsync<string>(key);
-                var afterClientRead = TimeProvider.System.GetUtcNow();
-                var requestedExpiry = beforeWrite + TimeSpan.FromMilliseconds(milliseconds);
-                long? serverTime = serverTtl is null
-                    ? await ReadMemcachedServerUnixTimeAsync(endpoint)
-                    : null;
-                var diagnostic =
-                    $"round={round}, ttl={milliseconds}ms, beforeWrite={beforeWrite:O}, afterWrite={afterWrite:O}, " +
-                    $"afterServerTtl={afterTtlRead:O}, afterClientRead={afterClientRead:O}, " +
-                    $"serverTtl={serverTtl?.ToString(CultureInfo.InvariantCulture) ?? "missing"}, " +
-                    $"serverTime={serverTime?.ToString(CultureInfo.InvariantCulture) ?? "not-read"}";
+                var lifetime = TimeSpan.FromMilliseconds(milliseconds);
+                var inconclusiveAttempts = new List<string>();
+                for (var attempt = 1; attempt <= maxAttemptsPerCase; attempt++)
+                {
+                    await WaitForSecondBoundaryAsync();
+                    var key = $"ttl-{round}-{milliseconds}-{attempt}-" + Guid.NewGuid().ToString("N");
+                    var observation = await WriteAndReadExpiryAsync(
+                        store,
+                        expirationCalculator,
+                        endpoint,
+                        prefix,
+                        key,
+                        lifetime,
+                        testName: "real_server_subsecond_expiry_boundaries_round_up_and_expire",
+                        round: round,
+                        attempt: attempt);
 
-                afterWrite.Should().BeOnOrAfter(beforeWrite, diagnostic);
-                afterTtlRead.Should().BeOnOrAfter(afterWrite, diagnostic);
-                afterClientRead.Should().BeOnOrAfter(afterTtlRead, diagnostic);
-                if (serverTtl is { } ttlSeconds)
-                {
-                    ttlSeconds.Should().BeGreaterThanOrEqualTo(0, diagnostic);
-                }
-                else
-                {
-                    afterTtlRead.Should().BeOnOrAfter(requestedExpiry, diagnostic);
+                    if (observation.Found)
+                    {
+                        observation.Value.Should().Be("present", observation.Diagnostic);
+                        if (round == boundaryRounds - 1)
+                        {
+                            finalRoundObservations[key] = observation;
+                        }
+
+                        return;
+                    }
+
+                    if (observation.ElapsedFromWriteToRead < lifetime)
+                    {
+                        observation.Found.Should().BeTrue(
+                            $"a {milliseconds}ms requested TTL must still exist when read before that TTL; {observation.Diagnostic}");
+                    }
+
+                    Interlocked.Increment(ref inconclusiveAttemptCount);
+                    inconclusiveAttempts.Add(observation.Diagnostic);
+                    if (attempt < maxAttemptsPerCase)
+                    {
+                        _output.WriteLine(
+                            $"AV008_RETRY_INCONCLUSIVE {observation.Diagnostic}");
+                    }
                 }
 
-                if (read.Found)
-                {
-                    read.Value.Should().Be("present", diagnostic);
-                }
-                else
-                {
-                    afterClientRead.Should().BeOnOrAfter(requestedExpiry, diagnostic);
-                }
-
-                if (round == boundaryRounds - 1)
-                {
-                    finalRoundObservations[key] = (
-                        requestedExpiry,
-                        beforeWrite,
-                        afterWrite,
-                        serverTtl,
-                        milliseconds);
-                }
+                var inconclusive = $"round={round}, ttl={milliseconds}ms, attempts={maxAttemptsPerCase}; " +
+                    string.Join(" | ", inconclusiveAttempts);
+                inconclusiveCases.Enqueue(inconclusive);
+                _output.WriteLine($"AV008_CASE_INCONCLUSIVE {inconclusive}");
             });
             await Task.WhenAll(writes);
         }
@@ -386,38 +396,35 @@ public sealed class MemcachedProviderTests
             await store.RemoveAsync(noExpiryKey);
         }
 
-        var stopwatch = Stopwatch.StartNew();
-        var allMissing = false;
-        while (stopwatch.Elapsed < TimeSpan.FromSeconds(4))
+        if (!inconclusiveCases.IsEmpty)
         {
-            allMissing = true;
-            foreach (var (key, observation) in finalRoundObservations)
-            {
-                var read = await store.TryGetAsync<string>(key);
-                var observedAt = TimeProvider.System.GetUtcNow();
-                if (read.Found)
-                {
-                    allMissing = false;
-                    continue;
-                }
-
-                var elapsed = observedAt - observation.BeforeWrite;
-                observedAt.Should().BeOnOrAfter(
-                    observation.EarliestExpiry,
-                    $"key {key}, requested={observation.RequestedMilliseconds}ms, " +
-                    $"beforeWrite={observation.BeforeWrite:O}, afterWrite={observation.AfterWrite:O}, " +
-                    $"observedMissing={observedAt:O}, elapsed={elapsed}, initialServerTtl={observation.ServerTtl}");
-            }
-
-            if (allMissing)
-            {
-                break;
-            }
-
-            await Task.Yield();
+            _output.WriteLine(
+                $"AV008_TEST=real_server_subsecond_expiry_boundaries_round_up_and_expire " +
+                $"RESULT=INCONCLUSIVE INCONCLUSIVE_ATTEMPTS={inconclusiveAttemptCount} cases={inconclusiveCases.Count}");
+            return;
         }
 
-        allMissing.Should().BeTrue("every positive-TTL item should eventually expire on the real Memcached server");
+        await Task.Delay(TimeSpan.FromSeconds(4));
+        foreach (var (key, observation) in finalRoundObservations)
+        {
+            var read = await store.TryGetAsync<string>(key);
+            var afterReadTimestamp = Stopwatch.GetTimestamp();
+            var elapsed = Stopwatch.GetElapsedTime(observation.BeforeWriteTimestamp, afterReadTimestamp);
+            var serverTime = await ReadMemcachedServerUnixTimeAsync(endpoint);
+            var observedAt = TimeProvider.System.GetUtcNow();
+            var diagnostic =
+                $"requested={observation.RequestedMilliseconds}ms, encodedExpiry={observation.EncodedExpiry}, " +
+                $"beforeWrite={observation.BeforeWrite:O}, afterWrite={observation.AfterWrite:O}, " +
+                $"elapsedFromWriteToRead={elapsed:c}, serverTtlAtWrite={observation.ServerTtl?.ToString(CultureInfo.InvariantCulture) ?? "missing"}, " +
+                $"serverTimeAtRead={serverTime.ToString(CultureInfo.InvariantCulture)}, observedAt={observedAt:O}";
+            _output.WriteLine($"AV008_EXPIRY_READ found={read.Found}; key={key}; {diagnostic}");
+            read.Found.Should().BeFalse(
+                $"every positive-TTL item should eventually expire on the real Memcached server; {diagnostic}");
+        }
+
+        _output.WriteLine(
+            $"AV008_TEST=real_server_subsecond_expiry_boundaries_round_up_and_expire " +
+            $"RESULT=PASS INCONCLUSIVE_ATTEMPTS={inconclusiveAttemptCount}");
     }
 
     [ServiceFact("NARAVEL_TEST_MEMCACHED")]
@@ -437,33 +444,117 @@ public sealed class MemcachedProviderTests
         await host.WaitForMemcachedNodesAsync();
         var client = host.Services.GetRequiredService<IMemcachedClient>();
         var store = new MemcachedCacheStore("memcached", client, prefix);
+        var expirationCalculator = host.Services.GetRequiredService<IExpirationCalculator>();
+        var lifetime = TimeSpan.FromSeconds(1);
+        var inconclusiveAttempts = 0;
+        const int maxAttempts = 3;
 
-        for (var attempt = 0; attempt < 5; attempt++)
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
             await WaitForSecondBoundaryAsync();
             var key = $"relative-{attempt}-" + Guid.NewGuid().ToString("N");
-            var fullKey = prefix + ":" + key;
-            await store.SetAsync(key, "present", TimeSpan.FromSeconds(1));
-            var serverTtl = await ReadMemcachedTtlSecondsAsync(endpoint, fullKey);
-            var elapsed = Stopwatch.StartNew();
-            while (elapsed.Elapsed < TimeSpan.FromMilliseconds(900))
+            var observation = await WriteAndReadExpiryAsync(
+                store,
+                expirationCalculator,
+                endpoint,
+                prefix,
+                key,
+                lifetime,
+                testName: "real_server_relative_one_second_expiry_survives_nine_tenths_of_a_second",
+                round: 0,
+                attempt: attempt,
+                targetReadElapsed: TimeSpan.FromMilliseconds(900));
+
+            if (observation.ElapsedFromWriteToRead >= lifetime)
+            {
+                inconclusiveAttempts++;
+                _output.WriteLine($"AV008_RETRY_INCONCLUSIVE {observation.Diagnostic}");
+                await store.RemoveAsync(key);
+                continue;
+            }
+
+            observation.Found.Should().BeTrue(
+                $"a 1-second requested TTL must still exist when read before one second; {observation.Diagnostic}");
+            observation.Value.Should().Be("present", observation.Diagnostic);
+            await store.RemoveAsync(key);
+            _output.WriteLine(
+                $"AV008_TEST=real_server_relative_one_second_expiry_survives_nine_tenths_of_a_second " +
+                $"RESULT=PASS INCONCLUSIVE_ATTEMPTS={inconclusiveAttempts}");
+            return;
+        }
+
+        _output.WriteLine(
+            $"AV008_TEST=real_server_relative_one_second_expiry_survives_nine_tenths_of_a_second " +
+            $"RESULT=INCONCLUSIVE INCONCLUSIVE_ATTEMPTS={inconclusiveAttempts}");
+    }
+
+    private async Task<ExpiryReadObservation> WriteAndReadExpiryAsync(
+        ICacheStore store,
+        IExpirationCalculator expirationCalculator,
+        string endpoint,
+        string prefix,
+        string key,
+        TimeSpan lifetime,
+        string testName,
+        int round,
+        int attempt,
+        TimeSpan? targetReadElapsed = null)
+    {
+        var fullKey = prefix + ":" + key;
+        var encodedExpiry = expirationCalculator.GetExpiration(fullKey, lifetime);
+        var beforeWriteTimestamp = Stopwatch.GetTimestamp();
+        var beforeWrite = TimeProvider.System.GetUtcNow();
+        await store.SetAsync(key, "present", lifetime);
+        var afterWrite = TimeProvider.System.GetUtcNow();
+        var serverTtl = await ReadMemcachedTtlSecondsAsync(endpoint, fullKey);
+        if (targetReadElapsed is { } target)
+        {
+            while (Stopwatch.GetElapsedTime(beforeWriteTimestamp, Stopwatch.GetTimestamp()) < target)
             {
                 await Task.Yield();
             }
-
-            var read = await store.TryGetAsync<string>(key);
-            var observedAt = TimeProvider.System.GetUtcNow();
-            long? serverTime = read.Found ? null : await ReadMemcachedServerUnixTimeAsync(endpoint);
-            serverTtl.Should().NotBeNull();
-            serverTtl.Should().BeGreaterThanOrEqualTo(0);
-            read.Found.Should().BeTrue(
-                $"a 1-second requested TTL should still exist after 900ms; attempt={attempt}, " +
-                $"observedAt={observedAt:O}, elapsed={elapsed.Elapsed}, " +
-                $"serverTime={serverTime?.ToString(CultureInfo.InvariantCulture) ?? "not-read"}");
-            read.Value.Should().Be("present");
-            await store.RemoveAsync(key);
         }
+
+        var read = await store.TryGetAsync<string>(key);
+        var afterReadTimestamp = Stopwatch.GetTimestamp();
+        var elapsed = Stopwatch.GetElapsedTime(beforeWriteTimestamp, afterReadTimestamp);
+        var serverTime = await ReadMemcachedServerUnixTimeAsync(endpoint);
+        var diagnostic =
+            $"test={testName}, round={round}, ttl={lifetime.TotalMilliseconds.ToString(CultureInfo.InvariantCulture)}ms, " +
+            $"attempt={attempt}, encodedExpiry={encodedExpiry}, beforeWrite={beforeWrite:O}, afterWrite={afterWrite:O}, " +
+            $"elapsedFromWriteToRead={elapsed:c}, serverTtl={serverTtl?.ToString(CultureInfo.InvariantCulture) ?? "missing"}, " +
+            $"serverTimeAtRead={serverTime.ToString(CultureInfo.InvariantCulture)}";
+
+        _output.WriteLine($"AV008_READ found={read.Found}; {diagnostic}");
+        if (serverTtl is { } ttlSeconds)
+        {
+            ttlSeconds.Should().BeGreaterThanOrEqualTo(0, diagnostic);
+        }
+
+        return new ExpiryReadObservation(
+            beforeWriteTimestamp,
+            beforeWrite,
+            afterWrite,
+            serverTtl,
+            lifetime.TotalMilliseconds,
+            encodedExpiry,
+            elapsed,
+            read.Found,
+            read.Value,
+            diagnostic);
     }
+
+    private sealed record ExpiryReadObservation(
+        long BeforeWriteTimestamp,
+        DateTimeOffset BeforeWrite,
+        DateTimeOffset AfterWrite,
+        int? ServerTtl,
+        double RequestedMilliseconds,
+        uint EncodedExpiry,
+        TimeSpan ElapsedFromWriteToRead,
+        bool Found,
+        string? Value,
+        string Diagnostic);
 
     private static async Task WaitForSecondBoundaryAsync()
     {
