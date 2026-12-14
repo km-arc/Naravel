@@ -738,9 +738,9 @@ public sealed class CacheLockLeaseTests
         {
             renewal.TrySetResult(true);
             await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            IsCancellationSourceDisposed(cacheLock.RenewalToken).Should().BeTrue(
+                "a provider task that completes after disposal must release its linked cancellation source");
         }
-
-        await WaitUntilAsync(() => IsCancellationSourceDisposed(cacheLock.RenewalToken));
     }
 
     [Fact]
@@ -1040,9 +1040,18 @@ public sealed class CacheLockLeaseTests
             time.Advance(TimeSpan.FromSeconds(1));
             await time.FireDueTimersAsync();
             await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
+
+            var loopOutcome = await Task.WhenAny(
+                lease.RenewalCompletion,
+                Task.Delay(TimeSpan.FromMilliseconds(500)));
+            loopOutcome.Should().BeSameAs(
+                lease.RenewalCompletion,
+                "a synchronous renewal exception must mark the lease lost and stop the renewal loop immediately");
+            await lease.RenewalCompletion;
 
             lease.IsLost.Should().BeTrue();
+            cacheLock.RenewalCount.Should().Be(1,
+                "the provider must not be called again after a synchronous renewal exception");
             lease.CreateLostException(null).InnerException.Should().BeSameAs(renewalFailure);
             await lease.RenewalCompletion.WaitAsync(TimeSpan.FromSeconds(5));
             Action accessDisposedRenewalHandle = () => _ = cacheLock.RenewalToken.WaitHandle;
