@@ -2,16 +2,24 @@ using Aer.Memcached;
 using Aer.Memcached.Client.Interfaces;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace Naravel.Cache.Memcached;
 
 internal sealed class MemcachedTopologyRegistry : IDisposable, IAsyncDisposable
 {
+    private readonly TimeProvider _timeProvider;
     private readonly object _gate = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private bool _disposed;
+
+    public MemcachedTopologyRegistry(TimeProvider timeProvider)
+    {
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        _timeProvider = timeProvider;
+    }
 
     public string NormalizeTopology(MemcachedTopology topology)
     {
@@ -44,7 +52,7 @@ internal sealed class MemcachedTopologyRegistry : IDisposable, IAsyncDisposable
         return entry;
     }
 
-    private static Entry CreateEntry(MemcachedTopology topology)
+    private Entry CreateEntry(MemcachedTopology topology)
     {
         var values = new Dictionary<string, string?>
         {
@@ -70,13 +78,17 @@ internal sealed class MemcachedTopologyRegistry : IDisposable, IAsyncDisposable
             .ConfigureServices(services =>
             {
                 services.AddLogging();
+                services.AddSingleton(_timeProvider);
+                var packageRegistrationStart = services.Count;
                 services.AddMemcached(new ConfigurationBuilder().AddInMemoryCollection(values).Build());
-                foreach (var registration in services
-                    .Where(descriptor => descriptor.ServiceType == typeof(IMemcachedClient))
+                foreach (var registration in services.Skip(packageRegistrationStart)
+                    .Where(descriptor => descriptor.ServiceType == typeof(IMemcachedClient)
+                        || descriptor.ServiceType == typeof(IExpirationCalculator))
                     .ToArray())
                 {
                     services.Remove(registration);
                 }
+                services.AddSingleton<IExpirationCalculator, MemcachedExpirationCalculator>();
                 services.AddSingleton<IMemcachedClient, NaravelMemcachedClient>();
             })
             .Build();
@@ -122,6 +134,7 @@ internal sealed class MemcachedTopologyRegistry : IDisposable, IAsyncDisposable
         private int _disposeCount;
         public string Key { get; } = key;
         public IMemcachedClient Client { get; } = client;
+        public IExpirationCalculator ExpirationCalculator => host.Services.GetRequiredService<IExpirationCalculator>();
         public int ReferenceCount;
 
         public async ValueTask DisposeAsync()

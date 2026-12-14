@@ -92,11 +92,10 @@ public sealed class MemcachedCacheStore : ICacheStore
             return;
         }
 
-        var expiration = ttl is { } positive ? NormalizeExpiry(positive) : (TimeSpan?)null;
         var result = await _client.StoreAsync(
             fullKey,
             Serialize(value),
-            expiration,
+            ttl,
             cancellationToken,
             StoreMode.Set).ConfigureAwait(false);
         EnsureSuccess(result, "write", cancellationToken);
@@ -190,11 +189,8 @@ public sealed class MemcachedCacheStore : ICacheStore
         return JsonSerializer.SerializeToUtf8Bytes(value, TypeInfo<T>());
     }
 
-    private static TimeSpan NormalizeExpiry(TimeSpan ttl) =>
-        ttl < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : ttl;
-
-    private static NotSupportedException CounterOperationsNotSupported() =>
-        new("Memcached cache counter operations are not supported. Use a Memory or Redis store.");
+    private NotSupportedException CounterOperationsNotSupported() =>
+        new($"The Memcached cache store '{Name}' does not support counter operations because Aerx cannot guarantee atomic TTL-bounded counter creation. Use a Memory or Redis store.");
 
     private static void EnsureSuccess(MemcachedClientResult result, string operation, CancellationToken cancellationToken)
     {
