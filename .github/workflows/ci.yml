@@ -11,6 +11,12 @@ on:
     # change that the PR path filter skipped shows up the next morning instead of in somebody's PR.
     - cron: '17 1 * * *'
   workflow_dispatch:
+    inputs:
+      av008_expiry_test:
+        description: Run only the real-server Memcached AV-008 expiry test
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,6 +29,7 @@ concurrency:
 
 jobs:
   fast:
+    if: github.event_name != 'workflow_dispatch' || inputs.av008_expiry_test != true
     name: Build and test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -226,6 +233,7 @@ jobs:
         run: python3 .github/scripts/check-api-shipped.py
 
   services:
+    if: github.event_name != 'workflow_dispatch' || inputs.av008_expiry_test != true
     name: Provider integration tests
     runs-on: ubuntu-latest
     services:
@@ -470,6 +478,7 @@ jobs:
         run: dotnet list Naravel.slnx package --vulnerable --include-transitive
 
   changes:
+    if: github.event_name != 'workflow_dispatch' || inputs.av008_expiry_test != true
     name: Detect database changes
     runs-on: ubuntu-latest
     outputs:
@@ -501,7 +510,7 @@ jobs:
   database:
     name: Database (${{ matrix.db }})
     needs: changes
-    if: needs.changes.outputs.database == 'true'
+    if: (github.event_name != 'workflow_dispatch' || inputs.av008_expiry_test != true) && needs.changes.outputs.database == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -677,6 +686,7 @@ jobs:
 
   # Service images must be exact versions: a floating tag can turn a green main red with no code change.
   pins:
+    if: github.event_name != 'workflow_dispatch' || inputs.av008_expiry_test != true
     name: Service image pins
     runs-on: ubuntu-latest
     steps:
@@ -712,6 +722,7 @@ jobs:
   # builds it, runs its tests, publishes it and starts it. It packs on its own (the same command as the publish job) so it runs next to
   # the fast job and not after it. ci-ok and publish wait for it: a template that does not work stops the merge and the release.
   template-smoke:
+    if: github.event_name != 'workflow_dispatch' || inputs.av008_expiry_test != true
     name: Template smoke (the default application and the matrix)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -733,6 +744,7 @@ jobs:
   # Concurrency-critical lease state transitions get mutation-tested separately from the fast cross-platform suite.
   # The two Stryker configs deliberately restrict mutation to the lease and scheduler files and to their focused tests.
   lease-mutation:
+    if: github.event_name != 'workflow_dispatch' || inputs.av008_expiry_test != true
     name: Lease mutation tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -768,9 +780,144 @@ jobs:
 
   # The one check branch protection needs. A database job skipped by the path filter counts as success; any failure,
   # cancellation or missing result fails it, so a filtered job can never block a merge by being absent.
+  av008-memcached-expiry:
+    if: github.event_name == 'workflow_dispatch' && inputs.av008_expiry_test == true
+    name: AV-008 real-server Memcached expiry test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      memcached:
+        image: memcached:1.6.39
+        ports:
+          - 11211:11211
+        options: >-
+          --health-cmd "timeout 2 bash -c '</dev/tcp/localhost/11211' || exit 1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NARAVEL_TEST_MEMCACHED: 127.0.0.1:11211
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore focused test project
+        run: dotnet restore tests/Naravel.Cache.Tests/Naravel.Cache.Tests.csproj
+
+      - name: Run real-server AV-008 expiry test
+        run: >-
+          dotnet test tests/Naravel.Cache.Tests/Naravel.Cache.Tests.csproj
+          -c Release --no-restore
+          --filter "FullyQualifiedName=Naravel.Cache.Tests.MemcachedProviderTests.Real_server_subsecond_expiry_boundaries_round_up_and_expire|FullyQualifiedName=Naravel.Cache.Tests.MemcachedProviderTests.Real_server_relative_one_second_expiry_survives_nine_tenths_of_a_second"
+          --logger "trx;LogFileName=AV008-expiry.trx"
+          --logger "console;verbosity=detailed"
+          --results-directory TestResults/AV008
+
+      - name: Report AV-008 test outcome
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+
+          results = list(Path("TestResults/AV008").glob("*.trx"))
+          if len(results) != 1:
+              result = f"AV008_RESULT=NO_RESULT; found {len(results)} TRX files"
+              print(result)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                  summary.write(result + "\n")
+              sys.exit(0)
+
+          root = ET.parse(results[0]).getroot()
+          output = "\n".join(
+              node.text or ""
+              for node in root.iter()
+              if node.tag.endswith("StdOut")
+          )
+          reported = re.findall(
+              r"AV008_TEST=([^\s]+)\s+RESULT=(PASS|INCONCLUSIVE)\s+INCONCLUSIVE_ATTEMPTS=(\d+)",
+              output,
+          )
+          expected = {
+              "real_server_subsecond_expiry_boundaries_round_up_and_expire",
+              "real_server_relative_one_second_expiry_survives_nine_tenths_of_a_second",
+          }
+          test_outcomes = {}
+          for node in root.iter():
+              if not node.tag.endswith("UnitTestResult"):
+                  continue
+              test_name = node.attrib.get("testName", "")
+              for name in expected:
+                  if name in test_name:
+                      test_outcomes[name] = node.attrib.get("outcome", "UNKNOWN").upper()
+          retry_lines = [line for line in output.splitlines() if "AV008_RETRY_INCONCLUSIVE" in line]
+          retry_counts = {
+              name: sum(name in line for line in retry_lines)
+              for name in expected
+          }
+          counters = next(
+              (node for node in root.iter() if node.tag.endswith("Counters")),
+              None,
+          )
+          failed = int(counters.attrib.get("failed", "0")) if counters is not None else -1
+          skipped = (
+              int(counters.attrib.get("notExecuted", "0"))
+              + int(counters.attrib.get("notRunnable", "0"))
+              if counters is not None
+              else -1
+          )
+          results_by_name = {
+              name: (result, int(attempts))
+              for name, result, attempts in reported
+          }
+          if any(result == "INCONCLUSIVE" for result, _ in results_by_name.values()):
+              result = "INCONCLUSIVE"
+          elif expected.issubset(results_by_name) and all(
+              results_by_name[name][0] == "PASS" for name in expected
+          ) and failed == 0 and skipped == 0:
+              result = "PASS"
+          elif failed > 0 or any(test_outcomes.get(name) == "FAILED" for name in expected):
+              result = "FAIL"
+          else:
+              result = "NO_RESULT"
+          inconclusive_attempts = sum(
+              results_by_name[name][1] if name in results_by_name else retry_counts[name]
+              for name in expected
+          )
+          details = ", ".join(
+              f"{name}={results_by_name[name][0] if name in results_by_name else test_outcomes.get(name, 'NOT_RUN')}"
+              f"({results_by_name[name][1] if name in results_by_name else retry_counts[name]} inconclusive attempts)"
+              for name in sorted(expected)
+          )
+          result_line = (
+              f"AV008_RESULT={result}; tests={details}; "
+              f"inconclusive_attempts={inconclusive_attempts}; failed={failed}; skipped={skipped}"
+          )
+          print(result_line)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(result_line + "\n")
+          PY
+
+      - name: Upload AV-008 test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: av008-memcached-expiry-results
+          path: TestResults/AV008/**/*.trx
+          if-no-files-found: error
+
   ci-ok:
     name: ci-ok
-    if: always()
+    if: always() && (github.event_name != 'workflow_dispatch' || inputs.av008_expiry_test != true)
     needs: [fast, services, changes, database, pins, template-smoke, lease-mutation]
     runs-on: ubuntu-latest
     steps:
