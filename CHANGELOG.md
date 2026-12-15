@@ -67,6 +67,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 7. AV-003, AV-012, AV-020, AV-021: the CI proofs ran in runs 49514674086, 49515078128, 49515422475, 49515670276, 49515945088, 49516240823, 49516486661, 49516775565, 49517019300, 49517286494, 49517578346, 49517825011, 49518062085, 49518309104, 49518543056, 49518846543, 49519115497, 49520293965, 49520601127, 49520886360; each run reported exactly one Passed result for each of the three tests: lock contention, stale reservation, and two independent drivers and Redis connections with a scripted shared clock. The independent review is an owner action and is not done, so AV-003, AV-012, AV-020 and AV-021 stay PROOF OPEN.
 8. RED-001, CRD-001, CRD-003/MCD-004, FILE-003, QUE-003, BRD-001, BRD-002, RTG-001, RTC-001, QEN-001: DEFERRED post-0.4.0.
 9. AV-002: resource-side fencing pattern documented; the fencing implementation shipped in this release.
+10. PR #386 (CacheLockLease: an IsLost observer can report not-lost after a recorded loss races with disposal): DEFERRED to 0.4.1; the race is internal to CacheLockLease and changes no public API. Lease-loss cancellation remains cooperative and non-fencing.
 
 ## [0.3.0] - 2026-12-01
 
