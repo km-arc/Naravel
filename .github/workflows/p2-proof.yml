@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   p2-proof:
-    name: Focused lock and Redis reclaim tests
+    name: Focused lock, stale reservation, and two-worker Redis reclaim tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -67,7 +67,15 @@ jobs:
           --logger "trx;LogFileName=RedisReclaim.trx"
           --results-directory TestResults/RedisQueue
 
-      - name: Require exactly the two proof tests to pass
+      - name: Run live Redis two-worker reclaim test
+        run: >-
+          dotnet test tests/Naravel.Queue.Providers.Tests/Naravel.Queue.Providers.Tests.csproj
+          -c Release
+          --filter "FullyQualifiedName~Naravel.Queue.Providers.Tests.RedisQueueProviderTests.Two_independent_workers_fence_late_ack_and_fail_after_reclaim"
+          --logger "trx;LogFileName=RedisTwoWorkerReclaim.trx"
+          --results-directory TestResults/RedisTwoWorkerReclaim
+
+      - name: Require exactly the three proof tests to pass
         shell: bash
         run: |
           python3 - <<'PY'
@@ -80,6 +88,8 @@ jobs:
                   "CacheLockTests.One_hundred_contending_callbacks_never_overlap",
               Path("TestResults/RedisQueue/RedisReclaim.trx"):
                   "RedisQueueProviderTests.Stale_worker_cannot_ack_release_or_fail_a_reservation_that_another_worker_now_owns",
+              Path("TestResults/RedisTwoWorkerReclaim/RedisTwoWorkerReclaim.trx"):
+                  "RedisQueueProviderTests.Two_independent_workers_fence_late_ack_and_fail_after_reclaim",
           }
           errors = []
           for path, test_name in expected.items():
@@ -99,7 +109,7 @@ jobs:
               for error in errors:
                   print(f"::error::{error}")
               sys.exit(1)
-          print("Both focused proof tests passed exactly once.")
+          print("All three focused proof tests passed exactly once.")
           PY
 
       - name: Upload proof results
