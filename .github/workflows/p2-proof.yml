@@ -1,0 +1,112 @@
+name: P2 lock and Redis reclaim proofs
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_main_sha:
+        description: The verified main commit to test
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  p2-proof:
+    name: Focused lock and Redis reclaim tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      redis:
+        image: redis:7.4.2
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NARAVEL_TEST_REDIS: localhost:6379
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Require the expected main commit
+        shell: bash
+        env:
+          EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::This proof must run from main."
+            exit 1
+          fi
+          if [[ "$GITHUB_SHA" != "$EXPECTED_MAIN_SHA" ]]; then
+            echo "::error::The checked-out commit does not match expected_main_sha."
+            exit 1
+          fi
+
+      - name: Run lock contention test
+        run: >-
+          dotnet test tests/Naravel.Cache.Tests/Naravel.Cache.Tests.csproj
+          -c Release
+          --filter "FullyQualifiedName~Naravel.Cache.Tests.CacheLockTests.One_hundred_contending_callbacks_never_overlap"
+          --logger "trx;LogFileName=CacheLockContention.trx"
+          --results-directory TestResults/CacheLock
+
+      - name: Run live Redis reclaim test
+        run: >-
+          dotnet test tests/Naravel.Queue.Providers.Tests/Naravel.Queue.Providers.Tests.csproj
+          -c Release
+          --filter "FullyQualifiedName~Naravel.Queue.Providers.Tests.RedisQueueProviderTests.Stale_worker_cannot_ack_release_or_fail_a_reservation_that_another_worker_now_owns"
+          --logger "trx;LogFileName=RedisReclaim.trx"
+          --results-directory TestResults/RedisQueue
+
+      - name: Require exactly the two proof tests to pass
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          expected = {
+              Path("TestResults/CacheLock/CacheLockContention.trx"):
+                  "CacheLockTests.One_hundred_contending_callbacks_never_overlap",
+              Path("TestResults/RedisQueue/RedisReclaim.trx"):
+                  "RedisQueueProviderTests.Stale_worker_cannot_ack_release_or_fail_a_reservation_that_another_worker_now_owns",
+          }
+          errors = []
+          for path, test_name in expected.items():
+              if not path.is_file():
+                  errors.append(f"{path}: result file is missing")
+                  continue
+              root = ET.parse(path).getroot()
+              results = [
+                  node for node in root.iter()
+                  if node.tag.rsplit("}", 1)[-1] == "UnitTestResult"
+              ]
+              if len(results) != 1 or test_name not in results[0].attrib.get("testName", ""):
+                  errors.append(f"{path}: expected exactly {test_name}, got {len(results)} result(s)")
+              elif results[0].attrib.get("outcome") != "Passed":
+                  errors.append(f"{test_name}: {results[0].attrib.get('outcome', 'missing outcome')}")
+          if errors:
+              for error in errors:
+                  print(f"::error::{error}")
+              sys.exit(1)
+          print("Both focused proof tests passed exactly once.")
+          PY
+
+      - name: Upload proof results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: p2-proof-test-results
+          path: TestResults/**/*.trx
+          if-no-files-found: error
+          retention-days: 14
