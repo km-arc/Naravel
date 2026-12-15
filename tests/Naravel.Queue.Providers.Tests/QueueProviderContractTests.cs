@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using Confluent.Kafka;
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Naravel.Queue.Batching;
 using Naravel.Queue.Database;
@@ -12,11 +12,11 @@ using Naravel.Queue.Failed;
 using Naravel.Queue.Jobs;
 using Naravel.Queue.Kafka;
 using Naravel.Queue.Providers.Tests;
-using Naravel.Queue.Redis;
 using Naravel.Queue.RabbitMQ;
+using Naravel.Queue.Redis;
+using Naravel.Queue.Serialization;
 using Naravel.Queue.Tests;
 using Naravel.Testing;
-using Naravel.Queue.Serialization;
 using RabbitMQ.Client;
 using StackExchange.Redis;
 using Xunit.Abstractions;
@@ -388,6 +388,62 @@ public sealed class RedisQueueProviderTests : QueueDriverContractTests
 
             await driver.AckAsync(current);
             (await driver.SizeAsync(queue)).Should().Be(0);
+        }
+        finally
+        {
+            await CleanupAsync();
+        }
+    }
+
+    [ServiceFact("NARAVEL_TEST_REDIS")]
+    public async Task Two_independent_workers_fence_late_ack_and_fail_after_reclaim()
+    {
+        _multiplexer = ConnectionMultiplexer.Connect(Environment.GetEnvironmentVariable("NARAVEL_TEST_REDIS")!);
+        try
+        {
+            using var workerBConnection = ConnectionMultiplexer.Connect(Environment.GetEnvironmentVariable("NARAVEL_TEST_REDIS")!);
+            workerBConnection.Should().NotBeSameAs(_multiplexer);
+
+            var now = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            var clock = new FakeTimeProvider(now);
+            var workerA = new RedisQueueDriver(_multiplexer, TimeSpan.FromSeconds(1), timeProvider: clock);
+            var workerB = new RedisQueueDriver(workerBConnection, TimeSpan.FromSeconds(1), timeProvider: clock);
+            var queue = QueueName("two-worker-fencing");
+            var message = new QueuedMessage
+            {
+                Queue = queue,
+                JobType = "job",
+                Payload = "{}",
+                CreatedAt = now,
+                AvailableAt = now
+            };
+
+            await workerA.PushAsync(message);
+            var workerAReservation = (await workerA.PopAsync(queue))!;
+            workerAReservation.ReservationId.Should().NotBeNullOrEmpty();
+            (await workerB.PopAsync(queue)).Should().BeNull("Worker A's visibility lease is still live");
+
+            clock.Advance(TimeSpan.FromSeconds(2));
+            var workerBReservation = (await workerB.PopAsync(queue))!;
+            workerBReservation.Id.Should().Be(message.Id);
+            workerBReservation.ReservationId.Should().NotBeNullOrEmpty()
+                .And.NotBe(workerAReservation.ReservationId);
+            workerBReservation.Attempts.Should().Be(1);
+
+            (await workerA.TryAckAsync(workerAReservation)).Should().BeFalse();
+            (await workerA.TryFailAsync(workerAReservation)).Should().BeFalse();
+            var afterStaleSettlement = await workerB.GetSizesAsync(queue);
+            afterStaleSettlement.Ready.Should().Be(0);
+            afterStaleSettlement.Reserved.Should().Be(1);
+            (await workerB.PopAsync(queue)).Should().BeNull("the reclaimed reservation remains with Worker B");
+
+            (await workerB.TryAckAsync(workerBReservation)).Should().BeTrue();
+            (await workerB.TryAckAsync(workerBReservation)).Should().BeFalse();
+            (await workerB.TryFailAsync(workerBReservation)).Should().BeFalse();
+            var afterCompletion = await workerB.GetSizesAsync(queue);
+            afterCompletion.Ready.Should().Be(0);
+            afterCompletion.Reserved.Should().Be(0);
+            (await workerB.SizeAsync(queue)).Should().Be(0);
         }
         finally
         {
