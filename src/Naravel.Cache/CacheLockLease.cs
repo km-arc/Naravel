@@ -135,6 +135,11 @@ public sealed class CacheLockLease : IAsyncDisposable
             cause ?? Volatile.Read(ref _renewalError));
     }
 
+    // Internal lifecycle observations used by the friend test assembly; no public contract is added.
+    internal Task RenewalCompletion => _renewal;
+
+    internal CancellationToken StopToken => _stop.Token;
+
     private long Elapsed() => _time.GetElapsedTime(_origin).Ticks;
 
     private async Task DisposeCoreAsync()
@@ -162,10 +167,17 @@ public sealed class CacheLockLease : IAsyncDisposable
     {
         lock (_gate)
         {
+            // Once loss has been recorded, every concurrent observer must continue to see it,
+            // even if disposal wins the race before this caller reaches the state gate.
+            if (Volatile.Read(ref _lost) != 0)
+            {
+                if (renewalError is not null) Volatile.Write(ref _renewalError, renewalError);
+                return true;
+            }
+
             if (!allowAfterDispose && Volatile.Read(ref _disposed) != 0) return false;
 
             if (renewalError is not null) Volatile.Write(ref _renewalError, renewalError);
-            if (Volatile.Read(ref _lost) != 0) return true;
             Volatile.Write(ref _lossReason, reason);
             Volatile.Write(ref _lost, 1);
         }
@@ -240,7 +252,15 @@ public sealed class CacheLockLease : IAsyncDisposable
             if (stop.IsCancellationRequested)
             {
                 ObserveLateRenewal(renewalTask, renewalCancellation);
-                await deadlineTask.ConfigureAwait(false);
+                try
+                {
+                    await deadlineTask.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                {
+                    return;
+                }
+
                 return;
             }
 
@@ -283,11 +303,7 @@ public sealed class CacheLockLease : IAsyncDisposable
             Volatile.Write(ref _leaseEnd, startedAt + _ttl.Ticks);
             Volatile.Write(ref _renewalError, null);
         }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not OperationCanceledException || !stop.IsCancellationRequested)
         {
             MarkLost(RenewalFailedReason, exception);
         }
@@ -328,7 +344,8 @@ public sealed class CacheLockLease : IAsyncDisposable
         _ = renewalTask.ContinueWith(
             static (completed, state) =>
             {
-                if (completed.IsFaulted) _ = completed.Exception;
+                // Reading Exception is harmless for successful tasks and observes late faults.
+                _ = completed.Exception;
                 ((CancellationTokenSource)state!).Dispose();
             },
             renewalCancellation,
