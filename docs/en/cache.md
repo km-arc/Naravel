@@ -287,6 +287,8 @@ Renewal runs approximately every third of the TTL. The `BlockAsync` and `TryRunA
 the callback. These are leases, not a guarantee of mutual exclusion if work outlives lease loss: cancellation is
 cooperative.
 
+### Protecting the resource
+
 For correctness-sensitive writes, pass `requireFencing: true` to `AcquireAsync` and make the protected resource
 atomically reject any fencing token that is not greater than its last accepted token. Tokens alone do not fence a
 resource that does not validate them. Redis replication is asynchronous, so failover can move its counter backwards;

@@ -114,6 +114,12 @@ crashes therefore frees the key within about a minute, not after `ExpireAfter`. 
   taken by someone else is not an error.
 - **Clock.** The lease is measured with a monotonic clock. If a `TimeProvider` is registered it is used (for example in tests); otherwise the system clock.
 
+#### A cooperative lease, not fencing
+
+`WithoutOverlapping` coordinates jobs with a Cache lease; it does not fence a job's writes. If the lease expires while
+a job keeps running, another worker may enter, and the middleware does not stop that in-flight work. For resource-side
+stale-token rejection, see [Protecting the resource](cache.md#protecting-the-resource).
+
 ### RateLimited
 
 ```csharp

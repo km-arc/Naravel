@@ -36,6 +36,7 @@ Naravel.Queue.Redis.RedisQueueDriver.ReleaseAsync(Naravel.Queue.Drivers.QueuedMe
 Naravel.Queue.Redis.RedisQueueDriver.SizeAsync(string! queue, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
 Naravel.Queue.Redis.RedisQueueDriver.TryAckAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
 Naravel.Queue.Redis.RedisQueueDriver.TryFailAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+Naravel.Queue.Redis.RedisQueueDriver.TryReleaseAsync(Naravel.Queue.Drivers.QueuedMessage! message, System.TimeSpan delay, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
 Naravel.Queue.Redis.RedisQueueDriver.VisibilityTimeout.get -> System.TimeSpan?
 Naravel.Queue.Redis.ServiceCollectionExtensions
 static Naravel.Queue.Redis.FailedJobStoreServiceCollectionExtensions.AddRedisFailedJobStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string? connectionName = null, string! key = "netqueue:failed-jobs") -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

@@ -213,6 +213,12 @@ Only registered aliases are resolved. Assembly-qualified names in existing paylo
 deployments with queued legacy messages must register an explicit compatibility alias before upgrading. JSON source
 generation can be enabled per job with `AddJob<TJob>(jsonTypeInfo)`.
 
+### Redis Cluster compatibility
+
+`Naravel.Queue.Redis` is not supported on Redis Cluster: its multi-key Lua scripts do not use a shared hash tag, so
+their keys can fall in different hash slots and fail with `CROSSSLOT`. See the
+[Redis package's source-backed script list](../nuget/Naravel.Queue.Redis.md#redis-cluster-compatibility).
+
 ## Observability and testing
 
 Queue emits `naravel.queue.processed`, `naravel.queue.failed`, and `naravel.queue.retried` counters,

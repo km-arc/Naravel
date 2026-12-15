@@ -25,6 +25,22 @@ Redis queue driver for Naravel.Queue, built on StackExchange.Redis - priority bu
 - **Batches that outlive the process.** `AddRedisBatchRepository()` keeps batch state in Redis; the default tracking is in memory.
 - **Batch history you can prune.** `RedisBatchRepository` implements `IPrunableBatchRepository`: `PruneFinishedAsync` deletes the batches that are finished and whose callbacks were all delivered, and never a running batch or one with undelivered callbacks.
 
+## Redis Cluster compatibility
+
+Redis Cluster is not supported by this package. The following Lua scripts pass multiple Redis keys in one script:
+
+| Script | Keys passed | Source |
+|---|---:|---|
+| `PushScript` | 3 | [`RedisQueueDriver.cs`: definition at 100, call at 210](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Queue.Redis/RedisQueueDriver.cs#L100) |
+| `PopScript` | 13 | [`RedisQueueDriver.cs`: definition at 110, call at 223](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Queue.Redis/RedisQueueDriver.cs#L110) |
+| `AckScript` | 2 | [`RedisQueueDriver.cs`: definition at 159, call at 243](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Queue.Redis/RedisQueueDriver.cs#L159) |
+| `ReleaseScript` | 4 | [`RedisQueueDriver.cs`: definition at 171, call at 263](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Queue.Redis/RedisQueueDriver.cs#L171) |
+| `FailScript` | 2 | [`RedisQueueDriver.cs`: definition at 188, call at 279](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Queue.Redis/RedisQueueDriver.cs#L188) |
+| `RegisterScript` | 2 | [`RedisBatchRepository.cs`: definition at 47, call at 175](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Queue.Redis/RedisBatchRepository.cs#L47) |
+| `RegisterDispatchScript` | 2 | [`RedisBatchRepository.cs`: definition at 65, call at 235](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Queue.Redis/RedisBatchRepository.cs#L65) |
+
+These scripts use keys built without a shared Redis Cluster hash tag. Their keys can fall in different hash slots, causing `CROSSSLOT`; Naravel.Queue.Redis does not currently add hash tags to co-locate them.
+
 ## Quick start
 
 ```json

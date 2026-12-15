@@ -2,7 +2,7 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages share one version (monorepo, lock-step).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-09
 
 ### Capability changes
 
@@ -21,8 +21,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 - **Memcached `SetAsync` TTL boundaries:** positive expirations now include a one-second safety margin, using rounded-up relative seconds below the 30-day protocol boundary and a rounded-up absolute Unix deadline at or above it. This prevents early expiry at Memcached's whole-second boundary and may retain values for up to almost two seconds longer than requested; an adjusted absolute deadline outside the 32-bit protocol range fails explicitly. The shared cache contract is unchanged. Memcached counters remain unsupported under MCD-003.
 - **Cache lock leases:** renewal failures racing with disposal no longer mark a successfully released lease lost, and leases longer than 24 hours wait for their actual confirmed deadline.
 - **SQL Server dependency audit:** pin the transitive `Microsoft.Bcl.Cryptography` dependency to patched 10.0.16 for GHSA-jhxf-6qff-p2jg.
-
-## [0.4.0] - 2026-12-09
 
 ### BREAKING CHANGES
 
@@ -57,6 +55,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 - **Queue drivers and batch scanning:** `MemoryQueueDriver` now honors `CancellationToken` across all queue operations; `KafkaQueueDriver.PopAsync` propagates broker/ACL/topic `ConsumeException` errors instead of treating them as empty queues; `RedisQueueDriver.PopScript` bounds delayed promotion and expired-reclaim per pop (`LIMIT 0 128`); `RedisBatchRepository` iterates its batch index via cursor-paginated `SSCAN` (`SetScan`) instead of unpaginated `SMEMBERS`.
 - **Storage URL escaping:** `LocalStorageDriver.GetUrlAsync` and non-expiring `S3StorageDriver.GetUrlAsync` now escape path segments with `Uri.EscapeDataString`.
 - **Database, EF Core, and pagination consistency:** `DatabaseService.Connection` normalizes connection aliases inside transactions; `DatabaseExecutor.NonQueryManyAsync` preserves the root failure via `AggregateException` if rollback also fails; `DatabaseFake` uses `ValueConverter.Convert<T>` and honors `CancellationToken` in `FakeTransaction`; `DbContextQueryExtensions.Using` preserves query observers across `IQueryObserverProvider` wrappers; `Paginated<T>`, `SimplePaginated<T>`, and `CursorPaginated<T>` snapshot caller-supplied item collections defensively.
+
+### Owner-approved 0.4.0 release dispositions
+
+1. AV-008 / MCD-010: closed on the owner's 20-run gate (runs 49247942116, 49248196078, 49248384927, 49248545437, 49248713381, 49248896588, 49249039835, 49249215496, 49249379464, 49249539533, 49249717344, 49249905745, 49250086173, 49250244270, 49250424919, 49250614937, 49250997575, 49251192862, 49251368958, 49251541072; both real-server expiry tests, 0 failures and 0 inconclusive attempts). The cause of the single earlier failure in run #49236237558 was not established; the tests now report the encoded expiry, elapsed time and server time, and the veto reopens if a failure recurs. Memcached TTL granularity is documented.
+2. BatchReconciler periodic PruneFinishedAsync scheduling: DEFERRED post-0.4.0.
+3. JsonSerializerOptions parameter on MemcachedCacheStore: DEFERRED post-0.4.0.
+4. RQR-007 (Redis Cluster / CROSSSLOT): code DEFERRED post-0.4.0; the limit is documented in the Naravel.Queue.Redis page and the queue guide.
+5. Fail-fast for Memcached counters in CacheRateLimiter and Naravel.Routing.Cache: DEFERRED post-0.4.0; the limit is documented.
+6. PGE-001: nullable cursor keys rejected at declaration (PR #391, CI run #49237376993).
+7. AV-003, AV-012, AV-020, AV-021: the CI proofs ran in runs 49514674086, 49515078128, 49515422475, 49515670276, 49515945088, 49516240823, 49516486661, 49516775565, 49517019300, 49517286494, 49517578346, 49517825011, 49518062085, 49518309104, 49518543056, 49518846543, 49519115497, 49520293965, 49520601127, 49520886360; each run reported exactly one Passed result for each of the three tests: lock contention, stale reservation, and two independent drivers and Redis connections with a scripted shared clock. The independent review is an owner action and is not done, so AV-003, AV-012, AV-020 and AV-021 stay PROOF OPEN.
+8. RED-001, CRD-001, CRD-003/MCD-004, FILE-003, QUE-003, BRD-001, BRD-002, RTG-001, RTC-001, QEN-001: DEFERRED post-0.4.0.
+9. AV-002: resource-side fencing pattern documented; the fencing implementation shipped in this release.
 
 ## [0.3.0] - 2026-12-01
 
