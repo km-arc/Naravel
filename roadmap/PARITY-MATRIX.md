@@ -19,6 +19,13 @@ checked against the referenced Laravel 13 API page when implementing, not duplic
 - Value: the 0.4.0 release has an explicit API baseline and accurate release notes, and its published packages are verified together from a consumer project.
 - Native baseline: none; the release uses the repository's existing check scripts and workflows.
 
+## R39 — NuGet package pages v2
+
+- Laravel surface: none; this is package-distribution and consumer-documentation refinement, not a Laravel feature.
+- Naravel: package pages describe installation needs and providers, verified quickstarts, configuration, tests, documented limits and related packages.
+- Value: users get concise, source-verified package guidance, and tests catch drift in copyable examples.
+- Native baseline: NuGet's existing package README metadata and Markdown pages; no runtime API or dependency is added.
+
 ## R00 — Queue correctness and project verification
 
 - Laravel surface: `Illuminate\Contracts\Queue\ShouldQueue`, `Illuminate\Bus\PendingChain`, chain continuation and job
