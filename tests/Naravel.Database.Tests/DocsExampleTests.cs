@@ -5,8 +5,8 @@ using Naravel.Foundation;
 
 namespace Naravel.Database.Tests;
 
-// Runs the quickstart, the Testing examples and the messages of docs/en/database.md.
-// If a test here needs a change, the guide needs the same change.
+// Runs the quickstart, query/fake examples and messages of docs/en/database.md and docs/nuget/Naravel.Database.md.
+// If a test here needs a change, keep both pages in sync.
 public sealed class DocsExampleTests
 {
     // The service of the "DatabaseFake" example: it only needs IDatabase, so a fake or a real database can stand in.
@@ -53,6 +53,18 @@ public sealed class DocsExampleTests
         open.Should().ContainSingle();
         open[0]["title"].Should().Be("Buy milk");
         open[0]["id"].Should().Be(1L);
+    }
+
+    [Fact]
+    public async Task Raw_queries_bind_values()
+    {
+        await using var provider = InMemory();
+        var db = await WithUsersAsync(provider);
+
+        var rows = await db.SelectAsync("select id from users where votes >= ?", [10]);
+
+        rows.Should().HaveCount(2);
+        rows.Select(row => row["id"]).Should().Equal(1L, 2L);
     }
 
     [Fact]

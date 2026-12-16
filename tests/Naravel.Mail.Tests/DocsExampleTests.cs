@@ -5,8 +5,8 @@ using Naravel.Mail.Transports;
 
 namespace Naravel.Mail.Tests;
 
-// Runs the snippets and the error messages of docs/en/mail.md. If a test here needs a change,
-// the guide needs the same change.
+// Runs the snippets and error messages of docs/en/mail.md and docs/nuget/Naravel.Mail.md.
+// If a test here needs a change, keep both pages in sync.
 public sealed class DocsExampleTests
 {
     private sealed class WelcomeMail(string name) : Mailable
@@ -75,6 +75,21 @@ public sealed class DocsExampleTests
     }
 
     [Fact]
+    public async Task A_prepared_message_can_be_sent()
+    {
+        await using var provider = Build();
+
+        await provider.GetRequiredService<IMailer>().SendAsync(
+            new MailMessage("app@example.com", "user@example.com", "Receipt", "Thanks!"));
+
+        var array = (ArrayMailTransport)provider.GetRequiredService<MailManager>().Driver("array");
+        var sent = array.Sent.Should().ContainSingle().Subject;
+        sent.To.Should().Equal("user@example.com");
+        sent.Subject.Should().Be("Receipt");
+        sent.TextBody.Should().Be("Thanks!");
+    }
+
+    [Fact]
     public async Task The_errors_in_the_guide_carry_these_messages()
     {
         FluentActions.Invoking(() => new MailBuilder(new[] { "ada@example.com" }).Subject("S").Text("T").Build())
@@ -107,6 +122,8 @@ public sealed class DocsExampleTests
             .WithMessage("No mail message was sent.");
 
         await fake.To("ada@example.com").SendAsync(new WelcomeMail("Ada"));
+        fake.AssertSent(m => m.To.Contains("ada@example.com") && m.Subject == "Welcome");
+        fake.AssertSentCount(1);
         await fake.To("ada@example.com").QueueAsync(new WelcomeMail("Ada"));
 
         FluentActions.Invoking(() => fake.AssertSent(m => m.Subject == "Other")).Should().Throw<InvalidOperationException>()

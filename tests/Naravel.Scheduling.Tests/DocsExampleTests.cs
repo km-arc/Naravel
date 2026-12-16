@@ -8,7 +8,7 @@ using static Naravel.Scheduling.Tests.Tm;
 
 namespace Naravel.Scheduling.Tests;
 
-// Runs "Quickstart", "Complete example", "Errors" and "Testing" of docs/en/scheduling.md.
+// Runs "Quickstart", "Complete example", "Errors" and "Testing" of docs/en/scheduling.md and docs/nuget/Naravel.Scheduling.md.
 public class DocsExampleTests
 {
     private static readonly DateTimeOffset Monday8 = new(2026, 10, 26, 8, 0, 0, TimeSpan.Zero);

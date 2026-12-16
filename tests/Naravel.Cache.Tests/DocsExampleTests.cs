@@ -5,11 +5,12 @@ using Naravel.Cache.Abstractions;
 using Naravel.Cache.RateLimiting;
 using Naravel.Cache.Stores;
 using Naravel.Cache.Tagging;
+using Naravel.Cache.Testing;
 
 namespace Naravel.Cache.Tests;
 
-// Runs the snippets of docs/en/cache.md against the Memory store and lock.
-// If a test here needs a change, the guide needs the same change.
+// Runs the snippets of docs/en/cache.md and docs/nuget/Naravel.Cache.md against the Memory store, lock, and CacheFake.
+// If a test here needs a change, keep both pages in sync.
 public sealed class DocsExampleTests
 {
     private static ServiceProvider Build()
@@ -176,5 +177,15 @@ public sealed class DocsExampleTests
 
         await limiter.ClearAsync("login", subject);
         (await limiter.AttemptAsync("login", subject, 5, window)).Allowed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task CacheFake_records_values_for_assertions()
+    {
+        var fake = new CacheFake();
+
+        await fake.SetAsync("profile:42", "cached", TimeSpan.FromMinutes(10));
+
+        fake.AssertHas<string>("profile:42").Should().Be("cached");
     }
 }

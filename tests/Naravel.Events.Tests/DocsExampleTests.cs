@@ -7,13 +7,26 @@ using Naravel.Queue.Memory;
 
 namespace Naravel.Events.Tests.DocsExample;
 
-// Mirrors "A complete example" in docs/en/events.md. If this test needs a change,
-// the guide needs the same change.
+// Runs the quickstart and task examples in docs/en/events.md and docs/nuget/Naravel.Events.md.
 public sealed record OrderPaid(string OrderId, decimal Total);
 
 public sealed class ReadModel
 {
     public List<string> Paid { get; } = [];
+}
+
+public sealed class AuditLog
+{
+    public List<string> Lines { get; } = [];
+}
+
+public sealed class WriteAuditLine(AuditLog log) : IEventListener<OrderPaid>
+{
+    public Task HandleAsync(OrderPaid evt, EventDispatchContext context, CancellationToken cancellationToken = default)
+    {
+        log.Lines.Add($"audit: order {evt.OrderId} paid, total {evt.Total}");
+        return Task.CompletedTask;
+    }
 }
 
 public sealed class Mailer
@@ -56,6 +69,23 @@ public sealed class CheckoutService(IEventDispatcher events)
 
 public sealed class DocsExampleTests
 {
+    [Fact]
+    public async Task The_quickstart_dispatches_to_the_registered_listener()
+    {
+        var log = new AuditLog();
+        var services = new ServiceCollection();
+        services.AddSingleton(log);
+        services.AddNaravelEvents();
+        services.AddScoped<IEventListener<OrderPaid>, WriteAuditLine>();
+
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<IEventDispatcher>()
+            .DispatchAsync(new OrderPaid("order-7", 42m));
+
+        log.Lines.Should().ContainSingle().Which.Should().Be("audit: order order-7 paid, total 42");
+    }
+
     [Fact]
     public async Task Inline_listener_runs_before_dispatch_returns_and_queued_listener_runs_on_the_worker()
     {
@@ -120,6 +150,10 @@ public sealed class DocsExampleTests
     public async Task EventFake_records_the_dispatched_event()
     {
         var events = new EventFake();
+
+        FluentActions.Invoking(() => events.AssertDispatched<OrderPaid>())
+            .Should().Throw<InvalidOperationException>()
+            .WithMessage("No OrderPaid event was dispatched.");
 
         await new CheckoutService(events).PayAsync("order-7", 42m);
 

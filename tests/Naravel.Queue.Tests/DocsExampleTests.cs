@@ -10,8 +10,8 @@ using Naravel.Queue.Testing;
 
 namespace Naravel.Queue.Tests;
 
-// Runs the quickstart and the registration and QueueFake messages of docs/en/queue.md.
-// If a test here needs a change, the guide needs the same change.
+// Runs the quickstart and the registration and QueueFake examples in docs/en/queue.md and docs/nuget/Naravel.Queue.md.
+// If a test here needs a change, keep both pages in sync.
 public sealed class DocsExampleTests
 {
     public sealed class SendWelcomeEmailJob : Job
@@ -105,6 +105,8 @@ public sealed class DocsExampleTests
             .Should().Throw<InvalidOperationException>().WithMessage("No SendWelcomeEmailJob job was dispatched.");
 
         await queue.DispatchAsync(new SendWelcomeEmailJob("ada@example.com"));
+        queue.AssertDispatched<SendWelcomeEmailJob>().ToEmail.Should().Be("ada@example.com");
+        queue.AssertDispatchedCount<SendWelcomeEmailJob>(1);
 
         FluentActions.Invoking(() => queue.AssertNotDispatched<SendWelcomeEmailJob>())
             .Should().Throw<InvalidOperationException>()
