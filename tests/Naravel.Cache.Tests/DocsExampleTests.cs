@@ -10,7 +10,8 @@ using Naravel.Cache.Testing;
 namespace Naravel.Cache.Tests;
 
 // Runs the snippets of docs/en/cache.md and docs/nuget/Naravel.Cache.md against the Memory store, lock, and CacheFake.
-// If a test here needs a change, keep both pages in sync.
+// The provider pages use the same CacheFake testing pattern; their live-server setup is exercised by provider integration tests.
+// If a test here needs a change, keep the linked pages in sync.
 public sealed class DocsExampleTests
 {
     private static ServiceProvider Build()

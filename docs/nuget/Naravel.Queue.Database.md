@@ -7,12 +7,9 @@
 
 EF Core-backed queue driver for Naravel.Queue - works with any EF Core provider (SQL Server, PostgreSQL, SQLite, MySQL).
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Queue.Database` |
-| **Targets** | .NET 10 |
-| **Needs** | `Naravel.Queue`, `Microsoft.EntityFrameworkCore` and `Microsoft.EntityFrameworkCore.Relational`, which NuGet installs with it, and the EF Core provider of your own database |
-| **Driver** | `database`, added with `AddDatabaseDriver<TContext>` |
+| Package | Needs | Providers |
+|---|---|---|
+| `dotnet add package Naravel.Queue.Database` | `Naravel.Queue`, EF Core Relational, and your selected EF Core provider | Any EF Core provider; the sample uses SQLite |
 
 ## What you get
 
@@ -26,6 +23,8 @@ EF Core-backed queue driver for Naravel.Queue - works with any EF Core provider 
 
 ## Quick start
 
+Illustrative: provide your own `DbContext`, EF Core provider, and migration. The SQLite schema and driver contracts are exercised in the provider test project.
+
 ```json
 {
   "NaravelQueue": {
@@ -37,16 +36,28 @@ EF Core-backed queue driver for Naravel.Queue - works with any EF Core provider 
 
 ```csharp
 using Microsoft.EntityFrameworkCore;
+using Naravel.Queue.Dispatch;
 using Naravel.Queue.Database;
 using Naravel.Queue.Extensions;
+using Naravel.Queue.Jobs;
 
+var builder = WebApplication.CreateBuilder(args);
 // AppDbContext is your own context. UseSqlite comes from the Microsoft.EntityFrameworkCore.Sqlite package, which
 // Naravel.Queue.Database does not install: use the provider package of your own database instead
 builder.Services.AddDbContextFactory<AppDbContext>(o => o.UseSqlite("Data Source=queue.db"));
 builder.Services.AddQueue(builder.Configuration);
 builder.Services.AddDatabaseDriver<AppDbContext>(builder.Configuration);
-builder.Services.AddNaravelDatabaseEnqueuer();
+builder.Services.AddJob<SendWelcomeEmail>("mail.welcome");
 builder.Services.AddQueueWorker();
+var app = builder.Build();
+
+app.MapPost("/welcome", async (IJobDispatcher dispatcher) =>
+{
+    await dispatcher.DispatchAsync(new SendWelcomeEmail());
+    return Results.Accepted();
+});
+
+app.Run();
 
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
@@ -54,9 +65,34 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
     protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.ConfigureQueueJobs();
 }
+
+public sealed class SendWelcomeEmail : Job
+{
+    public override Task HandleAsync(JobContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+}
 ```
 
-Nothing creates the tables on its own: add an EF Core migration and apply it, which is the production path for every provider. `VisibilityTimeoutSeconds` (default 300) is how long a job may stay reserved by a worker that has disappeared before it goes back to the queue. It must be greater than zero: a store with zero, a negative number or NaN throws an `InvalidOperationException` that names the store, when the store is first resolved, and `new DatabaseQueueDriver<TContext>(factory, timeout)` throws `ArgumentOutOfRangeException` for the same values. Every store that uses the `database` driver on the same context type shares one table. Failed jobs are kept in memory unless you add `builder.Services.AddDatabaseFailedJobStore<AppDbContext>()`.
+Expected result: after applying an EF Core migration that includes `ConfigureQueueJobs()`, `POST /welcome` stores a job in the context's queue table. Registration does not create schema.
+
+## Configuration
+
+| Key | Default | Valid values |
+|---|---|---|
+| `NaravelQueue:Default` | Empty; configure a store name | A configured queue store |
+| `NaravelQueue:Stores:<name>:Driver` | None | `database` |
+| `NaravelQueue:Stores:<name>:VisibilityTimeoutSeconds` | `300` | Positive number of seconds |
+
+The database connection is configured on your `DbContext`; it is not a queue-store key. `AddDatabaseDriver<TContext>` reads these settings in [ServiceCollectionExtensions.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Queue.Database/ServiceCollectionExtensions.cs).
+
+## Testing
+
+The provider tests use SQLite and the shipped schema helper; `DatabaseSchemaTests` verifies the mapped tables and that the driver does not create them implicitly. This avoids a database service for the queue-driver contract tests.
+
+## Limits and errors
+
+`VisibilityTimeoutSeconds` must be positive. Direct construction with a non-positive timeout throws `ArgumentOutOfRangeException`: `The visibility timeout must be greater than zero.` An invalid configured value throws when the store is first resolved. Every `database` store using the same `TContext` shares the same queue table; use a different context type for a separate table. A migration is required before dispatch.
+
+The driver stamps each reservation with a token; ack, release and failure operations only act on the current reservation. A worker that outlives its visibility timeout may run the job again.
 
 ## Related packages
 

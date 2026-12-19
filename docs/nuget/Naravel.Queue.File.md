@@ -7,12 +7,9 @@
 
 File-based queue driver for Naravel.Queue - durable, zero external services required, JSON files on disk.
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Queue.File` |
-| **Targets** | .NET 10 |
-| **Needs** | `Naravel.Queue`, which NuGet installs with it |
-| **Driver** | `file`, added with `AddFileDriver` |
+| Package | Needs | Providers |
+|---|---|---|
+| `dotnet add package Naravel.Queue.File` | `Naravel.Queue` | Local filesystem |
 
 ## What you get
 
@@ -25,6 +22,8 @@ File-based queue driver for Naravel.Queue - durable, zero external services requ
 - **Fenced reservations.** A worker that outlives its visibility timeout cannot acknowledge the copy that another worker now owns; the job simply runs a second time.
 
 ## Quick start
+
+Illustrative: the configured path is created on disk; the same registration is verified by `The_file_driver_quickstart_registers_its_configured_path` in the Queue documentation tests.
 
 ```json
 {
@@ -45,13 +44,54 @@ File-based queue driver for Naravel.Queue - durable, zero external services requ
 
 ```csharp
 using Naravel.Queue.Extensions;
+using Naravel.Queue.Dispatch;
 using Naravel.Queue.File;
+using Naravel.Queue.Jobs;
 
+var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddQueue(builder.Configuration).AddFileDriver(builder.Configuration);
+builder.Services.AddJob<SendWelcomeEmail>("mail.welcome");
 builder.Services.AddQueueWorker();
+var app = builder.Build();
+
+app.MapPost("/welcome", async (IJobDispatcher dispatcher) =>
+{
+    await dispatcher.DispatchAsync(new SendWelcomeEmail());
+    return Results.Accepted();
+});
+
+app.Run();
+
+public sealed class SendWelcomeEmail : Job
+{
+    public override Task HandleAsync(JobContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+}
 ```
 
-`Path` is the directory that holds the store's JSON files; it defaults to `storage/netqueue/<store name>`. `VisibilityTimeoutSeconds` (default 300) is how long a job may stay reserved by a worker that has disappeared before it goes back to the queue, so set it above your longest job. It must be greater than zero: a store with zero, a negative number or NaN throws an `InvalidOperationException` that names the store, when the store is first resolved, and `new FileQueueDriver(path, timeout)` throws `ArgumentOutOfRangeException` for the same values. Failed jobs are kept in memory unless you register a persistent failed-job store.
+Expected result: `POST /welcome` queues the job as a file under `storage/queue`; a worker can consume it, including after a restart.
+
+## Configuration
+
+| Key | Default | Valid values |
+|---|---|---|
+| `NaravelQueue:Default` | Empty; configure a store name | A configured queue store |
+| `NaravelQueue:Stores:<name>:Driver` | None | `file` |
+| `NaravelQueue:Stores:<name>:Path` | `storage/netqueue/<name>` | A filesystem path |
+| `NaravelQueue:Stores:<name>:VisibilityTimeoutSeconds` | `300` | Positive number of seconds |
+| `NaravelQueue:Stores:<name>:QuarantineMaxBytes` | `104857600` | Positive byte count |
+| `NaravelQueue:Stores:<name>:QuarantineRetentionDays` | `30` | Positive integer number of days |
+
+These settings are read by [ServiceCollectionExtensions.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Queue.File/ServiceCollectionExtensions.cs).
+
+## Testing
+
+The file driver is tested using isolated temporary directories and a fake clock in [FileDriverTimeoutAndCancellationTests.cs](https://github.com/km-arc/Naravel/blob/main/tests/Naravel.Queue.Tests/FileDriverTimeoutAndCancellationTests.cs). Use `QueueFake` for application code that should not touch the filesystem; its dispatch assertions are exercised in [DocsExampleTests.cs](https://github.com/km-arc/Naravel/blob/main/tests/Naravel.Queue.Tests/DocsExampleTests.cs).
+
+## Limits and errors
+
+`VisibilityTimeoutSeconds` must be positive; direct construction throws `ArgumentOutOfRangeException`: `The visibility timeout must be greater than zero.` A `disk` store configured with `VisibilityTimeoutSeconds` set to `0` throws `InvalidOperationException`: `The File queue store 'disk' has VisibilityTimeoutSeconds '0', which is not greater than zero. Set it above the longest job; the default is 300.` Configured quarantine size and retention must also be positive. The file driver does not create schema or require a broker.
+
+`Path` is the directory that holds the store's JSON files; failed jobs are kept in memory unless you register a persistent failed-job store.
 
 `QuarantineMaxBytes` (default 104857600) caps total quarantine bytes per queue, and `QuarantineRetentionDays` (default 30) removes old entries during quarantine operations or `ListQuarantinedAsync`; both values must be positive. When space is needed, oldest entries are deleted first. A single record larger than the cap is retained alone to preserve it. The operator methods `ListQuarantinedAsync`, `RequeueQuarantinedAsync` and `PurgeQuarantineAsync` are available on `FileQueueDriver`; listing returns file names only, requeue accepts a valid or repaired record, and purge returns the number of files removed. Retention is lazy; no background cleanup service is added.
 

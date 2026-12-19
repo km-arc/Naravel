@@ -7,12 +7,9 @@
 
 Redis cache and distributed-lock providers for Naravel.Cache.
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Cache.Redis` |
-| **Targets** | .NET 10 |
-| **Needs** | `Naravel.Cache` and `Naravel.Redis`, which NuGet installs with it |
-| **Client** | StackExchange.Redis, through the connections that `Naravel.Redis` owns |
+| Package | Needs | Providers |
+|---|---|---|
+| `Naravel.Cache.Redis` | `Naravel.Cache`, `Naravel.Redis` | Redis through the shared StackExchange.Redis connection |
 
 ## What you get
 
@@ -22,12 +19,29 @@ Redis cache and distributed-lock providers for Naravel.Cache.
 - **Counters in one step.** `IncrementAsync` with a TTL sets the first expiry in the same Lua operation.
 - **One connection per server.** The store and its lock borrow the connection that `Naravel.Redis` owns, and equal connection strings share one.
 
-**Fencing limitation:** lease-loss cancellation is cooperative. A protected resource must atomically reject tokens not greater than its last accepted token. Redis replication is asynchronous, so failover can move the counter backwards; use a database sequence for hard monotonicity. Dynamic lock names grow the no-TTL counter key set, so keep names bounded or define a cleanup procedure.
+**Fencing limitation:** the guarantee is monotonic only while the Redis counter persists; it does not make fencing safe under failover or rollback. Lease-loss cancellation is cooperative, not a fence. A protected resource must atomically reject tokens not greater than its last accepted token. Redis replication is asynchronous, so use a database sequence or equivalent for hard monotonicity. Fence counters have no TTL; keep lock names bounded. There is no counter cleanup feature.
 
 ## Quick start
 
+Illustrative configuration: the named store needs a reachable Redis server.
+
+Illustrative: the C# quick start needs the same Redis server; the provider integration suite exercises the cache reads and writes.
+
 ```csharp
-builder.Services.AddNaravelCache(builder.Configuration).AddNaravelRedisCache(builder.Configuration);
+using Naravel.Cache.Abstractions;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddNaravelCache(builder.Configuration)
+    .AddNaravelRedisCache(builder.Configuration);
+var app = builder.Build();
+
+app.MapGet("/ready", async (ICacheStore cache, CancellationToken cancellationToken) =>
+{
+    await cache.SetAsync("ready", "ok", TimeSpan.FromMinutes(1), cancellationToken);
+    return (await cache.TryGetAsync<string>("ready", cancellationToken)).Value;
+});
+
+app.Run();
 ```
 
 ```json
@@ -35,6 +49,29 @@ builder.Services.AddNaravelCache(builder.Configuration).AddNaravelRedisCache(bui
 ```
 
 Inject `ICacheStore` as usual; it now reads and writes Redis. When other Naravel modules use the same Redis server, name a shared connection with `Connection` instead of `ConnectionString` (see `Naravel.Redis`).
+
+Expected result: `GET /ready` writes and returns `ok`.
+
+## Configuration
+
+| Key | Default | Valid values |
+|---|---|---|
+| `Cache:Default` | `memory` | A configured store name |
+| `Cache:Stores:<name>:Driver` | None | `redis` |
+| `Cache:Stores:<name>:Connection` | None | A configured `Redis:Stores:<name>` name |
+| `Cache:Stores:<name>:ConnectionString` | None | A StackExchange.Redis connection string; required when `Connection` is absent |
+| `Cache:Stores:<name>:Database` | `-1` | Integer greater than or equal to `-1` |
+| `Cache:Stores:<name>:Prefix` | Store name | Any string prefix |
+
+`Connection` and `ConnectionString` resolution and `Database` validation are implemented in [RedisCacheServiceCollectionExtensions.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Cache.Redis/RedisCacheServiceCollectionExtensions.cs).
+
+## Testing
+
+Use `CacheFake` to test cache-dependent application code without Redis. The `CacheFake_records_values_for_assertions` test in [DocsExampleTests.cs](https://github.com/km-arc/Naravel/blob/main/tests/Naravel.Cache.Tests/DocsExampleTests.cs) runs this pattern. The provider's live Redis behavior runs in CI's `Provider integration tests` job.
+
+## Limits and errors
+
+If neither Redis connection setting is supplied for the `redis` store, resolution throws `InvalidOperationException`: `Redis store 'redis' requires Connection or ConnectionString.` Redis failover can roll back the fencing counter; no claim of failover safety is made. The counter has no TTL and lock names must remain bounded.
 
 ## Related packages
 

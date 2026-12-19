@@ -8,7 +8,8 @@ namespace Naravel.Redis.Tests;
 // Runs the "Quickstart", "Errors", "Testing" and "Complete example" sections of docs/en/redis.md without a Redis server:
 // the opener hands out the counting stand-in of RedisManagerTests, so what is checked is what Naravel owns (names, strings, errors, disposal).
 // The commands of the guide (StringIncrementAsync, StringGetAsync) belong to StackExchange.Redis and need a server; they are not run here.
-// If a test here needs a change, the guide needs the same change.
+// The same connection and test-seam examples appear in docs/nuget/Naravel.Redis.md.
+// If a test here needs a change, keep both pages in sync.
 public sealed class DocsExampleTests
 {
     // Your IRedisConnection implementation of the complete example.
