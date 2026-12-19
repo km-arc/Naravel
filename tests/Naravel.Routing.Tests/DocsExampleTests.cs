@@ -118,7 +118,7 @@ public class DocsExampleTests
     }
 }
 
-// The Quickstart of docs/en/routing.md, run on TestServer instead of Kestrel.
+// The Quickstart of docs/en/routing.md and docs/nuget/Naravel.Routing.md, run on TestServer instead of Kestrel.
 public class DocsQuickstartTests
 {
     [Fact]
@@ -150,7 +150,8 @@ public class DocsQuickstartTests
     }
 }
 
-// The snippets of "Testing" in docs/en/routing.md. The host test is the guide's code, with the test class renamed.
+// The snippets of "Testing" in docs/en/routing.md and docs/nuget/Naravel.Routing.md.
+// The host test is the guide's code, with the test class renamed.
 public class DocsTestingTests
 {
     [Fact]

@@ -6,6 +6,7 @@ Read: `AGENTS.md`, `ROADMAP.md`, `roadmap/STAGE-TEMPLATE.md`, `CONTRIBUTING.md` 
 Touch: `docs/nuget/*.md` and the `DocsExampleTests.cs` files of the matching test projects.
 Out of scope: source/runtime changes, API or configuration changes, package/version changes, tagging, publishing, and later waves before the current wave's PR is merged.
 Decisions: use the page standard and wave order below exactly; verify every claim against source and tests.
+Owner-approved size exception (2026-12-16): the 500-line default does not apply to R39 waves; the 20-file limit and the accuracy rules still apply
 
 ## Tasks
 - [ ] **R39.T01 — Refresh wave 1 package pages:** update the listed pages and matching documentation-example tests. **Accept:** every page meets the page standard below, and every copyable code sample is covered by its matching test.

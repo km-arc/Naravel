@@ -257,7 +257,7 @@ public sealed class DocsExampleTests : IDisposable
         Invite("garbage", encrypter).Should().Be("invalid invite");
     }
 
-    // The test of the "Complete example" section, as written there.
+    // The test of the "Complete example" section, as written there and in docs/nuget/Naravel.Encryption.md.
     [Fact]
     public void Invite_token_round_trips_and_purposes_are_isolated()
     {

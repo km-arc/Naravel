@@ -8,6 +8,7 @@ namespace Naravel.Foundation.Tests;
 // application runs", "Choosing the registration overload", "Errors" and "Testing a module built on Foundation") and the
 // "Quick start" of docs/nuget/Naravel.Foundation.md, which is the same Greeter module. The guide's quickstart is a web
 // application; here its registrations and the calls of its endpoints run on a service provider, with no HTTP.
+// The task snippets on the package page use the same store, Extend and fake paths exercised here.
 // ShoutingGreeter, RemoteGreeter and FakeGreeter are only named in the guide, so their bodies below are this test's own.
 // If a test here needs a change, the guide and the package page need the same change.
 public sealed class DocsExampleTests
