@@ -73,10 +73,11 @@ This selects the matching provider packages and config placeholders; the chosen 
 ### How do I omit the database or generated tests?
 
 ```sh
-dotnet new naravel -n SmokeApp --database none --no-tests
+dotnet new naravel -n NoDatabaseApp --database none
+dotnet new naravel -n NoTestsApp --no-tests
 ```
 
-`none` omits the database packages, registration, and `config/database.json`; `--no-tests` omits `tests/`.
+`--database none` omits the database packages, registration, and `config/database.json`; `--no-tests` omits `tests/`. The options are separate so each generated-app choice can be verified independently.
 
 ### How do I add a job class to the generated app?
 
