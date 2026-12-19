@@ -1,8 +1,10 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Naravel.Queue;
 using Naravel.Queue.Dispatch;
 using Naravel.Queue.Extensions;
+using Naravel.Queue.File;
 using Naravel.Queue.Jobs;
 using Naravel.Queue.Memory;
 using Naravel.Queue.Serialization;
@@ -11,7 +13,8 @@ using Naravel.Queue.Testing;
 namespace Naravel.Queue.Tests;
 
 // Runs the quickstart and the registration and QueueFake examples in docs/en/queue.md and docs/nuget/Naravel.Queue.md.
-// If a test here needs a change, keep both pages in sync.
+// Queue.Memory uses this quickstart; provider pages reuse the tested QueueFake pattern.
+// If a test here needs a change, keep the linked pages in sync.
 public sealed class DocsExampleTests
 {
     public sealed class SendWelcomeEmailJob : Job
@@ -68,9 +71,37 @@ public sealed class DocsExampleTests
             id.Should().NotBeNullOrEmpty();
             (await SendWelcomeEmailJob.Handled.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().Be("ada@example.com:1");
         }
+
         finally
         {
             foreach (var service in hosted) await service.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task The_file_driver_quickstart_registers_its_configured_path()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "naravel-docs-file-" + Guid.NewGuid().ToString("N"));
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["NaravelQueue:Default"] = "disk",
+            ["NaravelQueue:Stores:disk:Driver"] = "file",
+            ["NaravelQueue:Stores:disk:Path"] = path
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddQueue(configuration).AddFileDriver(configuration);
+
+        try
+        {
+            await using var provider = services.BuildServiceProvider();
+            provider.GetRequiredService<QueueManager>().Connection("disk")
+                .Should().BeOfType<FileQueueDriver>();
+            Directory.Exists(path).Should().BeTrue();
+        }
+        finally
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
         }
     }
 

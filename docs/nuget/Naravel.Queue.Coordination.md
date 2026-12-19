@@ -7,12 +7,9 @@
 
 Optional Naravel.Queue job middleware that coordinates workers through Naravel.Cache locks and rate limits: WithoutOverlapping, RateLimited and ThrottlesExceptions.
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Queue.Coordination` |
-| **Targets** | .NET 10 |
-| **Needs** | `Naravel.Queue` and `Naravel.Cache`, which NuGet installs with it |
-| **Works with** | a shared cache store such as [`Naravel.Cache.Redis`](https://www.nuget.org/packages/Naravel.Cache.Redis) when workers run in several processes |
+| Package | Needs | Providers |
+|---|---|---|
+| `dotnet add package Naravel.Queue.Coordination` | `Naravel.Queue`, `Naravel.Cache` | A shared Cache provider such as [`Naravel.Cache.Redis`](https://www.nuget.org/packages/Naravel.Cache.Redis) for multiple processes |
 
 ## What you get
 
@@ -27,13 +24,37 @@ Optional Naravel.Queue job middleware that coordinates workers through Naravel.C
 
 ## Quick start
 
+Illustrative: the in-memory Cache and Queue stores make this a single-process example.
+
+```json
+{
+  "Cache": { "Default": "memory", "Stores": { "memory": { "Driver": "memory" } } },
+  "NaravelQueue": { "Default": "local", "Stores": { "local": { "Driver": "memory" } } }
+}
+```
+
 ```csharp
 using Naravel.Queue.Coordination;
+using Naravel.Queue.Dispatch;
+using Naravel.Queue.Extensions;
 using Naravel.Queue.Jobs;
+using Naravel.Queue.Memory;
 using Naravel.Queue.Middleware;
 
-builder.Services.AddNaravelCache(builder.Configuration);   // add AddNaravelRedisCache(...) from Naravel.Cache.Redis when several processes run workers
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddNaravelCache(builder.Configuration);
+builder.Services.AddQueue(builder.Configuration).AddMemoryDriver(builder.Configuration);
 builder.Services.AddQueueCoordination();
+builder.Services.AddQueueWorker();
+var app = builder.Build();
+
+app.MapPost("/invoices/{invoiceId:int}", async (int invoiceId, IJobDispatcher dispatcher) =>
+{
+    await dispatcher.DispatchAsync(new SyncInvoice { InvoiceId = invoiceId });
+    return Results.Accepted();
+});
+
+app.Run();
 
 public sealed class SyncInvoice : Job, IHasJobMiddleware
 {
@@ -50,7 +71,44 @@ public sealed class SyncInvoice : Job, IHasJobMiddleware
 }
 ```
 
-A job that is held back is released to its queue without using up an attempt. The locks and counters live in Naravel.Cache, so workers in several processes need a shared cache store such as Redis. The rate limiter is a fixed window, so around a window boundary it can let up to twice the limit through.
+Expected result: `POST /invoices/7` queues the job, and the worker runs it through the rate limiter and overlap lock. The registrations and middleware are exercised by `The_quickstart_job_runs_through_its_middleware_on_the_memory_worker` in [DocsExampleTests.cs](https://github.com/km-arc/Naravel/blob/main/tests/Naravel.Queue.Coordination.Tests/DocsExampleTests.cs).
+
+## Tasks
+
+### How do I avoid overlapping work?
+
+Use `WithoutOverlapping` with a stable resource key. Place `RateLimited` first when a held-back job should not acquire the lock; the quick start shows and tests that order.
+
+### How do I reject duplicate jobs at dispatch?
+
+Implement `IUniqueJob` and register `AddQueueCoordination`; `A_second_dispatch_of_a_unique_job_returns_null_and_another_key_does_not` verifies the duplicate is rejected.
+
+### How do I pause a job type after repeated exceptions?
+
+Illustrative: `ThrottlesExceptions` counts failures for its configured window and backoff; the constructor options and validation are covered in [DocsExampleTests.cs](https://github.com/km-arc/Naravel/blob/main/tests/Naravel.Queue.Coordination.Tests/DocsExampleTests.cs).
+
+```csharp
+new ThrottlesExceptions(maxExceptions: 5, window: TimeSpan.FromMinutes(2), backoff: TimeSpan.FromMinutes(1));
+```
+
+This package reads no configuration keys. `AddQueueCoordination` accepts an optional cache store name for its rate limiter.
+
+## Testing
+
+Use `QueueFake` to assert unique dispatch behavior without starting a worker or broker; `QueueFake_mimics_the_unique_gate_and_rejects_a_chain_with_its_own_message` runs the example. The middleware quick start uses the Memory queue and Cache.
+
+## Limits and errors
+
+`WithoutOverlapping` is a cooperative lease, not fencing: lease cancellation cannot stop already-running work, so a stale job can overlap a replacement unless the protected resource enforces its own fence. Workers in multiple processes need a shared Cache provider. Memcached lock operations throw `NotSupportedException`: `Memcached locks are unavailable because this provider cannot safely compare and delete lock owners.` Memcached therefore cannot back `WithoutOverlapping` or unique-job coordination; its counters are also unsupported, so it cannot back `RateLimited`. The fixed-window limiter may allow up to twice the configured limit around a window boundary.
+
+Missing Cache registration throws `InvalidOperationException`: `Naravel.Queue.Coordination needs a Cache lock and store. Call services.AddNaravelCache(configuration) (and a provider such as AddNaravelRedisCache for coordination across processes) before starting the host.`
+
+## Related packages
+
+| Package | Adds |
+|---|---|
+| [`Naravel.Queue`](https://www.nuget.org/packages/Naravel.Queue) | Job dispatch, workers and middleware |
+| [`Naravel.Cache`](https://www.nuget.org/packages/Naravel.Cache) | The lock and counter stores used by coordination |
 
 ## Learn more
 

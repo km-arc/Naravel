@@ -7,12 +7,9 @@
 
 Redis queue driver for Naravel.Queue, built on StackExchange.Redis - priority buckets, delayed jobs and automatic reclaim of jobs left behind by a crashed worker.
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Queue.Redis` |
-| **Targets** | .NET 10 |
-| **Needs** | `Naravel.Queue` and `Naravel.Redis`, which NuGet installs with it |
-| **Driver** | `redis`, added with `AddRedisDriver` |
+| Package | Needs | Providers |
+|---|---|---|
+| `dotnet add package Naravel.Queue.Redis` | `Naravel.Queue`, `Naravel.Redis` | Redis through the shared StackExchange.Redis connection |
 
 ## What you get
 
@@ -43,6 +40,8 @@ These scripts use keys built without a shared Redis Cluster hash tag. Their keys
 
 ## Quick start
 
+Illustrative: this configuration needs a reachable Redis server. The live provider suite is service-gated locally and runs in CI's `Provider integration tests` job.
+
 ```json
 {
   "NaravelQueue": {
@@ -56,13 +55,53 @@ These scripts use keys built without a shared Redis Cluster hash tag. Their keys
 
 ```csharp
 using Naravel.Queue.Extensions;
+using Naravel.Queue.Dispatch;
+using Naravel.Queue.Jobs;
 using Naravel.Queue.Redis;
 
+var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddQueue(builder.Configuration).AddRedisDriver(builder.Configuration);   // also registers Naravel.Redis
+builder.Services.AddJob<SendWelcomeEmail>("mail.welcome");
 builder.Services.AddQueueWorker();
+var app = builder.Build();
+
+app.MapPost("/welcome", async (IJobDispatcher dispatcher) =>
+{
+    await dispatcher.DispatchAsync(new SendWelcomeEmail());
+    return Results.Accepted();
+});
+
+app.Run();
+
+public sealed class SendWelcomeEmail : Job
+{
+    public override Task HandleAsync(JobContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+}
 ```
 
-A store needs a `ConnectionString`, or a `Connection` that names a Naravel.Redis store whose connection the driver then reuses. `VisibilityTimeoutSeconds` (default 300) is how long a job may stay reserved by a worker that has disappeared before it goes back to the queue, so set it above your longest job. It must be greater than zero: a store with zero, a negative number or NaN throws an `InvalidOperationException` that names the store, when the store is first resolved and before a connection is opened, and `new RedisQueueDriver(connection, timeout)` throws `ArgumentOutOfRangeException` for the same values. `SizeAsync` checks its token before each request, so a cancelled caller gets an `OperationCanceledException` without a round trip; a request already sent is not interrupted. Failed jobs are kept in memory unless you add `builder.Services.AddRedisFailedJobStore()`, which keeps them in a Redis hash (`netqueue:failed-jobs` unless you pass another key).
+Expected result: `POST /welcome` stores a job in the `redis` queue for the worker; reservations that expire are reclaimed.
+
+## Configuration
+
+| Key | Default | Valid values |
+|---|---|---|
+| `NaravelQueue:Default` | Empty; configure a store name | A configured queue store |
+| `NaravelQueue:Stores:<name>:Driver` | None | `redis` |
+| `NaravelQueue:Stores:<name>:Connection` | None | A configured `Redis:Stores:<name>` name |
+| `NaravelQueue:Stores:<name>:ConnectionString` | None | StackExchange.Redis connection string; required when `Connection` is absent |
+| `NaravelQueue:Stores:<name>:VisibilityTimeoutSeconds` | `300` | Positive number of seconds |
+
+`AddRedisDriver` reads these values in [RedisQueueDriver.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Queue.Redis/RedisQueueDriver.cs).
+
+## Testing
+
+Use `QueueFake` for application dispatch assertions without Redis; the `QueueFake_assertions_fail_with_the_messages_in_the_guide` test in [DocsExampleTests.cs](https://github.com/km-arc/Naravel/blob/main/tests/Naravel.Queue.Tests/DocsExampleTests.cs) runs the in-memory pattern. Redis driver integration tests run in CI's `Provider integration tests` job.
+
+## Limits and errors
+
+`VisibilityTimeoutSeconds` must be positive. Direct construction throws `ArgumentOutOfRangeException`: `The visibility timeout must be greater than zero.` An invalid configured value throws `InvalidOperationException` before opening a connection. Failed jobs stay in memory unless you register `AddRedisFailedJobStore`.
+
+Redis Cluster is not supported: the multi-key Lua scripts use keys without a shared hash tag and can fail with `CROSSSLOT`. Reservation IDs fence ack, release and failure operations for the current queue reservation; they do not make Redis failover safe.
 
 ## Related packages
 

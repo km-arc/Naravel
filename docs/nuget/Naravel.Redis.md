@@ -7,12 +7,9 @@
 
 Named, shared Redis connections for Naravel modules: one StackExchange.Redis multiplexer per name, owned and disposed by one manager.
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Redis` |
-| **Targets** | .NET 10 |
-| **Needs** | `Naravel.Foundation`, which NuGet installs with it (StackExchange.Redis comes with the package) |
-| **Used by** | [`Naravel.Cache.Redis`](https://www.nuget.org/packages/Naravel.Cache.Redis) and [`Naravel.Queue.Redis`](https://www.nuget.org/packages/Naravel.Queue.Redis) borrow their connection from it |
+| Package | Needs | Providers |
+|---|---|---|
+| `Naravel.Redis` | `Naravel.Foundation` | StackExchange.Redis; Cache.Redis and Queue.Redis borrow the named connections |
 
 ## What you get
 
@@ -24,6 +21,8 @@ Named, shared Redis connections for Naravel modules: one StackExchange.Redis mul
 
 ## Quick start
 
+Illustrative: the endpoint needs a reachable Redis server; the default connection and opener seam are tested without Redis in `DocsExampleTests`.
+
 ```json
 { "Redis": { "Default": "main", "Stores": { "main": { "ConnectionString": "localhost:6379" } } } }
 ```
@@ -31,7 +30,9 @@ Named, shared Redis connections for Naravel modules: one StackExchange.Redis mul
 ```csharp
 using Naravel.Redis;
 
+var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddNaravelRedis(builder.Configuration);
+var app = builder.Build();
 
 app.MapPost("/visits", async (RedisManager redis) =>
 {
@@ -39,7 +40,60 @@ app.MapPost("/visits", async (RedisManager redis) =>
     var db = multiplexer.GetDatabase();   // the real StackExchange.Redis IDatabase
     return Results.Ok(new { count = await db.StringIncrementAsync("visits") });
 });
+
+app.Run();
 ```
+
+Expected result: each `POST /visits` returns the next Redis-backed count.
+
+## Configuration
+
+| Key | Default | Valid values |
+|---|---|---|
+| `Redis:Default` | Empty; configure a store name | A configured store name |
+| `Redis:Stores:<name>:ConnectionString` | None | A StackExchange.Redis connection string |
+| `Redis:ConnectOnStartup` | `true` | `true` or `false` |
+| `Redis:FailFastOnStartup` | `false` | `true` or `false`; applies to startup warm-up |
+
+These are the only Naravel.Redis settings; StackExchange.Redis connection options belong in its connection string. See [RedisOptions.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Redis/RedisOptions.cs) and [RedisServiceCollectionExtensions.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Redis/RedisServiceCollectionExtensions.cs).
+
+## Tasks
+
+### How do I add a second named connection?
+
+Illustrative configuration; the named connection and runtime extension behavior are exercised by `The_complete_example_opens_its_second_connection_with_its_own_string_and_extends_at_run_time`.
+
+```json
+{ "Redis": { "Default": "main", "Stores": { "main": { "ConnectionString": "localhost:6379" }, "sessions": { "ConnectionString": "localhost:6379,defaultDatabase=2" } } } }
+```
+
+```csharp
+var sessions = redis.Connection("sessions");
+var multiplexer = await sessions.GetMultiplexerAsync(cancellationToken);
+```
+
+### How do I share a connection with Cache or Queue?
+
+Configure their store with `"Connection": "main"` and register the matching provider. Both providers borrow the manager-owned multiplexer; they do not dispose it.
+
+### How do I defer connection until first async use?
+
+Set `Redis:ConnectOnStartup` to `false`. The handle remains lazy and the first async operation opens the configured connection.
+
+## Testing
+
+Register a `Func<ConfigurationOptions, Task<IConnectionMultiplexer>>` opener before `AddNaravelRedis` to return a stand-in and verify names, opening, and disposal without a Redis server. The examples are exercised by [DocsExampleTests.cs](https://github.com/km-arc/Naravel/blob/main/tests/Naravel.Redis.Tests/DocsExampleTests.cs).
+
+## Limits and errors
+
+A configured store named `bad` without `ConnectionString` throws `InvalidOperationException`: `Redis connection 'bad' requires ConnectionString.` Connection failures are StackExchange.Redis exceptions and are retried on a later async use; this package does not provide Redis Cluster or Sentinel policy beyond what the connection string supports.
+
+## Related packages
+
+| Package | Adds |
+|---|---|
+| [`Naravel.Cache.Redis`](https://www.nuget.org/packages/Naravel.Cache.Redis) | Redis-backed Cache stores and locks |
+| [`Naravel.Queue.Redis`](https://www.nuget.org/packages/Naravel.Queue.Redis) | Redis-backed queues |
 
 ## Learn more
 

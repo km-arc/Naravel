@@ -11,7 +11,8 @@ using Naravel.Queue.Testing;
 namespace Naravel.Queue.Coordination.Tests;
 
 // Runs the quickstart, the unique job example, the Testing example and the messages of docs/en/queue-coordination.md.
-// If a test here needs a change, the guide needs the same change.
+// The same quickstart and unique-job examples appear in docs/nuget/Naravel.Queue.Coordination.md.
+// If a test here needs a change, keep both pages in sync.
 public sealed class DocsExampleTests
 {
     public sealed class SyncInvoiceJob : Job, IHasJobMiddleware

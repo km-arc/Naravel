@@ -15,7 +15,8 @@ using Naravel.Queue.Serialization;
 namespace Naravel.Queue.Encryption.Tests;
 
 // Runs the queue parts of docs/en/encryption.md: the job of "Encrypted queue jobs", its "Errors" and its "Testing" examples.
-// If a test here needs a change, the guide needs the same change.
+// The same encrypted-job and test-double examples appear in docs/nuget/Naravel.Queue.Encryption.md.
+// If a test here needs a change, keep both pages in sync.
 public sealed class DocsExampleTests
 {
     private const string Card = "4242424242424242";

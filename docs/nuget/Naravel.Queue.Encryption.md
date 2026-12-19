@@ -7,12 +7,9 @@
 
 Optional Naravel.Queue adapter that encrypts the payload of jobs marked IShouldBeEncrypted with ASP.NET Core Data Protection. Unmarked jobs keep the existing wire format.
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Queue.Encryption` |
-| **Targets** | .NET 10 |
-| **Needs** | `Naravel.Encryption` and `Naravel.Queue`, which NuGet installs with it, and a queue driver package of your own |
-| **Marker** | `IShouldBeEncrypted`, an empty interface on the job class |
+| Package | Needs | Providers |
+|---|---|---|
+| `dotnet add package Naravel.Queue.Encryption` | `Naravel.Encryption`, `Naravel.Queue`, and a queue driver package | ASP.NET Core Data Protection |
 
 ## What you get
 
@@ -23,12 +20,26 @@ Optional Naravel.Queue adapter that encrypts the payload of jobs marked IShouldB
 
 ## Quick start
 
+Illustrative: the shared key-ring path is deployment-specific. The test suite uses an ephemeral in-memory Data Protection provider.
+
+```json
+{
+  "NaravelQueue": {
+    "Default": "local",
+    "Stores": { "local": { "Driver": "memory" } }
+  }
+}
+```
+
 ```csharp
+using Microsoft.AspNetCore.DataProtection;
+using Naravel.Queue.Dispatch;
 using Naravel.Queue.Encryption;
 using Naravel.Queue.Extensions;
 using Naravel.Queue.Jobs;
 using Naravel.Queue.Memory;
 
+var builder = WebApplication.CreateBuilder(args);
 // AddMemoryDriver comes from Naravel.Queue.Memory, which this package does not install: use the driver package you already have
 // AddQueue goes first: the encryption wraps the job serializer that it registers
 builder.Services.AddQueue(builder.Configuration).AddMemoryDriver(builder.Configuration);
@@ -36,6 +47,17 @@ builder.Services.AddDataProtection()                                            
     .SetApplicationName("my-shop")
     .PersistKeysToFileSystem(new DirectoryInfo("/shared/keys"));
 builder.Services.AddNaravelQueueEncryption();
+builder.Services.AddJob<ChargeCard>("charge-card");
+builder.Services.AddQueueWorker();
+var app = builder.Build();
+
+app.MapPost("/charges", async (IJobDispatcher dispatcher) =>
+{
+    await dispatcher.DispatchAsync(new ChargeCard { CardNumber = "4242424242424242" });
+    return Results.Accepted();
+});
+
+app.Run();
 
 public sealed class ChargeCard : Job, IShouldBeEncrypted
 {
@@ -46,7 +68,25 @@ public sealed class ChargeCard : Job, IShouldBeEncrypted
 }
 ```
 
-Call `AddNaravelQueueEncryption` in every application that dispatches marked jobs and in every worker: a dispatching application without it sends a marked job as plaintext, and a worker without it cannot decrypt one. If a producer and its worker do not share the key ring and the application name, the worker cannot decrypt and every marked job fails with `DecryptException`. A job that was queued as plaintext before its class was marked is refused unless you set `AddNaravelQueueEncryption(o => o.AcceptPlaintextForMarkedJobs = true)` for a deploy window. `AddNaravelQueueEncryption` throws if `AddQueue` has not been called before it.
+Expected result: the job payload uses the `naravel:enc:v1:` envelope and does not contain the plaintext card number.
+
+## Configuration
+
+This package reads no JSON configuration keys. Configure the option through the `AddNaravelQueueEncryption` delegate.
+
+| Option | Default | Valid values |
+|---|---|---|
+| `QueueEncryptionOptions.AcceptPlaintextForMarkedJobs` | `false` | `true` or `false`; `true` is intended only for a migration window |
+
+## Testing
+
+The tests use `EphemeralDataProtectionProvider` and the Memory queue. `A_charge_card_job_is_stored_as_an_envelope_and_reads_back` and `A_worker_reads_the_job_only_when_it_shares_the_key_ring` in [DocsExampleTests.cs](https://github.com/km-arc/Naravel/blob/main/tests/Naravel.Queue.Encryption.Tests/DocsExampleTests.cs) exercise the examples.
+
+## Limits and errors
+
+Register `AddNaravelQueueEncryption` in every producer and worker. They must share a Data Protection key ring and application name. A payload that cannot be decrypted throws `DecryptException`: `A queued job payload could not be decrypted. First check that this worker and the application that queued the job share the same Data Protection key ring and application name; then check that the payload was not altered and that every worker runs a version that understands the envelope.` A marked plaintext job is refused by default.
+
+Calling the registration before `AddQueue` throws `InvalidOperationException`: `No IJobSerializer is registered. Call AddQueue before AddNaravelQueueEncryption.`
 
 ## Related packages
 

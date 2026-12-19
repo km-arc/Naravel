@@ -7,12 +7,9 @@
 
 In-process "memory" queue driver for Naravel.Queue - zero dependencies, ideal for tests and local development.
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Queue.Memory` |
-| **Targets** | .NET 10 |
-| **Needs** | `Naravel.Queue`, which NuGet installs with it |
-| **Driver** | `memory`, added with `AddMemoryDriver` |
+| Package | Needs | Providers |
+|---|---|---|
+| `dotnet add package Naravel.Queue.Memory` | `Naravel.Queue` | In-process memory |
 
 ## What you get
 
@@ -23,6 +20,8 @@ In-process "memory" queue driver for Naravel.Queue - zero dependencies, ideal fo
 
 ## Quick start
 
+The worker flow is exercised by `The_quickstart_job_runs_on_the_memory_worker` in [DocsExampleTests.cs](https://github.com/km-arc/Naravel/blob/main/tests/Naravel.Queue.Tests/DocsExampleTests.cs).
+
 ```json
 {
   "NaravelQueue": {
@@ -32,15 +31,53 @@ In-process "memory" queue driver for Naravel.Queue - zero dependencies, ideal fo
 }
 ```
 
+Illustrative: the quick start uses a single-process Memory queue; its registration and worker flow are tested in the Queue documentation examples.
+
 ```csharp
+using Naravel.Queue.Dispatch;
 using Naravel.Queue.Extensions;
+using Naravel.Queue.Jobs;
 using Naravel.Queue.Memory;
 
+var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddQueue(builder.Configuration).AddMemoryDriver(builder.Configuration);
+builder.Services.AddJob<SendWelcomeEmail>("mail.welcome");
 builder.Services.AddQueueWorker();
+var app = builder.Build();
+
+app.MapPost("/welcome", async (IJobDispatcher dispatcher) =>
+{
+    await dispatcher.DispatchAsync(new SendWelcomeEmail());
+    return Results.Accepted();
+});
+
+app.Run();
+
+public sealed class SendWelcomeEmail : Job
+{
+    public override Task HandleAsync(JobContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+}
 ```
 
-The `memory` store has no settings. Jobs live in the process: they are gone when it stops, and a second process cannot see them. The jobs are kept per store name for the whole process, so two hosts in one process that use the same store name share them, which matters in tests. For jobs that must survive a restart or run on another machine, use another driver package; the job classes stay the same.
+Expected result: `POST /welcome` queues the job and the in-process worker can process it.
+
+## Configuration
+
+| Key | Default | Valid values |
+|---|---|---|
+| `NaravelQueue:Default` | Empty; configure a store name | A configured queue store |
+| `NaravelQueue:Stores:<name>:Driver` | None | `memory` |
+| `NaravelQueue:Stores:<name>:VisibilityTimeoutSeconds` | `300` | Positive number of seconds |
+
+`AddMemoryDriver` reads the visibility timeout and uses the store name to isolate state; see [MemoryQueueDriver.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Queue.Memory/MemoryQueueDriver.cs).
+
+## Testing
+
+`MemoryQueueDriver` is the package's in-process test double. The quickstart test starts the worker and verifies the dispatched job runs; `QueueFake` is available for tests that only need to assert dispatch without a worker.
+
+## Limits and errors
+
+Jobs are lost when the process stops and are not shared with other processes. Each store name has separate in-process state. A `local` store configured with `VisibilityTimeoutSeconds` set to `0` throws `InvalidOperationException` when resolved: `The Memory queue store 'local' has VisibilityTimeoutSeconds '0', which is not greater than zero. Set it above the longest job; the default is 300.`
 
 ## Related packages
 
