@@ -18,7 +18,8 @@ dotnet add package Microsoft.EntityFrameworkCore.Sqlite
 
 ## Quick start
 
-This minimal API starts with one account at 500 minor currency units. A successful charge updates the account and inserts its audit row in the same EF-owned transaction.
+This minimal API starts with one account at 500 minor currency units. A successful charge updates the account and inserts a charge row in the same EF-owned transaction.
+The ASP.NET host and route wrapper are illustrative; `DocsExampleTests` binds the same connection-string key and runs the database transaction against in-memory SQLite without starting an HTTP listener.
 
 `appsettings.json`:
 

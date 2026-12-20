@@ -18,6 +18,7 @@ dotnet add package Naravel.Database.MySql
 ## Quick start
 
 This registration-only example does not contact the server. It prints the configured connection name and dialect; a query opens the connection.
+The ASP.NET host wrapper is illustrative; `DocsExampleTests` binds this JSON to the real registration and checks the displayed connection name and dialect without starting a listener.
 
 `appsettings.json`:
 

@@ -18,6 +18,7 @@ dotnet add package Naravel.Database.Sqlite
 ## Quick start
 
 This example registers a file-backed SQLite connection and prints its name and dialect. No file is created until a database operation opens it.
+The ASP.NET host wrapper is illustrative; `DocsExampleTests` binds this JSON to the real registration and checks the displayed connection name and dialect without starting a listener.
 
 `appsettings.json`:
 
