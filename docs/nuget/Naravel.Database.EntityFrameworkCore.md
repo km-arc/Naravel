@@ -5,54 +5,143 @@
 [![.NET 10](https://img.shields.io/badge/.NET-10-512BD4.svg)](https://dotnet.microsoft.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/km-arc/Naravel/blob/main/LICENSE)
 
-EF Core interop for Naravel.Database: a DbContext and the query builder share one connection and one transaction.
+Run Naravel query-builder statements on an EF Core `DbContext` connection and its current transaction.
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Database.EntityFrameworkCore` |
-| **Targets** | .NET 10 |
-| **Needs** | `Naravel.Database` and `Microsoft.EntityFrameworkCore.Relational`, which NuGet installs with it, and the EF Core provider that your own `DbContext` uses |
-| **Providers** | SQLite, SQL Server, PostgreSQL (Npgsql) and MySQL |
+| Package | Needs | Providers |
+|---|---|---|
+| `Naravel.Database.EntityFrameworkCore` | `Naravel.Database`, EF Core Relational, and the EF provider used by the app | SQLite, SQL Server, PostgreSQL (Npgsql), MySQL |
 
-## What you get
-
-- **A builder query on the context.** `dbContext.Query("table")` starts a query on the context's own connection and its current transaction.
-- **One unit of work.** An EF `SaveChangesAsync` and a builder write commit or roll back together, in the transaction you begin on the context.
-- **Atomic statements beside tracked entities.** Entities and change tracking stay in EF Core, while a guarded `DecrementAsync` or a bulk statement runs in the builder.
-- **Listeners and the query log still see it.** `naravelDatabase.Using(dbContext)` returns an `IDatabase` on the context's connection and transaction.
+```sh
+dotnet add package Naravel.Database.EntityFrameworkCore
+dotnet add package Microsoft.EntityFrameworkCore.Sqlite
+```
 
 ## Quick start
 
+This minimal API starts with one account at 500 minor currency units. A successful charge updates the account and inserts a charge row in the same EF-owned transaction.
+The ASP.NET host and route wrapper are illustrative; `DocsExampleTests` binds the same connection-string key and runs the database transaction against in-memory SQLite without starting an HTTP listener.
+
+`appsettings.json`:
+
+```json
+{ "ConnectionStrings": { "Accounts": "Data Source=accounts.db" } }
+```
+
+`Program.cs`:
+
 ```csharp
 using Microsoft.EntityFrameworkCore;
-using Naravel.Database.EntityFrameworkCore;   // adds dbContext.Query("table") and database.Using(dbContext)
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Naravel.Database.EntityFrameworkCore;
 
-// db is your own DbContext, "Accounts" is the table that EF maps for your Accounts DbSet, and fromId, toId and amount are yours
-await using var transaction = await db.Database.BeginTransactionAsync(ct);   // EF Core owns the transaction: begin it before the first builder call
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddDbContext<AccountsDb>(options =>
+    options.UseSqlite(builder.Configuration.GetConnectionString("Accounts")));
+var app = builder.Build();
 
-var debited = await db.Query("Accounts")
-    .Where("Id", fromId)
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<AccountsDb>();
+    await db.Database.EnsureCreatedAsync();
+    if (!await db.Accounts.AnyAsync())
+    {
+        db.Accounts.Add(new Account { Id = 1, Balance = 500 });
+        await db.SaveChangesAsync();
+    }
+}
+
+app.MapPost("/accounts/{id:int}/charge", async (int id, long amount, AccountsDb db, CancellationToken ct) =>
+{
+    await using var transaction = await db.Database.BeginTransactionAsync(ct);
+    var changed = await db.Query("Accounts")
+        .Where("Id", id)
+        .Where("Balance", ">=", amount)
+        .DecrementAsync("Balance", amount, cancellationToken: ct);
+    if (changed == 0) return Results.NotFound();
+
+    var balance = await db.Accounts.Where(account => account.Id == id).Select(account => account.Balance).SingleAsync(ct);
+    db.Charges.Add(new Charge { AccountId = id, Amount = amount });
+    await db.SaveChangesAsync(ct);
+    await transaction.CommitAsync(ct);
+    return Results.Ok(new { balance });
+});
+
+app.Run();
+
+public sealed class Account { public int Id { get; set; } public long Balance { get; set; } }
+public sealed class Charge { public int Id { get; set; } public int AccountId { get; set; } public long Amount { get; set; } }
+public sealed class AccountsDb(DbContextOptions<AccountsDb> options) : DbContext(options)
+{
+    public DbSet<Account> Accounts => Set<Account>();
+    public DbSet<Charge> Charges => Set<Charge>();
+}
+```
+
+`POST /accounts/1/charge?amount=125` returns `{"balance":375}`. The builder update and EF insert commit together; use the table and column names mapped by EF Core.
+
+## How do I query a table through the context?
+
+`DbContext.Query` executes on that context's connection and current transaction:
+
+```csharp
+var rows = await db.Query("Accounts").Where("Balance", ">=", 100).GetAsync();
+```
+
+The query builder bypasses EF change tracking. Reload tracked entities or query with `AsNoTracking()` after a builder write.
+
+## How do I include builder calls in an EF transaction?
+
+Start and finish the transaction on the context. The builder joins it and does not commit or roll back a transaction it did not start:
+
+```csharp
+await using var transaction = await db.Database.BeginTransactionAsync(ct);
+var changed = await db.Query("Accounts")
+    .Where("Id", id)
     .Where("Balance", ">=", amount)
-    .DecrementAsync("Balance", amount, cancellationToken: ct);               // one guarded, atomic UPDATE on the context's connection
-if (debited == 0)
-    throw new InvalidOperationException("Unknown account or insufficient funds.");   // no commit: disposing the transaction rolls back
-
-await db.Query("Accounts").Where("Id", toId).IncrementAsync("Balance", amount, cancellationToken: ct);
-await db.SaveChangesAsync(ct);                                               // EF Core changes are saved in the same transaction
+    .DecrementAsync("Balance", amount);
+if (changed == 0) return;
+db.Charges.Add(new Charge { AccountId = id, Amount = amount });
+await db.SaveChangesAsync(ct);
 await transaction.CommitAsync(ct);
 ```
 
-For `dbContext.Query(...)` only EF Core needs registering. The query builder only joins the transaction that is current when each command runs, so begin and finish it on the context; it never commits or rolls back one it did not start. The builder bypasses EF change tracking: an entity you already loaded does not see a builder update until you reload it or read it with `AsNoTracking()`. Use the table and column names that EF maps. For `naravelDatabase.Using(dbContext)`, register `AddNaravelDatabase` as usual.
+## How do I send queries through Naravel's listeners?
+
+Register `Naravel.Database` as usual, then borrow the context through `IDatabase.Using`:
+
+```csharp
+var borrowed = naravelDatabase.Using(db);
+var count = await borrowed.ScalarAsync<long>("select count(*) from Accounts", cancellationToken: ct);
+```
+
+## How do I test without a database server?
+
+Keep an in-memory SQLite connection open for the lifetime of the context:
+
+```csharp
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+
+await using var connection = new SqliteConnection("Data Source=:memory:");
+await connection.OpenAsync();
+var options = new DbContextOptionsBuilder<AccountsDb>().UseSqlite(connection).Options;
+await using var db = new AccountsDb(options);
+await db.Database.EnsureCreatedAsync();
+```
+
+`DocsExampleTests` runs the connection-string lookup and database operations using this in-memory setup; it does not start the illustrative web host.
+
+## Configuration
+
+The adapter declares no Naravel options or configuration section. The quick start's `ConnectionStrings:Accounts` is the application's standard connection-string entry, read by `GetConnectionString("Accounts")`; its value must be accepted by the EF Core provider selected by the application.
+
+## Limits and errors
+
+- Begin, commit, and roll back transactions on the `DbContext`. A database borrowed from it refuses to start its own transaction with `InvalidOperationException`: `A database borrowed from a DbContext does not start transactions: neither side commits a transaction it did not begin. Start it on the DbContext (context.Database.BeginTransactionAsync); the query builder joins it automatically.`
+- The adapter supports relational SQLite, SQL Server, PostgreSQL (Npgsql), and MySQL providers. Entities, migrations, and change tracking remain EF Core responsibilities.
 
 ## Related packages
 
-| Package | Adds |
-|---|---|
-| [`Naravel.Database`](https://www.nuget.org/packages/Naravel.Database) | The query builder, named connections and raw SQL |
-
-## Learn more
-
-- Database: [English guide](https://github.com/km-arc/Naravel/blob/main/docs/en/database.md)
-- [Changelog](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md) · [Source and issues](https://github.com/km-arc/Naravel) · MIT license
-
-Part of [Naravel](https://github.com/km-arc/Naravel): Laravel's names, .NET's type system. All Naravel packages share one version.
+- [`Naravel.Database`](https://github.com/km-arc/Naravel/blob/main/docs/nuget/Naravel.Database.md) — query builder, named connections, and raw SQL.
+- [Database guide](https://github.com/km-arc/Naravel/blob/main/docs/en/database.md#one-transaction-for-ef-core-and-the-query-builder)

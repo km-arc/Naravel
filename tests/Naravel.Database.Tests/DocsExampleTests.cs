@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Naravel.Database;
 using Naravel.Database.Testing;
 using Naravel.Foundation;
 
@@ -136,6 +138,51 @@ public sealed class DocsExampleTests
         FluentActions.Invoking(() => provider.GetRequiredService<IDatabase>().Table("users"))
             .Should().Throw<InvalidOperationException>()
             .WithMessage($"The {driver} database connection 'main' needs 'ConnectionString' in its configuration section.");
+    }
+
+    [Theory]
+    [InlineData("sqlite", "Path", "app.db", DatabaseDialect.Sqlite)]
+    [InlineData("mysql", "ConnectionString", "Server=localhost;Port=3306;Database=app;User ID=app", DatabaseDialect.MySql)]
+    [InlineData("pgsql", "ConnectionString", "Host=localhost;Port=5432;Database=app;Username=app", DatabaseDialect.Postgres)]
+    [InlineData("sqlserver", "ConnectionString", "Server=localhost,1433;Database=app;User Id=app", DatabaseDialect.SqlServer)]
+    public void Provider_quickstarts_bind_their_configuration_without_opening_a_server(
+        string driver,
+        string setting,
+        string value,
+        DatabaseDialect expectedDialect)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Database:Default"] = "main",
+            ["Database:Connections:main:Driver"] = driver,
+            [$"Database:Connections:main:{setting}"] = value,
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddNaravelDatabase(configuration);
+        switch (driver)
+        {
+            case "sqlite":
+                services.AddNaravelSqliteDatabase(configuration);
+                break;
+            case "mysql":
+                services.AddNaravelMySqlDatabase(configuration);
+                break;
+            case "pgsql":
+                services.AddNaravelPostgresDatabase(configuration);
+                break;
+            case "sqlserver":
+                services.AddNaravelSqlServerDatabase(configuration);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(driver), driver, "Unknown database driver.");
+        }
+
+        using var provider = services.BuildServiceProvider();
+        provider.GetRequiredService<IOptions<DatabaseOptions>>().Value.Default.Should().Be("main");
+        var connection = provider.GetRequiredService<DatabaseManager>().Connection("main");
+        connection.Name.Should().Be("main");
+        connection.Dialect.Should().Be(expectedDialect);
+        $"{connection.Name}: {connection.Dialect}".Should().Be($"main: {expectedDialect}");
     }
 
     [Fact]

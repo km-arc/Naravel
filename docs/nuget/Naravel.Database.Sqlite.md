@@ -7,44 +7,78 @@
 
 SQLite driver for Naravel.Database, built on Microsoft.Data.Sqlite.
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Database.Sqlite` |
-| **Targets** | .NET 10 |
-| **Needs** | `Naravel.Database`, which NuGet installs with it |
-| **Driver** | `sqlite` |
+| Package | Needs | Providers |
+|---|---|---|
+| `Naravel.Database.Sqlite` | `Naravel.Database` (installed transitively) | SQLite through Microsoft.Data.Sqlite; driver value `sqlite` |
 
-## What you get
-
-- **No server to run.** SQLite runs inside your process, from a file or in memory.
-- **In-memory databases that last.** `:memory:` becomes a uniquely named shared-cache database that stays open until the driver is disposed, so every call sees the same data and two connection names never share one.
-- **The whole query builder.** Fluent queries, raw SQL and transactions from `Naravel.Database`, written in SQLite's dialect.
-- **Pooled connections.** Each call opens a pooled `Microsoft.Data.Sqlite` connection.
+```sh
+dotnet add package Naravel.Database.Sqlite
+```
 
 ## Quick start
 
+This example registers a file-backed SQLite connection and prints its name and dialect. No file is created until a database operation opens it.
+The ASP.NET host wrapper is illustrative; `DocsExampleTests` binds this JSON to the real registration and checks the displayed connection name and dialect without starting a listener.
+
+`appsettings.json`:
+
 ```json
-{ "Database": { "Default": "main", "Connections": { "main": { "Driver": "sqlite", "Path": "app.db" } } } }
+{ "Database": { "Default": "main", "Connections": {
+  "main": { "Driver": "sqlite", "Path": "app.db" }
+} } }
 ```
+
+`Program.cs`:
 
 ```csharp
-builder.Services.AddNaravelDatabase(builder.Configuration);         // from Naravel.Database; the order of the two calls does not matter
+using Naravel.Database;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddNaravelDatabase(builder.Configuration);
 builder.Services.AddNaravelSqliteDatabase(builder.Configuration);
+var app = builder.Build();
+var connection = app.Services.GetRequiredService<DatabaseManager>().Connection("main");
+Console.WriteLine($"{connection.Name}: {connection.Dialect}");
+await app.RunAsync();
 ```
 
-A connection takes either `Path` (a file, or `:memory:`) or a full `ConnectionString`; with neither, the first use fails with an `InvalidOperationException` that names both keys. SQLite refuses `LockForUpdate`, `SharedLock` and `WhereFullText`.
+Expected startup output: `main: Sqlite`. For an in-memory database, set `Path` to `:memory:`; its data lives until the driver is disposed.
+
+## Configuration
+
+| Key | Default | Valid values |
+|---|---|---|
+| `Database:Default` | No built-in default | Name of a configured connection |
+| `Database:Connections:<name>:Driver` | None | `sqlite` |
+| `Database:Connections:<name>:Path` | None | A file path or `:memory:`; use this or `ConnectionString` |
+| `Database:Connections:<name>:ConnectionString` | None | Microsoft.Data.Sqlite connection string; use this or `Path` |
+
+## Testing
+
+The `DatabaseFake` from the base package tests application code without a server or file:
+
+```csharp
+using FluentAssertions;
+using Naravel.Database.Testing;
+
+// LeaderboardService is application code that accepts IDatabase.
+var fake = new DatabaseFake().ReturnRows(
+    [new Dictionary<string, object?> { ["id"] = 1 }],
+    sqlContains: "from \"users\"");
+var rows = await new LeaderboardService(fake).TopAsync(10);
+rows.Should().ContainSingle();
+fake.AssertExecuted(q => q.Sql.Contains("\"votes\" >=") && (int)q.Bindings[0]! == 10);
+```
+
+`DocsExampleTests` verifies the fake. Its SQLite quick-start configuration is resolved through the real registration and manager.
+
+## Limits and errors
+
+Resolving a configured SQLite connection with neither `ConnectionString` nor `Path` throws `InvalidOperationException`: `The sqlite database connection 'main' needs either 'ConnectionString' or 'Path' in its configuration section.`
+
+In-memory connections are given a shared-cache database that remains available while the driver is alive. SQLite refuses `LockForUpdate`, `SharedLock`, and `WhereFullText`; see the [database dialect contract](https://github.com/km-arc/Naravel/blob/main/docs/en/database-dialects.md).
 
 ## Related packages
 
-| Package | Adds |
-|---|---|
-| [`Naravel.Database`](https://www.nuget.org/packages/Naravel.Database) | The query builder and named connections that this driver plugs into |
-| [`Naravel.Database.EntityFrameworkCore`](https://www.nuget.org/packages/Naravel.Database.EntityFrameworkCore) | A DbContext and the query builder share one connection and one transaction |
-
-## Learn more
-
-- Database: [English guide](https://github.com/km-arc/Naravel/blob/main/docs/en/database.md)
-- Database dialect differences: [English guide](https://github.com/km-arc/Naravel/blob/main/docs/en/database-dialects.md)
-- [Changelog](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md) · [Source and issues](https://github.com/km-arc/Naravel) · MIT license
-
-Part of [Naravel](https://github.com/km-arc/Naravel): Laravel's names, .NET's type system. All Naravel packages share one version.
+- [`Naravel.Database`](https://github.com/km-arc/Naravel/blob/main/docs/nuget/Naravel.Database.md) — query builder and named connections.
+- [`Naravel.Database.EntityFrameworkCore`](https://github.com/km-arc/Naravel/blob/main/docs/nuget/Naravel.Database.EntityFrameworkCore.md) — EF Core connection and transaction interop.
