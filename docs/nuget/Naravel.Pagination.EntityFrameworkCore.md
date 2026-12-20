@@ -5,66 +5,81 @@
 [![.NET 10](https://img.shields.io/badge/.NET-10-512BD4.svg)](https://dotnet.microsoft.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/km-arc/Naravel/blob/main/LICENSE)
 
-PaginateAsync, SimplePaginateAsync and CursorPaginateAsync for EF Core queries, returning Naravel.Pagination results. Keyset (cursor) paging applies both the order and the filter from one key declaration.
+EF Core adapter for length-aware, simple and cursor pagination.
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Pagination.EntityFrameworkCore` |
-| **Targets** | .NET 10 |
-| **Needs** | `Naravel.Pagination` and `Microsoft.EntityFrameworkCore`, which NuGet installs with it, and the EF Core provider that your own `DbContext` uses |
-
-## What you get
-
-- **Three kinds of page.** `PaginateAsync` returns a `Paginated<T>` with a total, `SimplePaginateAsync` a `SimplePaginated<T>` with no count, and `CursorPaginateAsync` a `CursorPaginated<T>` read by keyset.
-- **Laravel's page shape.** A page serializes as `data`, `links` and `meta`, and `WithPath` sets where the links point.
-- **One key declaration.** `k.By(p => p.CreatedAt, descending: true).Then(p => p.Id)` gives the cursor query its order and its filter.
-- **Back and forth.** `NextCursor` and `PreviousCursor` walk a feed in both directions, and an exact fit does not invent a next page.
+| Package | Needs | Providers |
+|---|---|---|
+| `dotnet add package Naravel.Pagination.EntityFrameworkCore` | `Naravel.Pagination`, EF Core, and an EF provider | The provider used by the application's `DbContext` |
 
 ## Quick start
 
 ```csharp
-using Naravel.Pagination;   // PaginateAsync, SimplePaginateAsync and CursorPaginateAsync extend IQueryable<T>
+using Naravel.Pagination;
 
-// AppDb and its Posts set are your own DbContext and entity.
-app.MapGet("/posts", async (AppDb db, int? page, CancellationToken ct) =>
+app.MapGet("/posts", async (AppDb db, int page = 1, CancellationToken ct = default) =>
 {
-    var posts = await db.Posts.OrderBy(p => p.Id).PaginateAsync(page ?? 1, 15, ct);
-    return Results.Ok(posts.WithPath("/posts"));   // Results is ASP.NET Core; the page serializes as data, links and meta
+    var posts = await db.Posts.OrderBy(p => p.Id).PaginateAsync(page, 15, ct);
+    return Results.Ok(posts.WithPath("/posts"));
 });
 ```
 
-The offset forms need an ordered query: one without `OrderBy` throws `InvalidOperationException`. A page below 1 is read as page 1, a page size below 1 throws `ArgumentOutOfRangeException`, and a size above `PaginationOptions.MaxPerPage` (100 unless you pass your own options) is reduced to it. `SimplePaginateAsync` takes the same arguments and runs no count.
+The offset query executes a count and a page. `page` below 1 is treated as 1. `SimplePaginateAsync` runs without the count.
 
-For a feed, declare keys instead of ordering the query:
+## Tasks
+
+### How do I page a feed by cursor?
+
+Declare the sort and unique key once:
 
 ```csharp
-app.MapGet("/feed", async (AppDb db, string? cursor, CancellationToken ct) =>
-{
-    try
-    {
-        var feed = await db.Posts.CursorPaginateAsync(k => k.By(p => p.CreatedAt, descending: true).Then(p => p.Id), 15, cursor, ct);
-        return Results.Ok(feed.WithPath("/feed"));
-    }
-    catch (InvalidCursorException)
-    {
-        return Results.BadRequest("invalid cursor");
-    }
-});
+var feed = await db.Posts.CursorPaginateAsync(
+    k => k.By(p => p.CreatedAt, descending: true).Then(p => p.Id),
+    15,
+    cursor,
+    ct);
 ```
 
-The keys together must be unique, so end with the primary key: if two rows share every key, one of them can be skipped or repeated, and the helper cannot check that. A cursor is a position, not a secret and not a permission. It is not signed, so a client can edit it, and one that cannot be read throws `InvalidCursorException`.
+The docs test runs this against in-memory SQLite.
 
-Cursor key CLR types and member paths must be non-nullable; nullable `By`/`Then` keys throw `NotSupportedException` when declared. EF optionality configured on a CLR-nonnullable member cannot be inspected at declaration time, so a null page-boundary value still throws `InvalidOperationException`. See the [cursor key rules](https://github.com/km-arc/Naravel/blob/main/docs/en/pagination.md#cursor-paging).
+### How do I map the cursor to HTTP 400?
+
+Catch `InvalidCursorException`:
+
+```csharp
+try { /* CursorPaginateAsync */ }
+catch (InvalidCursorException) { return Results.BadRequest(); }
+```
+
+### How do I test without a server?
+
+Use an open in-memory SQLite connection and the EF Core provider:
+
+```csharp
+using var connection = new SqliteConnection("Data Source=:memory:");
+connection.Open();
+var options = new DbContextOptionsBuilder<AppDb>().UseSqlite(connection).Options;
+```
+
+The package tests seed 25 rows and verify length-aware, simple and cursor pages.
+
+## Configuration
+
+No JSON configuration keys are added by this package. Provider and context configuration are EF Core's own.
+
+## Testing
+
+The existing in-memory SQLite docs tests cover offset, simple and keyset paging. No database service or ASP.NET server is required.
+
+## Limits and errors
+
+- An unordered `PaginateAsync` or `SimplePaginateAsync` query throws `InvalidOperationException`: `The query has no OrderBy. A page of an unordered query is not stable; order it, ending with a unique column.` at [PaginationQueryableExtensions.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Pagination.EntityFrameworkCore/PaginationQueryableExtensions.cs):197.
+- Nullable CLR cursor keys are rejected at declaration. The exact message is `The cursor key 'Score' is nullable; cursor keys must be non-null.` in [CursorKeys.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Pagination.EntityFrameworkCore/CursorKeys.cs):96.
+- EF-only optional mappings are invisible at key declaration. A CLR-nonnullable property mapped as optional and containing a null boundary value throws `InvalidOperationException`: `The cursor key 'OptionalTitle' is null on an item at the edge of the page; null key values are not supported. Use a key that is never null.` in [PaginationQueryableExtensions.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Pagination.EntityFrameworkCore/PaginationQueryableExtensions.cs):187.
+- A nullable-typed key that never holds `NULL` used to work; it now throws at declaration. For migration, use a non-nullable key, normally the primary key as the final `Then(...)` tiebreaker.
+- A cursor is not signed. Malformed cursors throw `InvalidCursorException`; valid but edited positions may still be accepted.
 
 ## Related packages
 
-| Package | Adds |
-|---|---|
-| [`Naravel.Pagination`](https://www.nuget.org/packages/Naravel.Pagination) | The page types and options that this package fills from EF Core queries |
+- [`Naravel.Pagination`](https://www.nuget.org/packages/Naravel.Pagination) contains the page types and JSON shape.
 
-## Learn more
-
-- Pagination: [English guide](https://github.com/km-arc/Naravel/blob/main/docs/en/pagination.md)
-- [Changelog](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md) · [Source and issues](https://github.com/km-arc/Naravel) · MIT license
-
-Part of [Naravel](https://github.com/km-arc/Naravel): Laravel's names, .NET's type system. All Naravel packages share one version.
+See the [Pagination guide](https://github.com/km-arc/Naravel/blob/main/docs/en/pagination.md) and [package source](https://github.com/km-arc/Naravel/tree/main/src/Naravel.Pagination.EntityFrameworkCore).

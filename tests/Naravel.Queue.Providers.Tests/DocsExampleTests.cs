@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Naravel.Queue;
 using Naravel.Queue.Database;
 using Naravel.Queue.Extensions;
+using Naravel.Queue.Kafka;
 using Naravel.Queue.Options;
 using Naravel.Queue.RabbitMQ;
 using Naravel.Queue.Redis;
@@ -85,5 +86,26 @@ public sealed class DocsExampleTests
         var manager = provider.GetRequiredService<QueueManager>();
         manager.DefaultConnectionName.Should().Be(defaultName);
         manager.Connection().Should().BeOfType<RabbitMqQueueDriver>();
+    }
+
+    [Fact]
+    public async Task Kafka_quickstart_binds_its_page_json_without_opening_a_broker()
+    {
+        var configuration = ReadPage("Queue.Kafka");
+        configuration["NaravelQueue:Stores:kafka:BootstrapServers"].Should().Be("localhost:9092");
+        var services = new ServiceCollection();
+        services.AddQueue(configuration).AddKafkaDriver(configuration);
+
+        await using var provider = services.BuildServiceProvider();
+        var options = provider.GetRequiredService<IOptions<QueueOptions>>().Value;
+        var defaultName = options.Default;
+        defaultName.Should().Be("kafka");
+        var store = options.Stores[defaultName];
+        store["Driver"].Should().Be("kafka");
+        store["BootstrapServers"].Should().Be("localhost:9092");
+        store["GroupId"].Should().Be("netqueue-workers");
+        var manager = provider.GetRequiredService<QueueManager>();
+        manager.DefaultConnectionName.Should().Be(defaultName);
+        manager.Connection().Should().BeOfType<KafkaQueueDriver>();
     }
 }

@@ -2,6 +2,12 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages share one version (monorepo, lock-step).
 
+## [Unreleased]
+
+### Changed
+
+- NuGet package pages rewritten with install, quick start, configuration, testing and limits.
+
 ## [0.4.0] - 2026-12-16
 
 ### Capability changes
