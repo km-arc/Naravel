@@ -7,45 +7,76 @@
 
 PostgreSQL driver for Naravel.Database, built on Npgsql.
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Database.Postgres` |
-| **Targets** | .NET 10 |
-| **Needs** | `Naravel.Database`, which NuGet installs with it |
-| **Driver** | `pgsql`, not `postgres` |
+| Package | Needs | Providers |
+|---|---|---|
+| `Naravel.Database.Postgres` | `Naravel.Database` (installed transitively) | PostgreSQL through Npgsql; driver value `pgsql` |
 
-## What you get
-
-- **A named connection per server.** Every connection whose `Driver` is `pgsql` takes its own `ConnectionString`, so one application can use several PostgreSQL databases.
-- **Npgsql's own pooling.** Each connection holds one `NpgsqlDataSource`, Npgsql's recommended entry point, created without touching the network and disposed with the driver.
-- **The whole query builder.** Fluent queries, raw SQL and transactions from `Naravel.Database`, written in PostgreSQL's dialect.
-- **PostgreSQL's own SQL.** `UpsertAsync` writes `on conflict (uniqueBy)`, which needs a unique index on those columns, and `*ReturningAsync` writes `returning`.
+```sh
+dotnet add package Naravel.Database.Postgres
+```
 
 ## Quick start
 
+This registration-only example does not contact the server. It prints the configured connection name and dialect; a query opens the connection.
+
+`appsettings.json`:
+
 ```json
 { "Database": { "Default": "main", "Connections": {
-  "main": { "Driver": "pgsql", "ConnectionString": "Host=localhost;Port=5432;Database=app;Username=app" } } } }
+  "main": { "Driver": "pgsql", "ConnectionString": "Host=localhost;Port=5432;Database=app;Username=app" }
+} } }
 ```
+
+`Program.cs`:
 
 ```csharp
-builder.Services.AddNaravelDatabase(builder.Configuration);         // from Naravel.Database; the order of the two calls does not matter
+using Naravel.Database;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddNaravelDatabase(builder.Configuration);
 builder.Services.AddNaravelPostgresDatabase(builder.Configuration);
+var app = builder.Build();
+var connection = app.Services.GetRequiredService<DatabaseManager>().Connection("main");
+Console.WriteLine($"{connection.Name}: {connection.Dialect}");
+await app.RunAsync();
 ```
 
-`ConnectionString` is required: without it the first use fails with an `InvalidOperationException` that names the key. Keep the password out of the file, for example in user secrets or the variable `Database__Connections__main__ConnectionString`. PostgreSQL refuses a `Having` on a select alias.
+Expected startup output: `main: Postgres`. Keep passwords out of committed configuration; use a secret provider or `Database__Connections__main__ConnectionString`.
+
+## Configuration
+
+| Key | Default | Valid values |
+|---|---|---|
+| `Database:Default` | No built-in default | Name of a configured connection |
+| `Database:Connections:<name>:Driver` | None | `pgsql` (not `postgres`) |
+| `Database:Connections:<name>:ConnectionString` | None | Npgsql connection string; required |
+
+## Testing
+
+Use the base package's `DatabaseFake` for code that accepts `IDatabase`; it records calls without connecting:
+
+```csharp
+using FluentAssertions;
+using Naravel.Database.Testing;
+
+// LeaderboardService is application code that accepts IDatabase.
+var fake = new DatabaseFake().ReturnRows(
+    [new Dictionary<string, object?> { ["id"] = 1 }],
+    sqlContains: "from \"users\"");
+var rows = await new LeaderboardService(fake).TopAsync(10);
+rows.Should().ContainSingle();
+fake.AssertExecuted(q => q.Sql.Contains("\"votes\" >=") && (int)q.Bindings[0]! == 10);
+```
+
+`DocsExampleTests` verifies this fake example. The provider registration quick start is also tested without opening a PostgreSQL connection.
+
+## Limits and errors
+
+Resolving a configured PostgreSQL connection without `ConnectionString` throws `InvalidOperationException`: `The pgsql database connection 'main' needs 'ConnectionString' in its configuration section.`
+
+See the [database dialect contract](https://github.com/km-arc/Naravel/blob/main/docs/en/database-dialects.md) for engine-specific query behavior.
 
 ## Related packages
 
-| Package | Adds |
-|---|---|
-| [`Naravel.Database`](https://www.nuget.org/packages/Naravel.Database) | The query builder and named connections that this driver plugs into |
-| [`Naravel.Database.EntityFrameworkCore`](https://www.nuget.org/packages/Naravel.Database.EntityFrameworkCore) | A DbContext and the query builder share one connection and one transaction |
-
-## Learn more
-
-- Database: [English guide](https://github.com/km-arc/Naravel/blob/main/docs/en/database.md)
-- Database dialect differences: [English guide](https://github.com/km-arc/Naravel/blob/main/docs/en/database-dialects.md)
-- [Changelog](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md) · [Source and issues](https://github.com/km-arc/Naravel) · MIT license
-
-Part of [Naravel](https://github.com/km-arc/Naravel): Laravel's names, .NET's type system. All Naravel packages share one version.
+- [`Naravel.Database`](https://github.com/km-arc/Naravel/blob/main/docs/nuget/Naravel.Database.md) — query builder and named connections.
+- [`Naravel.Database.EntityFrameworkCore`](https://github.com/km-arc/Naravel/blob/main/docs/nuget/Naravel.Database.EntityFrameworkCore.md) — EF Core connection and transaction interop.

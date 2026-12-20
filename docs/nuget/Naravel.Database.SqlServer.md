@@ -7,46 +7,76 @@
 
 SQL Server driver for Naravel.Database, built on Microsoft.Data.SqlClient.
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Database.SqlServer` |
-| **Targets** | .NET 10 |
-| **Needs** | `Naravel.Database`, which NuGet installs with it |
-| **Driver** | `sqlserver` |
+| Package | Needs | Providers |
+|---|---|---|
+| `Naravel.Database.SqlServer` | `Naravel.Database` (installed transitively) | SQL Server through Microsoft.Data.SqlClient; driver value `sqlserver` |
 
-## What you get
-
-- **A named connection per server.** Every connection whose `Driver` is `sqlserver` takes its own `ConnectionString`, so one application can use several SQL Server databases.
-- **Pooling stays with the provider.** Each call leases a pooled `Microsoft.Data.SqlClient` connection.
-- **The whole query builder.** Fluent queries, raw SQL and transactions from `Naravel.Database`, written in SQL Server's dialect.
-- **Its limits are checked for you.** A statement over 2098 bound parameters throws an `InvalidOperationException` that names the limit and the count, and large inserts are split to stay under it.
-- **SQL Server's own SQL.** `*ReturningAsync` writes `output inserted`, and `UpsertAsync` writes `merge ... with (holdlock)`.
+```sh
+dotnet add package Naravel.Database.SqlServer
+```
 
 ## Quick start
 
+This registration-only example does not contact the server. It prints the configured connection name and dialect; a query opens the connection.
+
+`appsettings.json`:
+
 ```json
 { "Database": { "Default": "main", "Connections": {
-  "main": { "Driver": "sqlserver", "ConnectionString": "Server=localhost,1433;Database=app;User Id=app" } } } }
+  "main": { "Driver": "sqlserver", "ConnectionString": "Server=localhost,1433;Database=app;User Id=app" }
+} } }
 ```
+
+`Program.cs`:
 
 ```csharp
-builder.Services.AddNaravelDatabase(builder.Configuration);         // from Naravel.Database; the order of the two calls does not matter
+using Naravel.Database;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddNaravelDatabase(builder.Configuration);
 builder.Services.AddNaravelSqlServerDatabase(builder.Configuration);
+var app = builder.Build();
+var connection = app.Services.GetRequiredService<DatabaseManager>().Connection("main");
+Console.WriteLine($"{connection.Name}: {connection.Dialect}");
+await app.RunAsync();
 ```
 
-`ConnectionString` is required: without it the first use fails with an `InvalidOperationException` that names the key. Keep the password out of the file, for example in user secrets or the variable `Database__Connections__main__ConnectionString`. `TrustServerCertificate=true` is for a local or test server with a self-signed certificate; do not use it against production. `InsertOrIgnoreAsync` throws `NotSupportedException` on SQL Server.
+Expected startup output: `main: SqlServer`. Keep passwords out of committed configuration; use a secret provider or `Database__Connections__main__ConnectionString`.
+
+## Configuration
+
+| Key | Default | Valid values |
+|---|---|---|
+| `Database:Default` | No built-in default | Name of a configured connection |
+| `Database:Connections:<name>:Driver` | None | `sqlserver` |
+| `Database:Connections:<name>:ConnectionString` | None | Microsoft.Data.SqlClient connection string; required |
+
+## Testing
+
+Use the base package's `DatabaseFake` for code that accepts `IDatabase`; it records calls without connecting:
+
+```csharp
+using FluentAssertions;
+using Naravel.Database.Testing;
+
+// LeaderboardService is application code that accepts IDatabase.
+var fake = new DatabaseFake().ReturnRows(
+    [new Dictionary<string, object?> { ["id"] = 1 }],
+    sqlContains: "from \"users\"");
+var rows = await new LeaderboardService(fake).TopAsync(10);
+rows.Should().ContainSingle();
+fake.AssertExecuted(q => q.Sql.Contains("\"votes\" >=") && (int)q.Bindings[0]! == 10);
+```
+
+`DocsExampleTests` verifies this fake example. The provider registration quick start is tested without opening a SQL Server connection.
+
+## Limits and errors
+
+Resolving a configured SQL Server connection without `ConnectionString` throws `InvalidOperationException`: `The sqlserver database connection 'main' needs 'ConnectionString' in its configuration section.`
+
+`TrustServerCertificate=true` is for local or test servers with a self-signed certificate, not production. See the [database dialect contract](https://github.com/km-arc/Naravel/blob/main/docs/en/database-dialects.md) for engine-specific query behavior.
 
 ## Related packages
 
-| Package | Adds |
-|---|---|
-| [`Naravel.Database`](https://www.nuget.org/packages/Naravel.Database) | The query builder and named connections that this driver plugs into |
-| [`Naravel.Database.EntityFrameworkCore`](https://www.nuget.org/packages/Naravel.Database.EntityFrameworkCore) | A DbContext and the query builder share one connection and one transaction |
-
-## Learn more
-
-- Database: [English guide](https://github.com/km-arc/Naravel/blob/main/docs/en/database.md)
-- Database dialect differences: [English guide](https://github.com/km-arc/Naravel/blob/main/docs/en/database-dialects.md)
-- [Changelog](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md) · [Source and issues](https://github.com/km-arc/Naravel) · MIT license
-
-Part of [Naravel](https://github.com/km-arc/Naravel): Laravel's names, .NET's type system. All Naravel packages share one version.
+- [`Naravel.Database`](https://github.com/km-arc/Naravel/blob/main/docs/nuget/Naravel.Database.md) — query builder and named connections.
+- [`Naravel.Database.EntityFrameworkCore`](https://github.com/km-arc/Naravel/blob/main/docs/nuget/Naravel.Database.EntityFrameworkCore.md) — EF Core connection and transaction interop.
