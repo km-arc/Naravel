@@ -19,6 +19,9 @@
     <ProjectReference Include="..\..\src\Naravel.Queue.Memory\Naravel.Queue.Memory.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\DocSnippets.cs" Link="DocSnippets.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <Using Include="Xunit" />
     <Using Include="FluentAssertions" />
   </ItemGroup>

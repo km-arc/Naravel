@@ -5,54 +5,109 @@
 [![.NET 10](https://img.shields.io/badge/.NET-10-512BD4.svg)](https://dotnet.microsoft.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/km-arc/Naravel/blob/main/LICENSE)
 
-Typed notification fan-out over explicitly named channels, with a fake for tests. Channels (Mail, Queue) are separate opt-in packages.
+Typed notifications delivered through explicitly named channels, with a fake for tests.
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Notifications` |
-| **Targets** | .NET 10 |
-| **Needs** | No other Naravel package |
-| **Channels** | mail and queued delivery are separate opt-in packages: [`Naravel.Notifications.Mail`](https://www.nuget.org/packages/Naravel.Notifications.Mail) and [`Naravel.Notifications.Queue`](https://www.nuget.org/packages/Naravel.Notifications.Queue) |
-
-## What you get
-
-- **One typed notification, the channels you name.** `SendAsync(recipient, notification, ["log"], ct)` delivers through the named channels, in the order you name them.
-- **A channel is a class or a delegate.** A class implements `INotificationChannel<T>` and is resolved from DI per scope, so it can take dependencies.
-- **A built-in log channel.** `AddLogNotificationChannel<T>()` logs the type names only.
-- **Plain recipients.** The recipient is any object; it is passed to the channels as is.
-- **A test fake.** `NotificationFake` is an `INotificationSender` that delivers nothing, for assertions in tests.
+| Package | Needs | Providers |
+|---|---|---|
+| `dotnet add package Naravel.Notifications` | No other Naravel package | Built-in `log`, registered class or delegate channels |
 
 ## Quick start
 
+This package has no configuration keys; the empty JSON object is shown to make that explicit:
+
+```json
+{}
+```
+
+`Program.cs`:
+
 ```csharp
+using Microsoft.Extensions.DependencyInjection;
 using Naravel.Notifications;
 
-builder.Services.AddNaravelNotifications();
-builder.Services.AddLogNotificationChannel<InvoiceReady>();   // a channel named "log"
+var services = new ServiceCollection();
+services.AddLogging();
+services.AddNaravelNotifications();
+services.AddLogNotificationChannel<InvoiceReady>();
+using var provider = services.BuildServiceProvider();
 
-app.MapPost("/invoices/{id:int}/notify", async (int id, INotificationSender notifications, CancellationToken ct) =>
-{
-    var recipient = new User("Ada");   // any object: it is passed to the channels as is
-    await notifications.SendAsync(recipient, new InvoiceReady(id), ["log"], ct);
-    return Results.Accepted();
-});
+await provider.GetRequiredService<INotificationSender>()
+    .SendAsync(new User("ada@example.com"), new InvoiceReady(7), ["log"]);
 
-public sealed record User(string Name);
+public sealed record User(string Email);
 public sealed record InvoiceReady(int InvoiceId);
 ```
 
-A channel is registered per notification type and chosen by name on every call; nothing is inferred from the recipient or from registration order.
+The send completes through the `log` channel. The channel logs the notification and recipient type names only, never their contents.
+The package is code-first: the caller chooses the channel names on each send; no preference or default channel is inferred from the recipient.
+
+## Tasks
+
+### How do I add an application channel?
+
+Register a delegate for the notification type and a stable channel name:
+
+```csharp
+string? delivery = null;
+services.AddNotificationChannel<InvoiceReady>("sms", (context, notification, _) =>
+{
+    delivery = $"{context.GetRecipient<User>().Email}:{notification.InvoiceId}";
+    return Task.CompletedTask;
+});
+```
+
+The docs test verifies that the typed notification and recipient reach a delegate channel.
+
+### How do I test without delivering?
+
+Use `NotificationFake` from `Naravel.Notifications.Testing`:
+
+```csharp
+var fake = new NotificationFake();
+await fake.SendAsync(new User("ada@example.com"), new InvoiceReady(7), ["mail"]);
+fake.AssertSent<InvoiceReady>();
+```
+
+The fake records the requested notification and channel names but runs no channel.
+
+### What happens if one channel fails?
+
+The failed channel stops later delivery, and the exception reports which channel failed and which channels already completed:
+
+```csharp
+try
+{
+    await notifications.SendAsync(user, notification, ["log", "sms"], ct);
+}
+catch (NotificationDeliveryException error)
+{
+    Console.WriteLine(string.Join(", ", error.DeliveredChannels));
+}
+```
+
+Illustrative: the catch body is application-specific; the docs tests assert the exception data and partial-delivery messages.
+
+## Testing
+
+`NotificationFake` implements `INotificationSender` without delivering anything. For channel behavior, register a delegate or class channel with the real sender; the docs tests cover both.
+
+## Limits and errors
+
+- There is no configuration section: callers choose channel names on each `SendAsync`.
+- `channels` must contain at least one nonblank, unique name. An empty list throws `ArgumentException`: `At least one channel name is required.`
+- A channel name without a matching registration throws `InvalidOperationException`; for `sms` with only `log` and `boom` registered, the message is `No notification channel 'sms' is registered for InvoiceReady. Registered: log, boom.`
+- A channel failure throws `NotificationDeliveryException`: `Notification channel 'boom' failed; no channel had delivered yet.` If `log` already delivered, the message is `Notification channel 'boom' failed after delivering to: log.` The original error is `InnerException`; cancellation is not wrapped.
+- All requested names are resolved before the first channel runs, so a typo cannot cause partial delivery. Channel names are unique per notification type and compared without case sensitivity.
+- The cancellation token is passed to each channel. `OperationCanceledException` reaches the caller unchanged and is not reported as a delivery failure.
+- If cancellation is already requested, no channel is invoked.
+- Class channels are resolved from DI per scope and can take scoped dependencies; delegate channels are registered directly for their notification type.
 
 ## Related packages
 
-| Package | Adds |
-|---|---|
-| [`Naravel.Notifications.Mail`](https://www.nuget.org/packages/Naravel.Notifications.Mail) | Optional Naravel.Notifications adapter: a "mail" channel that delivers a notification through Naravel.Mail. |
-| [`Naravel.Notifications.Queue`](https://www.nuget.org/packages/Naravel.Notifications.Queue) | Optional Naravel.Notifications adapter that delivers notifications through Naravel.Queue: only a registered alias and a plain payload are stored. |
+- [`Naravel.Notifications.Mail`](https://www.nuget.org/packages/Naravel.Notifications.Mail) adds a mail channel.
+- [`Naravel.Notifications.Queue`](https://www.nuget.org/packages/Naravel.Notifications.Queue) adds queued delivery.
+- [`Naravel.Mail`](https://www.nuget.org/packages/Naravel.Mail) and [`Naravel.Queue`](https://www.nuget.org/packages/Naravel.Queue) are optional channel dependencies.
 
-## Learn more
+See the [Notifications guide](https://github.com/km-arc/Naravel/blob/main/docs/en/notifications.md) and [package source](https://github.com/km-arc/Naravel/tree/main/src/Naravel.Notifications).
 
-- Notifications: [English guide](https://github.com/km-arc/Naravel/blob/main/docs/en/notifications.md)
-- [Changelog](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md) · [Source and issues](https://github.com/km-arc/Naravel) · MIT license
-
-Part of [Naravel](https://github.com/km-arc/Naravel): Laravel's names, .NET's type system. All Naravel packages share one version.
+Part of [Naravel](https://github.com/km-arc/Naravel). All Naravel packages share one version.
