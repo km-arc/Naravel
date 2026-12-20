@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using Naravel.Database;
 using Naravel.Database.Testing;
 using Naravel.Foundation;
+using Naravel.Tests.Shared;
 
 namespace Naravel.Database.Tests;
 
@@ -141,48 +142,56 @@ public sealed class DocsExampleTests
     }
 
     [Theory]
-    [InlineData("sqlite", "Path", "app.db", DatabaseDialect.Sqlite)]
-    [InlineData("mysql", "ConnectionString", "Server=localhost;Port=3306;Database=app;User ID=app", DatabaseDialect.MySql)]
-    [InlineData("pgsql", "ConnectionString", "Host=localhost;Port=5432;Database=app;Username=app", DatabaseDialect.Postgres)]
-    [InlineData("sqlserver", "ConnectionString", "Server=localhost,1433;Database=app;User Id=app", DatabaseDialect.SqlServer)]
+    [InlineData("Database.MySql", DatabaseDialect.MySql)]
+    [InlineData("Database.Postgres", DatabaseDialect.Postgres)]
+    [InlineData("Database.Sqlite", DatabaseDialect.Sqlite)]
+    [InlineData("Database.SqlServer", DatabaseDialect.SqlServer)]
     public void Provider_quickstarts_bind_their_configuration_without_opening_a_server(
-        string driver,
-        string setting,
-        string value,
+        string packageName,
         DatabaseDialect expectedDialect)
     {
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["Database:Default"] = "main",
-            ["Database:Connections:main:Driver"] = driver,
-            [$"Database:Connections:main:{setting}"] = value,
-        }).Build();
+        using var json = DocSnippets.OpenJsonBlock(packageName);
+        var configuration = new ConfigurationBuilder().AddJsonStream(json).Build();
+        var defaultName = configuration["Database:Default"];
+        defaultName.Should().NotBeNullOrWhiteSpace($"the {packageName} quick-start JSON must configure Database:Default");
+        defaultName.Should().Be("main", $"the {packageName} page's quick start uses the main connection");
+        var connectionName = defaultName!;
+        var connectionSection = configuration.GetSection($"Database:Connections:{connectionName}");
+        connectionSection["Driver"].Should().NotBeNullOrWhiteSpace($"the {packageName} quick-start JSON must configure Driver");
+        var setting = expectedDialect == DatabaseDialect.Sqlite ? "Path" : "ConnectionString";
+        connectionSection[setting].Should().NotBeNullOrWhiteSpace(
+            $"the {packageName} quick-start JSON must configure the registration's {setting} key");
+
         var services = new ServiceCollection();
         services.AddNaravelDatabase(configuration);
-        switch (driver)
+        switch (packageName)
         {
-            case "sqlite":
+            case "Database.Sqlite":
                 services.AddNaravelSqliteDatabase(configuration);
                 break;
-            case "mysql":
+            case "Database.MySql":
                 services.AddNaravelMySqlDatabase(configuration);
                 break;
-            case "pgsql":
+            case "Database.Postgres":
                 services.AddNaravelPostgresDatabase(configuration);
                 break;
-            case "sqlserver":
+            case "Database.SqlServer":
                 services.AddNaravelSqlServerDatabase(configuration);
                 break;
             default:
-                throw new ArgumentOutOfRangeException(nameof(driver), driver, "Unknown database driver.");
+                throw new ArgumentOutOfRangeException(nameof(packageName), packageName, "Unknown database package page.");
         }
 
         using var provider = services.BuildServiceProvider();
-        provider.GetRequiredService<IOptions<DatabaseOptions>>().Value.Default.Should().Be("main");
-        var connection = provider.GetRequiredService<DatabaseManager>().Connection("main");
-        connection.Name.Should().Be("main");
+        var options = provider.GetRequiredService<IOptions<DatabaseOptions>>().Value;
+        options.Default.Should().Be(connectionName);
+        var boundConnection = options.Connections[connectionName];
+        boundConnection["Driver"].Should().Be(connectionSection["Driver"]);
+        boundConnection[setting].Should().Be(connectionSection[setting]);
+        var connection = provider.GetRequiredService<DatabaseManager>().Connection();
+        connection.Name.Should().Be(connectionName);
         connection.Dialect.Should().Be(expectedDialect);
-        $"{connection.Name}: {connection.Dialect}".Should().Be($"main: {expectedDialect}");
+        $"{connection.Name}: {connection.Dialect}".Should().Be($"{connectionName}: {expectedDialect}");
     }
 
     [Fact]

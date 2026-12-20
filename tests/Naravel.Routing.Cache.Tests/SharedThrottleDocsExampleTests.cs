@@ -3,7 +3,12 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Naravel.Cache;
+using Naravel.Cache.Redis;
+using Naravel.Routing;
+using Naravel.Routing.Cache;
 using Naravel.Routing.Tests;
+using Naravel.Tests.Shared;
 
 namespace Naravel.Routing.Cache.Tests;
 
@@ -13,6 +18,26 @@ namespace Naravel.Routing.Cache.Tests;
 // RedisSharedThrottleTests in the provider job. If a test here needs a change, the guide needs the same change.
 public sealed class SharedThrottleDocsExampleTests
 {
+    [Fact]
+    public void The_redis_quickstart_json_binds_to_the_registered_store_without_connecting()
+    {
+        using var json = DocSnippets.OpenJsonBlock("Routing.Cache");
+        var configuration = new ConfigurationBuilder().AddJsonStream(json).Build();
+        var services = new ServiceCollection();
+        services.AddNaravelCache(configuration).AddNaravelRedisCache(configuration);
+        services.AddNaravelRouting(options =>
+            options.ConfigureThrottlePolicy("login", 5, TimeSpan.FromMinutes(1)));
+        services.AddNaravelSharedThrottle("shared");
+
+        using var provider = services.BuildServiceProvider();
+        var options = provider.GetRequiredService<IOptions<CacheOptions>>().Value;
+        var store = options.Stores["shared"];
+        store["Driver"].Should().Be("redis");
+        store["ConnectionString"].Should().Be("localhost:6379");
+        store["Prefix"].Should().Be("myapp");
+        provider.GetRequiredService<IThrottleStore>().Should().NotBeNull();
+    }
+
     private static IConfiguration Configuration() => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
     {
         ["Cache:Stores:shared:Driver"] = "memory",

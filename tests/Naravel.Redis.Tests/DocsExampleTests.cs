@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Naravel.Foundation;
+using Naravel.Tests.Shared;
 using StackExchange.Redis;
 
 namespace Naravel.Redis.Tests;
@@ -75,6 +77,23 @@ public sealed class DocsExampleTests
         (await connection.GetMultiplexerAsync()).Should().BeSameAs(opener.Created.Single());   // the multiplexer is the one the opener returned: nothing wraps it
         opener.Opened.Should().ContainSingle().Which.Should().Be("localhost:6379");
         provider.GetRequiredService<IRedisConnection>().Should().BeSameAs(connection);
+    }
+
+    [Fact]
+    public void The_quickstart_json_binds_the_default_and_connection_without_opening_it()
+    {
+        using var json = DocSnippets.OpenJsonBlock("Redis");
+        var configuration = new ConfigurationBuilder().AddJsonStream(json).Build();
+        var opener = new Opener();
+        using var provider = Provider(configuration, opener);
+        var options = provider.GetRequiredService<IOptions<RedisOptions>>().Value;
+        var defaultName = options.Default;
+        defaultName.Should().Be("main");
+
+        var store = options.Stores[defaultName];
+        store["ConnectionString"].Should().Be("localhost:6379");
+        provider.GetRequiredService<RedisManager>().Connection().Name.Should().Be(defaultName);
+        opener.Opened.Should().BeEmpty("building the provider and resolving a handle must not connect");
     }
 
     [Fact]

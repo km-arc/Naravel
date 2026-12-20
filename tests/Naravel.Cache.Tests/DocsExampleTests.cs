@@ -1,11 +1,15 @@
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Naravel.Cache.Abstractions;
+using Naravel.Cache.Memcached;
 using Naravel.Cache.RateLimiting;
+using Naravel.Cache.Redis;
 using Naravel.Cache.Stores;
 using Naravel.Cache.Tagging;
 using Naravel.Cache.Testing;
+using Naravel.Tests.Shared;
 
 namespace Naravel.Cache.Tests;
 
@@ -188,5 +192,47 @@ public sealed class DocsExampleTests
         await fake.SetAsync("profile:42", "cached", TimeSpan.FromMinutes(10));
 
         fake.AssertHas<string>("profile:42").Should().Be("cached");
+    }
+
+    [Fact]
+    public void Redis_cache_quickstart_binds_the_page_json_without_connecting()
+    {
+        using var json = DocSnippets.OpenJsonBlock("Cache.Redis");
+        var configuration = new ConfigurationBuilder().AddJsonStream(json).Build();
+        var services = new ServiceCollection();
+        services.AddNaravelCache(configuration).AddNaravelRedisCache(configuration);
+
+        using var provider = services.BuildServiceProvider();
+        var options = provider.GetRequiredService<IOptions<CacheOptions>>().Value;
+        var defaultName = options.Default;
+        defaultName.Should().Be("redis");
+        var store = options.Stores[defaultName];
+
+        configuration["Cache:Default"].Should().Be(defaultName);
+        store["Driver"].Should().Be("redis");
+        store["ConnectionString"].Should().Be("localhost:6379");
+        provider.GetRequiredService<CacheManager>().Store(defaultName).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Memcached_cache_quickstart_binds_the_page_json_without_connecting()
+    {
+        using var json = DocSnippets.OpenJsonBlock("Cache.Memcached");
+        var configuration = new ConfigurationBuilder().AddJsonStream(json).Build();
+        var services = new ServiceCollection();
+        services.AddNaravelCache(configuration).AddNaravelMemcachedCache(configuration);
+
+        await using var provider = services.BuildServiceProvider();
+        var options = provider.GetRequiredService<IOptions<CacheOptions>>().Value;
+        var defaultName = options.Default;
+        defaultName.Should().Be("memcached");
+        var store = options.Stores[defaultName];
+        var primary = store.GetSection("Servers:primary");
+
+        configuration["Cache:Default"].Should().Be(defaultName);
+        store["Driver"].Should().Be("memcached");
+        primary["Address"].Should().Be("localhost");
+        primary["Port"].Should().Be("11211");
+        provider.GetRequiredService<CacheManager>().Store(defaultName).Should().NotBeNull();
     }
 }

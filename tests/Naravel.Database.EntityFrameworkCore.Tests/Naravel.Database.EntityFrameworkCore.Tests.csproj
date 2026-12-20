@@ -10,6 +10,7 @@
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="FluentAssertions" />
     <PackageReference Include="Microsoft.Extensions.Configuration" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <!-- Same pin as Naravel.Database.Sqlite: the bundle brings lib.e_sqlite3 2.1.11 (CVE-2025-6965). -->
@@ -23,5 +24,6 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <Using Include="FluentAssertions" />
+    <Compile Include="..\Shared\DocSnippets.cs" Link="DocSnippets.cs" />
   </ItemGroup>
 </Project>
