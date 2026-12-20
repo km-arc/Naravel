@@ -16,6 +16,7 @@
     <ProjectReference Include="..\..\src\Naravel.Filesystem\Naravel.Filesystem.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\DocSnippets.cs" Link="DocSnippets.cs" />
     <Compile Include="..\Shared\ServiceFactAttribute.cs" Link="ServiceFactAttribute.cs" />
   </ItemGroup>
   <ItemGroup>

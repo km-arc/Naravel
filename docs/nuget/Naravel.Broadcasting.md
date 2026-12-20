@@ -5,56 +5,116 @@
 [![.NET 10](https://img.shields.io/badge/.NET-10-512BD4.svg)](https://dotnet.microsoft.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/km-arc/Naravel/blob/main/LICENSE)
 
-Typed real-time broadcasting over SignalR for Naravel: IBroadcastable events, channel authorization rules, signalr/log/null drivers and a test fake, built on Naravel.Foundation and Naravel.Events.
+Typed real-time broadcasting over SignalR with named channels, authorization rules, presence, and a test fake.
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Broadcasting` |
-| **Targets** | .NET 10 |
-| **Needs** | `Naravel.Foundation`, `Naravel.Cache` and `Naravel.Events`, which NuGet installs with it, and ASP.NET Core (the `Microsoft.AspNetCore.App` shared framework) |
-| **Drivers** | `signalr` (the default), `log` and `null`, chosen by `Broadcasting:Default` |
-
-## What you get
-
-- **Events that name their channels.** An `IBroadcastable` event returns its `Channels()`, and `AddBroadcastOn<T>()` opts each event type in.
-- **Who may join is a registered rule.** `Channels.Authorize("private-orders.{id}", ...)` decides which connections may join a channel.
-- **Presence channels** tell their members who else is there, like Laravel's `Echo.join()`.
-- **Swappable drivers.** Switch in configuration, or add your own at run time with `BroadcastManager.Extend`.
-- **A test fake.** `BroadcastFake` is an `IBroadcaster` that records the message the real one would send.
+| Package | Needs | Providers |
+|---|---|---|
+| `dotnet add package Naravel.Broadcasting` | `Naravel.Foundation`, `Naravel.Events`, `Naravel.Cache` and the `Microsoft.AspNetCore.App` shared framework | `signalr` (default), `log`, `null` |
 
 ## Quick start
 
-```csharp
-using Naravel.Broadcasting;
-using Naravel.Events;   // AddNaravelEvents and IEventDispatcher come from Naravel.Events
+`appsettings.json`:
 
-builder.Services.AddNaravelEvents();
-builder.Services.AddNaravelBroadcasting(
-    builder.Configuration,
-    o => o.Channels.Authorize("private-orders.{id}", (user, id) => user.FindFirst("order")?.Value == id));   // the "order" claim is your own
-builder.Services.AddBroadcastOn<OrderShipped>();   // Naravel.Events dispatches by exact type, so opt each event type in
-
-app.MapNaravelBroadcasting("/hubs/broadcast");
-
-app.MapPost("/orders/{id}/ship", async (string id, IEventDispatcher events, CancellationToken ct) =>
+```json
 {
-    await events.DispatchAsync(new OrderShipped(id), ct);   // the listener broadcasts before this returns
-    return Results.Accepted();
-});
-
-public sealed record OrderShipped(string OrderId) : IBroadcastable
-{
-    public IEnumerable<string> Channels() => [$"private-orders.{OrderId}"];
+  "Broadcasting": {
+    "Default": "signalr",
+    "Stores": { "signalr": { "Driver": "signalr" } }
+  }
 }
 ```
 
-A client calls the hub method `Subscribe` with a channel name and listens under the event's `BroadcastAs()` name, which is the type name by default. A channel that starts with `private-` or `presence-` is refused unless the connection is authenticated and a registered rule allows it, so the host also needs ASP.NET Core authentication that SignalR connections can use; any other channel name is public.
+`Program.cs`:
 
-Delivery is inline and at most once: it finishes before `BroadcastAsync` returns, nothing is replayed, and a client that is offline misses the message. With several instances, configure a SignalR backplane yourself. `Broadcasting:Default` is `signalr`; named drivers go under `Broadcasting:Stores:<name>:Driver` (`signalr`, `log` or `null`). Presence lists are shared only when the Cache default registers both `ICacheStore` and a shared `ICacheLock` (Redis does). With no cache/lock services the module uses local memory; the Memory default is process-local. Memcached is cache-only, so selecting it as the Cache default without a separately registered lock provider makes presence-store resolution fail; use Redis or register a custom lock provider for that default name. In tests, register `BroadcastFake` from `Naravel.Broadcasting.Testing` in place of the real `IBroadcaster`.
+```csharp
+using Naravel.Broadcasting;
 
-## Learn more
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddNaravelBroadcasting(builder.Configuration);
+var app = builder.Build();
 
-- Broadcasting: [English guide](https://github.com/km-arc/Naravel/blob/main/docs/en/broadcasting.md)
-- [Changelog](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md) · [Source and issues](https://github.com/km-arc/Naravel) · MIT license
+app.MapNaravelBroadcasting("/hubs/broadcast");
+app.MapPost("/announce", async (string text, IBroadcaster broadcaster, CancellationToken ct) =>
+{
+    await broadcaster.BroadcastAsync(new Announcement(text), ct);
+    return Results.Accepted();
+});
+app.Run();
 
-Part of [Naravel](https://github.com/km-arc/Naravel): Laravel's names, .NET's type system. All Naravel packages share one version.
+public sealed record Announcement(string Text) : IBroadcastable
+{
+    public IEnumerable<string> Channels() => ["news"];
+}
+```
+
+Connect a SignalR client to `/hubs/broadcast`, call `Subscribe("news")`, then post `/announce?text=hello`. The response is `202 Accepted`; the client receives `Announcement` with `Text` equal to `hello`. `tests/Naravel.Broadcasting.Tests/DocsExampleTests.cs` runs this flow with TestServer.
+
+## Tasks
+
+### How do I broadcast when an event is dispatched?
+
+`AddBroadcastOn<TEvent>()` opts a specific `IBroadcastable` event into the Events dispatcher:
+
+```csharp
+services.AddNaravelEvents();
+services.AddNaravelBroadcasting(configuration);
+services.AddBroadcastOn<OrderShipped>();
+```
+
+The fake-backed listener test in `DocsExampleTests.cs` covers these registrations.
+
+### How do I authorize a private channel?
+
+Register a rule for the channel pattern. The authenticated SignalR user and the route value are passed to the delegate:
+
+```csharp
+services.AddNaravelBroadcasting(configuration,
+    options => options.Channels.Authorize("private-orders.{id}",
+        (user, id) => user.FindFirst("order")?.Value == id));
+```
+
+The TestServer authorization test covers an allowed and a refused order.
+
+### How do I test a broadcast without SignalR?
+
+Use `BroadcastFake` from `Naravel.Broadcasting.Testing`:
+
+```csharp
+var fake = new BroadcastFake();
+await fake.BroadcastAsync(new OrderShipped(7, "DHL"));
+fake.AssertBroadcast(message => message.Channels.Contains("private-orders.7"));
+```
+
+The fake records the broadcast without opening a connection.
+
+## Configuration
+
+| Key | Default | Valid values |
+|---|---|---|
+| `Broadcasting:Default` | `signalr` | `signalr`, `log`, `null`, or a registered driver name |
+| `Broadcasting:Stores:<name>:Driver` | Not configured | `signalr`, `log`, or `null` |
+| `Broadcasting:PresenceEntryTtl` | `00:01:30` | A `TimeSpan`; presence needs at least 3 seconds |
+
+Channel rules are delegates and are registered in code, not configuration.
+
+## Testing
+
+`BroadcastFake` implements `IBroadcaster`; register it in place of the real broadcaster, then assert the recorded event, channels, and count. The package's docs tests also exercise the SignalR hub and authorization through TestServer.
+
+## Limits and errors
+
+- Delivery is inline and at most once. There is no replay or durable queue; offline clients miss messages. Multiple app instances need a SignalR backplane configured by the host.
+- Private and presence channels require an authenticated user and an allowing rule. A refused `Subscribe` throws `HubException` with the exact message `Subscription denied.` Presence is process-local without a cache store and a shared lock; Memcached does not provide the lock required for shared presence.
+- The package does not configure authentication. Public channels need no rule; the host's SignalR authentication must establish `Context.User` for protected channels.
+- `BroadcastAs()` defaults to the event type name and `BroadcastWith()` defaults to the event itself. Channel names are limited to 128 ASCII letters, digits, `_`, `.`, `:` or `-`.
+- Presence entries refresh every third of `PresenceEntryTtl`; a crashed connection expires within that lifetime, without a `MemberLeft` event. A TTL under 3 seconds makes presence unavailable; the log message is `BroadcastingOptions.PresenceEntryTtl must be at least 3 seconds.`
+- An unknown driver throws `DriverNotRegisteredException`; configure one of the built-in drivers or register a driver under that name.
+
+## Related packages
+
+- [`Naravel.Events`](https://www.nuget.org/packages/Naravel.Events) dispatches typed events that can opt into broadcasting.
+- [`Naravel.Cache`](https://www.nuget.org/packages/Naravel.Cache) and [`Naravel.Cache.Redis`](https://www.nuget.org/packages/Naravel.Cache.Redis) provide shared cache and lock services for presence.
+
+See the [Broadcasting guide](https://github.com/km-arc/Naravel/blob/main/docs/en/broadcasting.md) and [package source](https://github.com/km-arc/Naravel/tree/main/src/Naravel.Broadcasting).
+
+Part of [Naravel](https://github.com/km-arc/Naravel). All Naravel packages share one version.

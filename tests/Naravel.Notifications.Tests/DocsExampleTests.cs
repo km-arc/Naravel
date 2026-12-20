@@ -1,5 +1,7 @@
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Naravel.Notifications.Testing;
+using Naravel.Tests.Shared;
 
 namespace Naravel.Notifications.Tests;
 
@@ -20,13 +22,35 @@ public sealed class DocsExampleTests
     [Fact]
     public async Task The_quickstart_log_channel_delivers_without_any_logging_registration()
     {
+        using var json = DocSnippets.OpenJsonBlock("Notifications");
+        using var document = JsonDocument.Parse(json);
+        document.RootElement.ValueKind.Should().Be(JsonValueKind.Object);
+        document.RootElement.EnumerateObject().Should().BeEmpty();
+
         await using var provider = Build(s => s.AddLogNotificationChannel<InvoiceReady>());
         using var scope = provider.CreateScope();
         var notifications = scope.ServiceProvider.GetRequiredService<INotificationSender>();
 
-        var send = () => notifications.SendAsync(new User("Ada"), new InvoiceReady(7), ["log"]);
+        var send = () => notifications.SendAsync(new User("ada@example.com"), new InvoiceReady(7), ["log"]);
 
         await send.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task A_delegate_channel_receives_the_typed_notification_and_recipient()
+    {
+        string? delivery = null;
+        await using var provider = Build(s => s.AddNotificationChannel<InvoiceReady>("sms", (context, notification, _) =>
+        {
+            delivery = $"{context.GetRecipient<User>().Email}:{notification.InvoiceId}";
+            return Task.CompletedTask;
+        }));
+        using var scope = provider.CreateScope();
+
+        await scope.ServiceProvider.GetRequiredService<INotificationSender>()
+            .SendAsync(new User("ada@example.com"), new InvoiceReady(7), ["sms"]);
+
+        delivery.Should().Be("ada@example.com:7");
     }
 
     [Fact]
@@ -112,6 +136,7 @@ public sealed class DocsExampleTests
 
         await fake.SendAsync(new User("Ada"), new InvoiceReady(7), ["mail"]);
 
+        fake.AssertSent<InvoiceReady>();
         FluentActions.Invoking(() => fake.AssertSent<InvoiceReady>(2)).Should().Throw<InvalidOperationException>()
             .WithMessage("Expected 2 InvoiceReady notifications to be sent, but found 1.");
         FluentActions.Invoking(() => fake.AssertNotSent<InvoiceReady>()).Should().Throw<InvalidOperationException>()

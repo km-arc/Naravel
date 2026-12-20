@@ -1,8 +1,10 @@
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Naravel.Filesystem.Drivers;
 using Naravel.Filesystem.Testing;
 using Naravel.Foundation;
+using Naravel.Tests.Shared;
 
 namespace Naravel.Filesystem.Tests;
 
@@ -47,15 +49,24 @@ public sealed class DocsExampleTests : IDisposable
         return services.BuildServiceProvider();
     }
 
+    private static ServiceProvider Build(IConfiguration configuration)
+    {
+        var services = new ServiceCollection();
+        services.AddNaravelFilesystem(configuration);
+        return services.BuildServiceProvider();
+    }
+
     [Fact]
     public async Task The_quickstart_uploads_downloads_and_deletes_on_the_default_local_disk()
     {
         var root = NewPath();
-        using var provider = Build(
-            ("Default", "local"),
-            ("Stores:local:Driver", "local"),
-            ("Stores:local:Root", root),
-            ("Stores:local:BaseUrl", "/storage"));
+        var configuration = ReadPageConfiguration();
+        configuration["Filesystem:Default"].Should().Be("local");
+        configuration["Filesystem:Stores:local:Driver"].Should().Be("local");
+        configuration["Filesystem:Stores:local:Root"].Should().Be("wwwroot/uploads");
+        configuration["Filesystem:Stores:local:BaseUrl"].Should().Be("/storage");
+        configuration["Filesystem:Stores:local:Root"] = root;
+        using var provider = Build(configuration);
         var storage = provider.GetRequiredService<IStorageDriver>();
         var key = $"{Guid.NewGuid():N}/{Path.GetFileName("hello.txt")}";
 
@@ -78,6 +89,16 @@ public sealed class DocsExampleTests : IDisposable
         await storage.DeleteAsync(key);   // deleting a missing file is a no-op
         (await storage.ExistsAsync(key)).Should().BeFalse();
         provider.GetRequiredService<StorageManager>().Disk().Should().BeSameAs(storage);
+    }
+
+    [Fact]
+    public async Task The_local_disk_escapes_each_url_path_segment()
+    {
+        var storage = new LocalStorageDriver(NewPath(), "/files");
+
+        await storage.PutAsync("folder/file name.txt", "data"u8.ToArray());
+
+        (await storage.GetUrlAsync("folder/file name.txt")).Should().Be("/files/folder/file%20name.txt");
     }
 
     [Fact]
@@ -266,5 +287,37 @@ public sealed class DocsExampleTests : IDisposable
 
         storage.Reset();
         storage.AssertCount(0);
+    }
+
+    private static IConfigurationRoot ReadPageConfiguration()
+    {
+        using var json = DocSnippets.OpenJsonBlock("Filesystem");
+        using var document = JsonDocument.Parse(json);
+        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        Flatten(document.RootElement, null);
+        return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+
+        void Flatten(JsonElement element, string? path)
+        {
+            if (element.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var property in element.EnumerateObject())
+                {
+                    Flatten(property.Value, path is null ? property.Name : $"{path}:{property.Name}");
+                }
+            }
+            else if (element.ValueKind == JsonValueKind.Array)
+            {
+                var index = 0;
+                foreach (var item in element.EnumerateArray())
+                {
+                    Flatten(item, $"{path}:{index++}");
+                }
+            }
+            else if (path is not null)
+            {
+                values[path] = element.ValueKind == JsonValueKind.Null ? null : element.ToString();
+            }
+        }
     }
 }

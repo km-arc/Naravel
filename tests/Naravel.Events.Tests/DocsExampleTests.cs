@@ -1,9 +1,11 @@
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Naravel.Events.Testing;
 using Naravel.Queue.Extensions;
 using Naravel.Queue.Memory;
+using Naravel.Tests.Shared;
 
 namespace Naravel.Events.Tests.DocsExample;
 
@@ -127,6 +129,46 @@ public sealed class DocsExampleTests
     }
 
     [Fact]
+    public async Task The_events_queue_quickstart_uses_the_page_configuration_and_runs_on_the_memory_worker()
+    {
+        var configuration = ReadPageConfiguration();
+        configuration["NaravelQueue:Default"].Should().Be("events");
+        configuration["NaravelQueue:Stores:events:Driver"].Should().Be("memory");
+        var connection = $"events-docs-{Guid.NewGuid():N}";
+        configuration["NaravelQueue:Default"] = connection;
+        configuration[$"NaravelQueue:Stores:{connection}:Driver"] = "memory";
+        var mailer = new Mailer();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(mailer);
+        services.AddQueue(configuration).AddMemoryDriver(configuration);
+        services.AddNaravelEventsQueue();
+        services.AddQueuedEventListener<OrderPaid, SendReceipt>("order-paid.receipt");
+        services.AddQueueWorker(options =>
+        {
+            options.Connection = connection;
+            options.Queues = ["default"];
+            options.Rest = TimeSpan.FromMilliseconds(10);
+        });
+
+        await using var provider = services.BuildServiceProvider();
+        var hosted = provider.GetServices<IHostedService>().ToList();
+        foreach (var service in hosted) await service.StartAsync(CancellationToken.None);
+        try
+        {
+            using var scope = provider.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<IEventDispatcher>()
+                .DispatchAsync(new OrderPaid("order-2", 42m));
+
+            (await mailer.Sent.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().Be("order-2");
+        }
+        finally
+        {
+            foreach (var service in hosted) await service.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public async Task Stop_skips_the_listeners_registered_after_it()
     {
         var readModel = new ReadModel();
@@ -159,5 +201,37 @@ public sealed class DocsExampleTests
 
         events.AssertDispatched<OrderPaid>().OrderId.Should().Be("order-7");
         events.AssertDispatched<OrderPaid>(1);
+    }
+
+    private static IConfigurationRoot ReadPageConfiguration()
+    {
+        using var json = DocSnippets.OpenJsonBlock("Events.Queue");
+        using var document = JsonDocument.Parse(json);
+        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        Flatten(document.RootElement, null);
+        return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+
+        void Flatten(JsonElement element, string? path)
+        {
+            if (element.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var property in element.EnumerateObject())
+                {
+                    Flatten(property.Value, path is null ? property.Name : $"{path}:{property.Name}");
+                }
+            }
+            else if (element.ValueKind == JsonValueKind.Array)
+            {
+                var index = 0;
+                foreach (var item in element.EnumerateArray())
+                {
+                    Flatten(item, $"{path}:{index++}");
+                }
+            }
+            else if (path is not null)
+            {
+                values[path] = element.ValueKind == JsonValueKind.Null ? null : element.ToString();
+            }
+        }
     }
 }

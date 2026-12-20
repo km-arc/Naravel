@@ -3,7 +3,7 @@
 Parity section: `R39` in [../PARITY-MATRIX.md](../PARITY-MATRIX.md).
 Gate: - (none)
 Read: `AGENTS.md`, `ROADMAP.md`, `roadmap/STAGE-TEMPLATE.md`, `CONTRIBUTING.md` (NuGet page layout), the package pages for the active wave, each matching package's source and project metadata, and the matching test project's `DocsExampleTests.cs` and directly relevant tests.
-Touch: `docs/nuget/*.md` and the `DocsExampleTests.cs` files of the matching test projects.
+Touch: `docs/nuget/*.md`, the `DocsExampleTests.cs` files of the matching test projects, and `tests/*/*.csproj (only a <Compile Include> of tests/Shared/DocSnippets.cs)`.
 Out of scope: source/runtime changes, API or configuration changes, package/version changes, tagging, publishing, and later waves before the current wave's PR is merged.
 Decisions: use the page standard and wave order below exactly; verify every claim against source and tests.
 Owner-approved size exception (2026-12-16): the 500-line default does not apply to R39 waves; the 20-file limit and the accuracy rules still apply

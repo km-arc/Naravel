@@ -16,6 +16,7 @@ using Microsoft.Extensions.Options;
 using Naravel.Broadcasting.Testing;
 using Naravel.Events;
 using Naravel.Foundation;
+using Naravel.Tests.Shared;
 using LogEntry = (Microsoft.Extensions.Logging.LogLevel Level, string Category, string Message, string? Error);
 
 namespace Naravel.Broadcasting.Tests;
@@ -34,8 +35,13 @@ public class DocsQuickstartTests
     [Fact]
     public async Task The_quickstart_delivers_a_posted_announcement_to_a_subscribed_client_without_events_or_sign_in()
     {
+        var pageConfiguration = ReadPageConfiguration();
+        pageConfiguration["Broadcasting:Default"].Should().Be("signalr");
+        pageConfiguration["Broadcasting:Stores:signalr:Driver"].Should().Be("signalr");
+
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();   // the guide runs on Kestrel
+        builder.Configuration.AddConfiguration(pageConfiguration);
         builder.Services.AddNaravelBroadcasting(builder.Configuration);
         var app = builder.Build();
         app.MapNaravelBroadcasting("/hubs/broadcast");
@@ -71,6 +77,38 @@ public class DocsQuickstartTests
         {
             await app.StopWithTimeoutAsync();
             await app.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(20));
+        }
+    }
+
+    private static IConfigurationRoot ReadPageConfiguration()
+    {
+        using var json = DocSnippets.OpenJsonBlock("Broadcasting");
+        using var document = JsonDocument.Parse(json);
+        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        Flatten(document.RootElement, null);
+        return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+
+        void Flatten(JsonElement element, string? path)
+        {
+            if (element.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var property in element.EnumerateObject())
+                {
+                    Flatten(property.Value, path is null ? property.Name : $"{path}:{property.Name}");
+                }
+            }
+            else if (element.ValueKind == JsonValueKind.Array)
+            {
+                var index = 0;
+                foreach (var item in element.EnumerateArray())
+                {
+                    Flatten(item, $"{path}:{index++}");
+                }
+            }
+            else if (path is not null)
+            {
+                values[path] = element.ValueKind == JsonValueKind.Null ? null : element.ToString();
+            }
         }
     }
 }
