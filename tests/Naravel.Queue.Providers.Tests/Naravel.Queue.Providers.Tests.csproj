@@ -9,6 +9,10 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="FluentAssertions" />
+    <PackageReference Include="Microsoft.Extensions.Configuration" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="Microsoft.Extensions.Options" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" />
   </ItemGroup>
@@ -19,6 +23,7 @@
     <ProjectReference Include="..\..\src\Naravel.Queue.RabbitMQ\Naravel.Queue.RabbitMQ.csproj" />
     <ProjectReference Include="..\..\src\Naravel.Queue.Kafka\Naravel.Queue.Kafka.csproj" />
     <Compile Include="..\Shared\ServiceFactAttribute.cs" Link="ServiceFactAttribute.cs" />
+    <Compile Include="..\Shared\DocSnippets.cs" Link="DocSnippets.cs" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

@@ -1,7 +1,9 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Naravel.Database.EntityFrameworkCore;
+using Naravel.Tests.Shared;
 
 namespace Naravel.Database.EntityFrameworkCore.Tests;
 
@@ -39,6 +41,24 @@ public sealed class DocsExampleTests
         context.Accounts.Add(new Account { Id = 1, Balance = 500 });
         await context.SaveChangesAsync();
         return (connection, context);
+    }
+
+    [Fact]
+    public void The_quickstart_json_configures_the_page_connection_without_opening_it()
+    {
+        using var json = DocSnippets.OpenJsonBlock("Database.EntityFrameworkCore");
+        var configuration = new ConfigurationBuilder().AddJsonStream(json).Build();
+        var pageValue = configuration["ConnectionStrings:Accounts"];
+
+        pageValue.Should().NotBeNullOrWhiteSpace("the page JSON must configure ConnectionStrings:Accounts");
+        configuration.GetConnectionString("Accounts").Should().Be(pageValue);
+
+        var services = new ServiceCollection();
+        services.AddDbContext<AccountsDb>(options => options.UseSqlite(configuration.GetConnectionString("Accounts")));
+        using var provider = services.BuildServiceProvider();
+        using var db = provider.GetRequiredService<AccountsDb>();
+        db.Database.GetDbConnection().ConnectionString.Should().Be(pageValue);
+        db.Database.GetDbConnection().State.Should().Be(System.Data.ConnectionState.Closed);
     }
 
     [Fact]

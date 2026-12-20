@@ -27,5 +27,6 @@
     <!-- The same test host as the Routing tests: real ASP.NET Core on TestServer with the aliases a, b, c, d, deny, t and stamp. -->
     <Compile Include="..\Naravel.Routing.Tests\TestSupport.cs" Link="TestSupport.cs" />
     <Compile Include="..\Shared\ServiceFactAttribute.cs" Link="ServiceFactAttribute.cs" />
+    <Compile Include="..\Shared\DocSnippets.cs" Link="DocSnippets.cs" />
   </ItemGroup>
 </Project>
