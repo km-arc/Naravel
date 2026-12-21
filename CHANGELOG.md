@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 ### Changed
 
 - NuGet package pages rewritten with install, quick start, configuration, testing and limits.
+- WithoutOverlapping no longer fails a job when releasing its lock fails; the failure is logged as a warning (it previously replaced the job's result or error)
 
 ## [0.4.0] - 2026-12-16
 

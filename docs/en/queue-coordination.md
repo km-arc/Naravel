@@ -108,8 +108,10 @@ crashes therefore frees the key within about a minute, not after `ExpireAfter`. 
   `ExpireAfter`, a crashed worker frees the key only when `ExpireAfter` ends. The built-in Memory and Redis locks refresh.
 - **When the lock is lost.** If the lock can no longer be proven held (for example Redis was unreachable for longer than the lease, or `ExpireAfter`
   ended while the job was still running), the middleware logs a warning with the job id and the queue name (not the key) through the registered
-  `ILoggerFactory`. It does not stop the job, because a job middleware has no way to cancel the job, and it does not make the job fail. Another worker
-  may then start the same work, so a job that must never run twice has to be idempotent or fenced in its own storage.
+  `ILoggerFactory`. It does not stop the job, because a job middleware has no way to cancel the job, and the loss itself does not make the job fail.
+  When an `ILoggerFactory` is registered, a release that fails afterwards is logged as a warning with the exception and does not change the outcome;
+  the lock recovers when its TTL expires.
+  Another worker may then start the same work, so a job that must never run twice has to be idempotent or fenced in its own storage.
 - **Release.** The release is token-fenced, so a late finisher cannot free a lock that someone else now owns. A release that finds the lock already
   taken by someone else is not an error.
 - **Clock.** The lease is measured with a monotonic clock. If a `TimeProvider` is registered it is used (for example in tests); otherwise the system clock.

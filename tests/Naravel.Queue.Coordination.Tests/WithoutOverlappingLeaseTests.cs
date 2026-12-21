@@ -139,6 +139,80 @@ public sealed class WithoutOverlappingLeaseTests
     }
 
     [Fact]
+    public async Task A_lost_lock_does_not_fail_a_completed_job_when_release_throws()
+    {
+        var cacheLock = new RefreshableLock
+        {
+            RefreshResult = false,
+            ReleaseError = new IOException("release failed")
+        };
+        var time = new ManualClock();
+        var log = new LogSink();
+        var callbackCompleted = false;
+
+        var act = () => new WithoutOverlapping("secret-key").InvokeAsync(Context(cacheLock, time, log), async () =>
+        {
+            time.Advance(TimeSpan.FromSeconds(20));
+            await cacheLock.RefreshCompleted.WaitAsync(TimeSpan.FromSeconds(5));
+            callbackCompleted = true;
+        });
+
+        await act.Should().NotThrowAsync();
+        callbackCompleted.Should().BeTrue();
+        AssertReleaseWarning(log, cacheLock.ReleaseError!);
+    }
+
+    [Fact]
+    public async Task A_release_failure_does_not_replace_the_job_exception()
+    {
+        var releaseError = new IOException("release failed");
+        var callbackError = new InvalidOperationException("job failed");
+        var cacheLock = new RefreshableLock { ReleaseError = releaseError };
+        var log = new LogSink();
+        var middleware = new WithoutOverlapping("release-test-key");
+
+        var act = () => middleware.InvokeAsync(Context(cacheLock, new ManualClock(), log), () => Task.FromException(callbackError));
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(callbackError);
+        AssertReleaseWarning(log, releaseError);
+    }
+
+    [Fact]
+    public async Task A_cancelled_job_keeps_its_cancellation_when_release_fails()
+    {
+        var releaseError = new IOException("release failed");
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        var callbackError = new OperationCanceledException(cancellation.Token);
+        var cacheLock = new RefreshableLock { ReleaseError = releaseError };
+        var log = new LogSink();
+        var middleware = new WithoutOverlapping("release-test-key");
+
+        var act = () => middleware.InvokeAsync(Context(cacheLock, new ManualClock(), log), () => Task.FromException(callbackError));
+
+        (await act.Should().ThrowAsync<OperationCanceledException>()).Which.Should().BeSameAs(callbackError);
+        AssertReleaseWarning(log, releaseError);
+    }
+
+    [Fact]
+    public async Task A_release_failure_after_a_successful_callback_does_not_fail_the_job()
+    {
+        var releaseError = new IOException("release failed");
+        var cacheLock = new RefreshableLock { ReleaseError = releaseError };
+        var log = new LogSink();
+        var callbackCompleted = false;
+
+        await new WithoutOverlapping("release-test-key").InvokeAsync(Context(cacheLock, new ManualClock(), log), () =>
+        {
+            callbackCompleted = true;
+            return Task.CompletedTask;
+        });
+
+        callbackCompleted.Should().BeTrue();
+        AssertReleaseWarning(log, releaseError);
+    }
+
+    [Fact]
     public void ExpireAfter_rejects_a_nonpositive_lifetime_when_the_middleware_is_built()
     {
         FluentActions.Invoking(() => new WithoutOverlapping("k").ExpireAfter(TimeSpan.Zero))
@@ -155,6 +229,13 @@ public sealed class WithoutOverlappingLeaseTests
         return new JobContext(services.BuildServiceProvider(), message);
     }
 
+    private static void AssertReleaseWarning(LogSink log, Exception releaseError)
+    {
+        var entry = log.Entries.Should().ContainSingle(item => ReferenceEquals(item.Exception, releaseError)).Which;
+        entry.Level.Should().Be(LogLevel.Warning);
+        entry.Message.Should().Contain("job-1").And.Contain("emails").And.NotContain("secret-key").And.NotContain("release-test-key");
+    }
+
     // A non-fencing lock provider with observable lease operations.
     private class PlainLock : ICacheLock
     {
@@ -163,6 +244,7 @@ public sealed class WithoutOverlappingLeaseTests
         public bool Blocked { get; init; }
         public string IssuedToken { get; } = "token-" + Guid.NewGuid().ToString("N");
         public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
+        public Exception? ReleaseError { get; init; }
         public List<string> AcquireNames { get; } = [];
         public List<TimeSpan> AcquireTtls { get; } = [];
         public List<string> ReleasedTokens { get; } = [];
@@ -185,6 +267,7 @@ public sealed class WithoutOverlappingLeaseTests
             cancellationToken.ThrowIfCancellationRequested();
             Interlocked.Increment(ref _releaseCount);
             ReleasedTokens.Add(ownerToken);
+            if (ReleaseError is not null) return Task.FromException<bool>(ReleaseError);
             return Task.FromResult(true);
         }
 
@@ -284,7 +367,7 @@ public sealed class WithoutOverlappingLeaseTests
     {
         private readonly TaskCompletionSource _firstEntry = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
         public Task FirstEntry => _firstEntry.Task;
 
         public ILogger CreateLogger(string categoryName) => this;
@@ -303,7 +386,7 @@ public sealed class WithoutOverlappingLeaseTests
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
-            lock (Entries) Entries.Add((logLevel, formatter(state, exception)));
+            lock (Entries) Entries.Add((logLevel, formatter(state, exception), exception));
             _firstEntry.TrySetResult();
         }
     }

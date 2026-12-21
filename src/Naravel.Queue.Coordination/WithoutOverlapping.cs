@@ -93,13 +93,27 @@ public sealed class WithoutOverlapping : IJobMiddleware
         }
         finally
         {
-            await lease.DisposeAsync().ConfigureAwait(false);
+            try
+            {
+                await lease.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                WarnReleaseFailed(context, exception);
+            }
         }
     }
 
     private static void WarnLost(JobContext context) =>
         context.Services.GetService<ILoggerFactory>()?.CreateLogger("Naravel.Queue.Coordination").LogWarning(
             "The WithoutOverlapping lock of job {JobId} on queue {Queue} was lost while the job was running; another worker may have started the same work.",
+            context.JobId,
+            context.QueueName);
+
+    private static void WarnReleaseFailed(JobContext context, Exception exception) =>
+        context.Services.GetService<ILoggerFactory>()?.CreateLogger("Naravel.Queue.Coordination").LogWarning(
+            exception,
+            "Releasing the WithoutOverlapping lock for job {JobId} on queue {Queue} failed; it expires on its own.",
             context.JobId,
             context.QueueName);
 }
