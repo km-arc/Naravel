@@ -20,7 +20,7 @@ Stage template: [roadmap/STAGE-TEMPLATE.md](roadmap/STAGE-TEMPLATE.md).
 
 ## NEXT
 ```text
-NEXT: R39
+NEXT: none
 ```
 `NEXT: none` is valid only when all stages are done/declined or every unfinished stage is explicitly blocked awaiting
 owner approval; the checker rejects any other unfinished stage in this state.
@@ -75,7 +75,7 @@ needs the English PDR.
 | R36.4 | Architecture hardening: queue reliability (PDR-027) | R36.1 | PDR | DONE (2026-12-08; T01-T04 complete. PR #368 draft final head `a4e1093f2cebedde0b7f57d6015e18fa7b9526ff`, CI [run 48000154989](https://github.com/km-arc/Naravel/actions/runs/48000154989), passed every CI job including `ci-ok` and all service-backed suites. Local Release restore/build/full solution test, roadmap check, doc-name check and diff check passed. R36.4 implements AD-009 batch recovery, AD-015 Database enqueuer binding, FILE-005 atomic/quarantine File queue behavior and RQM-002 queue sizes. No merge, version bump, tag or publish was performed.) |
 | R37 | Lease, fencing and reservation hardening (new AV-020/AV-021/AV-022/AV-023/AV-024) | R36.4 | - | DONE (2026-12-09; Release solution build passed with 0 warnings/errors; serialized full solution test passed; live Redis/RabbitMQ/Kafka/Memcached suites remained env-gated; focused Cache, Queue, provider and coordination suites passed; 20-repeat contention and stale unique-owner interleavings passed; roadmap/doc checks completed in this pass.) |
 | R38 | Release 0.4.0: release gates, release commit, published-version smoke | R37 | owner approvals | DONE (2026-12-16; release PR #401 merged at f9251dd6930cfa845be1c2c72b01fd211a9fd280; follow-up PR #403 merged at tag commit 7e075477b67c3bcbff39ece014339062d4939431; tag v0.4.0; CI #49748784466 and release-notes #49748784487 passed; publish job #153257581217 succeeded, 37 packages pushed. The no-exclude package-smoke #49754919679 passed for 36 packages with templates=false; the template pack was verified by the templates=true run #49759179006 and by a manual install-and-generate check of published 0.4.0; roadmap check passed) |
-| R39 | NuGet package pages v2 | R38 | - | TODO |
+| R39 | NuGet package pages v2 | R38 | - | DONE (2026-12-21; all 37 docs/nuget pages audited; waves #406-#411 merged. CI: #406 [50452853338], #407 [50487554000], #408 [50594912996], #409 [50604795959], #410 [50623085498], #411 [50632205085]; CodeQL: #406 [50452849723], #407 [50487546864], #408 [50594910416], #409 [50604794616], #410 [50623083485], #411 [50632202351]. Closure verification: fresh 37-package pack/README check, strict doc names, image pins, roadmap, diff, Queue.Providers (81 passed, 25 skipped), Pagination (55 passed), Pagination.EntityFrameworkCore (55 passed).) |
 R17 lists every stage in release scope; the owner may mark an out-of-scope stage `DECLINED`/`BLOCKED` to release without it.
 R02 was completed before this roadmap existed; its R00 dependency is nominal and does not invalidate it.
 ## Single source of truth (D-18)
@@ -88,7 +88,7 @@ R02 was completed before this roadmap existed; its R00 dependency is nominal and
 - `roadmap/check.py` enforces this: it fails on a hand-typed test count or a repeated stage status outside those places. Put
   `<!-- check:allow-count -->` on a line only when a number is not a test total (for example HTTP status codes).
 
-**Default order:** R15 → R11 → R12 → R39.
+**Default order:** R15 → R11 → R12.
 Rationale: correctness and proof first (R00, R01); then the two modules that carry the project's value (Queue, Cache);
 then the most Laravel-feeling features (middleware, events, mail); thin or likely-native stages last.
 Never run two stages that edit the same project in parallel. Parallel-safe: R15, R16, R06 touch no other module.

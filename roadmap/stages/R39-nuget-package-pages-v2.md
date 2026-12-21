@@ -3,16 +3,16 @@
 Parity section: `R39` in [../PARITY-MATRIX.md](../PARITY-MATRIX.md).
 Gate: - (none)
 Read: `AGENTS.md`, `ROADMAP.md`, `roadmap/STAGE-TEMPLATE.md`, `CONTRIBUTING.md` (NuGet page layout), the package pages for the active wave, each matching package's source and project metadata, and the matching test project's `DocsExampleTests.cs` and directly relevant tests.
-Touch: `docs/nuget/*.md`, the `DocsExampleTests.cs` files of the matching test projects, and `tests/*/*.csproj (only a <Compile Include> of tests/Shared/DocSnippets.cs)`.
+Touch: `docs/nuget/*.md`, the `DocsExampleTests.cs` files of the matching test projects, `tests/*/*.csproj (only a <Compile Include> of tests/Shared/DocSnippets.cs)`, and `CHANGELOG.md` (edited once for the single `[Unreleased]` entry).
 Out of scope: source/runtime changes, API or configuration changes, package/version changes, tagging, publishing, and later waves before the current wave's PR is merged.
 Decisions: use the page standard and wave order below exactly; verify every claim against source and tests.
-Owner-approved size exception (2026-12-16): the 500-line default does not apply to R39 waves; the 20-file limit and the accuracy rules still apply
+Owner-approved scope extensions (2026-12-16): the 500-line default does not apply to R39 waves, and matching `tests/*/*.csproj` files may receive only a `<Compile Include>` linking `tests/Shared/DocSnippets.cs`. The 20-file limit and all accuracy rules still apply.
 
 ## Tasks
-- [ ] **R39.T01 — Refresh wave 1 package pages:** update the listed pages and matching documentation-example tests. **Accept:** every page meets the page standard below, and every copyable code sample is covered by its matching test.
-- [ ] **R39.T02 — Refresh the remaining package pages:** after wave 1 is merged, process the remaining packages one wave per pass. **Accept:** each wave is a separate PR of at most 20 files, and no later wave starts before the current PR is merged.
-- [ ] **R39.T03 — Verify source claims and examples:** check package names, options, defaults, methods, exception messages and limits against package source, metadata and tests. **Accept:** the PR cites the source files used; no unverified API, key, package or behavior is stated.
-- [ ] **R39.T04 — Validate each wave:** run the required documentation and packed-package checks and report CI results. **Accept:** `check-package-readmes.py` verifies packed packages, `check-doc-names.py --strict` and `roadmap/check.py` pass, and the PR records checks actually run and not run.
+- [x] **R39.T01 — Refresh wave 1 package pages:** update the listed pages and matching documentation-example tests. **Accept:** every page meets the page standard below, and every copyable code sample is covered by its matching test.
+- [x] **R39.T02 — Refresh the remaining package pages:** after wave 1 is merged, process the remaining packages one wave per pass. **Accept:** each wave is a separate PR of at most 20 files, and no later wave starts before the current PR is merged.
+- [x] **R39.T03 — Verify source claims and examples:** check package names, options, defaults, methods, exception messages and limits against package source, metadata and tests. **Accept:** the PR cites the source files used; no unverified API, key, package or behavior is stated.
+- [x] **R39.T04 — Validate each wave:** run the required documentation and packed-package checks and report CI results. **Accept:** `check-package-readmes.py` verifies packed packages, `check-doc-names.py --strict` and `roadmap/check.py` pass, and the PR records checks actually run and not run.
 
 ## Page standard
 - Header with badges and a one-line description.
