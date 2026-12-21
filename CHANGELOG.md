@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). All packages s
 - NuGet package pages rewritten with install, quick start, configuration, testing and limits.
 - WithoutOverlapping no longer fails a job when releasing its lock fails; the failure is logged as a warning (it previously replaced the job's result or error)
 
+### Fixed
+
+- IsLost can report not-lost after a recorded loss races with disposal; the lease is internal state only, no API change
+
 ## [0.4.0] - 2026-12-16
 
 ### Capability changes

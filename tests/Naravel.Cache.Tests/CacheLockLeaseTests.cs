@@ -13,10 +13,27 @@ public sealed class CacheLockLeaseTests
         private readonly object _gate = new();
         private readonly List<ControlledTimer> _timers = [];
         private TaskCompletionSource? _nextTimerCreated;
+        private TimestampBlock? _timestampBlock;
+
+        private sealed class TimestampBlock
+        {
+            public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
 
         public override DateTimeOffset GetUtcNow() => _inner.GetUtcNow();
 
-        public override long GetTimestamp() => _inner.GetTimestamp();
+        public override long GetTimestamp()
+        {
+            var block = Interlocked.Exchange(ref _timestampBlock, null);
+            if (block is not null)
+            {
+                block.Entered.TrySetResult();
+                block.Release.Task.GetAwaiter().GetResult();
+            }
+
+            return _inner.GetTimestamp();
+        }
 
         public override long TimestampFrequency => _inner.TimestampFrequency;
 
@@ -34,6 +51,14 @@ public sealed class CacheLockLeaseTests
         {
             if (Interlocked.CompareExchange(ref _nextTimerCreated, signal, null) is not null)
                 throw new InvalidOperationException("A timer creation is already being observed.");
+        }
+
+        public (Task Entered, Action Release) BlockNextTimestamp()
+        {
+            var block = new TimestampBlock();
+            if (Interlocked.CompareExchange(ref _timestampBlock, block, null) is not null)
+                throw new InvalidOperationException("A timestamp read is already being blocked.");
+            return (block.Entered.Task, () => block.Release.TrySetResult());
         }
 
         public override ITimer CreateTimer(
@@ -490,6 +515,40 @@ public sealed class CacheLockLeaseTests
         finally
         {
             await lease.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task IsLost_remains_true_when_a_recorded_loss_races_with_disposal()
+    {
+        var time = new ControlledTimeProvider();
+        var cacheLock = new ScriptedLock(time, _ => Task.FromResult(false));
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+        var (entered, releaseTimestamp) = time.BlockNextTimestamp();
+        var observation = Task.Run(() => lease.IsLost);
+
+        try
+        {
+            await entered.WaitAsync(TimeSpan.FromSeconds(5));
+            time.Advance(TimeSpan.FromSeconds(1));
+            time.FireDueTimers();
+            await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await WaitUntilAsync(() => lease.CancellationToken.IsCancellationRequested);
+
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            time.Advance(TimeSpan.FromSeconds(2));
+            releaseTimestamp();
+
+            (await observation.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeTrue(
+                "once another operation has recorded lease loss, disposal must not make an in-flight observer report false");
+            lease.IsLost.Should().BeTrue();
+            lease.CancellationToken.IsCancellationRequested.Should().BeTrue();
+            cacheLock.ReleaseCount.Should().Be(1);
+        }
+        finally
+        {
+            releaseTimestamp();
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
         }
     }
 
