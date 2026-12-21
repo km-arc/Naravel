@@ -166,7 +166,7 @@ public sealed class CacheLockLease : IAsyncDisposable
             // even if disposal wins the race before this caller reaches the state gate.
             if (Volatile.Read(ref _lost) != 0)
             {
-                if (renewalError is not null) Volatile.Write(ref _renewalError, renewalError);
+                if (renewalError is not null) Interlocked.CompareExchange(ref _renewalError, renewalError, null);
                 return true;
             }
 
