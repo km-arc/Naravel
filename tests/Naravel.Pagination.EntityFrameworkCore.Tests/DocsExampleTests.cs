@@ -230,4 +230,17 @@ public sealed class DocsExampleTests
         await Rejects(Cursor("""{"d":"n","k":["not a date",1]}"""), "The cursor does not hold the expected position.");
         await Rejects(Cursor("""{"d":"n","k":[null,1]}"""), "The cursor holds a null key value.");
     }
+
+    [Fact]
+    public void The_page_null_key_migration_rejects_nullable_typed_keys_and_ef_optional_mapping_is_guarded_at_runtime()
+    {
+        var keys = new CursorKeys<Post>();
+
+        FluentActions.Invoking(() => keys.By(p => p.NullableTitle))
+            .Should().Throw<NotSupportedException>()
+            .WithMessage("The cursor key 'NullableTitle' is nullable; cursor keys must be non-null.");
+
+        FluentActions.Invoking(() => keys.By(p => p.OptionalTitle))
+            .Should().NotThrow();
+    }
 }

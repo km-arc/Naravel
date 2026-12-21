@@ -5,58 +5,83 @@
 [![.NET 10](https://img.shields.io/badge/.NET-10-512BD4.svg)](https://dotnet.microsoft.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/km-arc/Naravel/blob/main/LICENSE)
 
-Kafka queue driver for Naravel.Queue, built on Confluent.Kafka. Kafka is a log rather than a queue, so its semantics are adapted: it does not delay jobs.
+Kafka queue provider for Naravel.Queue, built on Confluent.Kafka.
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Queue.Kafka` |
-| **Targets** | .NET 10 |
-| **Needs** | `Naravel.Queue`, which NuGet installs with it |
-| **Driver** | `kafka`, added with `AddKafkaDriver` |
-| **Delayed jobs** | Not supported: read the note under the example before you choose Kafka for jobs that wait |
-
-## What you get
-
-- **A topic per queue.** Queue `q` is the topic `netqueue-q`, and jobs that ran out of attempts go to `netqueue-q-failed`.
-- **A consumer group per queue.** An idle consumer of one queue cannot stall another queue.
-- **Offsets commit after the outcome.** Nothing is committed until the job is acknowledged, released or failed.
-- **An idle worker holds no thread.** Polling awaits a short delay, so a stopped worker reacts to cancellation within about 20 ms.
+| Package | Needs | Providers |
+|---|---|---|
+| `dotnet add package Naravel.Queue.Kafka` | `Naravel.Queue` | Driver `kafka` |
 
 ## Quick start
+
+`appsettings.json`:
 
 ```json
 {
   "NaravelQueue": {
     "Default": "kafka",
     "Stores": {
-      "kafka": { "Driver": "kafka", "BootstrapServers": "localhost:9092", "GroupId": "netqueue-workers" }
+      "kafka": {
+        "Driver": "kafka",
+        "BootstrapServers": "localhost:9092",
+        "GroupId": "netqueue-workers"
+      }
     }
   }
 }
 ```
 
+`Program.cs`:
+
 ```csharp
 using Naravel.Queue.Extensions;
 using Naravel.Queue.Kafka;
 
+var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddQueue(builder.Configuration).AddKafkaDriver(builder.Configuration);
 builder.Services.AddQueueWorker();
+var app = builder.Build();
+app.Run();
 ```
 
-`BootstrapServers` is required; `GroupId` defaults to `netqueue-workers`, and each queue uses its own consumer group named `<GroupId>-<queue>`. **Kafka does not delay jobs**: a dispatch with `DelayFor` or `RunAt` is rejected with an error, and a failed job is retried at once instead of after its backoff. Use the Redis, Database or RabbitMQ driver for jobs that wait. A retried job is produced again at the tail of the topic, so order is not preserved.
+Illustrative: the quick start requires a reachable Kafka broker. The page-backed test reads this JSON, registers the real Kafka provider and builds the service provider without sending a record.
+
+## Tasks
+
+### How do I choose the consumer group?
+
+Set `GroupId`; each queue uses `<GroupId>-<queue>`. The default is `netqueue-workers`.
+
+### How do I retry with backoff?
+
+Kafka does not apply retry delay: `ReleaseAsync(message, delay)` ignores the delay and produces the job again immediately, and the existing Kafka tests prove a later record is not blocked by it.
+
+### How do I monitor queue size?
+
+Kafka reports `Ready = -1`, `Delayed = 0` and `Reserved = null`. Use Kafka consumer-group lag tooling for a broker-side approximation.
+
+## Configuration
+
+| Key | Default | Valid values |
+|---|---|---|
+| `NaravelQueue:Default` | Not configured | A configured Kafka store |
+| `NaravelQueue:Stores:<name>:Driver` | Not configured | `kafka` |
+| `NaravelQueue:Stores:<name>:BootstrapServers` | Not configured | Required broker address |
+| `NaravelQueue:Stores:<name>:GroupId` | `netqueue-workers` | Consumer-group prefix |
+
+## Testing
+
+Unit tests cover configuration binding and delayed-delivery rejection without a broker. Kafka-gated tests use `NARAVEL_TEST_KAFKA` and run in the provider integration job.
+
+## Limits and errors
+
+- Kafka does not support delayed delivery. A dispatch with `DelayFor` or `RunAt` throws `NotSupportedException` with `The Kafka queue driver does not support delayed delivery (...) Kafka reads a partition in order, so one delayed record would block every record behind it. Dispatch without DelayFor/RunAt, or use a store whose driver supports delay (Redis, Database, RabbitMQ). See PDR-012a.` See [KafkaQueueDriver.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Queue.Kafka/KafkaQueueDriver.cs):128-134.
+- A retry with backoff is delivered immediately; the supplied delay is ignored. Use Redis, Database or RabbitMQ when delayed retry is required.
+- Kafka reservations are represented by reservation IDs and offset commits. Ack, release and fail commit or remove only the current reservation in the driver's offset tracker. Broker redelivery and partition ownership differ from Redis/Database reclaim.
+- Kafka provides no reserved count and reports `Ready = -1`; use consumer-group lag tooling rather than `SizeAsync` for Kafka depth.
 
 ## Related packages
 
-| Package | Adds |
-|---|---|
-| [`Naravel.Queue`](https://www.nuget.org/packages/Naravel.Queue) | Jobs, retries with backoff, chaining, batching and the background worker |
-| [`Naravel.Queue.Redis`](https://www.nuget.org/packages/Naravel.Queue.Redis) | Redis driver: priority buckets and delayed jobs |
-| [`Naravel.Queue.Database`](https://www.nuget.org/packages/Naravel.Queue.Database) | Any EF Core provider: delayed jobs and priorities |
-| [`Naravel.Queue.RabbitMQ`](https://www.nuget.org/packages/Naravel.Queue.RabbitMQ) | RabbitMQ driver: delayed jobs by per-message TTL and dead-lettering |
+- [`Naravel.Queue`](https://www.nuget.org/packages/Naravel.Queue) provides the queue contract and worker.
+- [`Naravel.Queue.Redis`](https://www.nuget.org/packages/Naravel.Queue.Redis) and [`Naravel.Queue.Database`](https://www.nuget.org/packages/Naravel.Queue.Database) support delayed jobs.
 
-## Learn more
-
-- Queue: [English guide](https://github.com/km-arc/Naravel/blob/main/docs/en/queue.md)
-- [Changelog](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md) · [Source and issues](https://github.com/km-arc/Naravel) · MIT license
-
-Part of [Naravel](https://github.com/km-arc/Naravel): Laravel's names, .NET's type system. All Naravel packages share one version.
+See the [Queue guide](https://github.com/km-arc/Naravel/blob/main/docs/en/queue.md) and [Kafka source](https://github.com/km-arc/Naravel/tree/main/src/Naravel.Queue.Kafka).

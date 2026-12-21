@@ -5,47 +5,109 @@
 [![.NET 10](https://img.shields.io/badge/.NET-10-512BD4.svg)](https://dotnet.microsoft.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/km-arc/Naravel/blob/main/LICENSE)
 
-Laravel-style pagination results for .NET: length-aware, simple and cursor pages with Laravel's data/links/meta JSON. No EF Core, ASP.NET Core or database dependency.
+Laravel-shaped length-aware, simple and cursor page types for .NET.
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Pagination` |
-| **Targets** | .NET 10 |
-| **Needs** | No other package: no EF Core, ASP.NET Core or database dependency |
-| **Add-on** | [`Naravel.Pagination.EntityFrameworkCore`](https://www.nuget.org/packages/Naravel.Pagination.EntityFrameworkCore) fills a page from an EF Core query |
-
-## What you get
-
-- **Laravel-shaped pages.** System.Text.Json writes a page as `data`, `links` and `meta`.
-- **Three kinds of page.** Length-aware `Paginated<T>`, `SimplePaginated<T>` and cursor `CursorPaginated<T>`.
-- **Convert and decorate.** `Map` converts the items and keeps the page information; `WithPath` and `WithQuery` set the links, `WithQuery` adding the other query-string values.
-- **Cursor paging without drift.** With the EF Core adapter you declare the sort keys once and the helper writes both the `ORDER BY` and the `WHERE`.
-- **No dependencies.** Your own code reads the rows; this package only describes the page.
+| Package | Needs | Providers |
+|---|---|---|
+| `dotnet add package Naravel.Pagination` | None | None |
 
 ## Quick start
 
 ```csharp
 using Naravel.Pagination;
 
-// Your own code reads one page of rows and the total number of rows; this package describes the page.
 IReadOnlyList<string> rows = ["Ada", "Grace"];
-var page = new Paginated<string>(rows, 25, 1, 2).WithPath("/people");   // items, total, current page, per page
+var page = new Paginated<string>(rows, total: 25, currentPage: 1, perPage: 2)
+    .WithPath("/people");
 
-// Results is ASP.NET Core, not part of this package. System.Text.Json writes the page as data, links and meta.
-app.MapGet("/people", () => Results.Ok(page));
+Console.WriteLine(page.Items.Count);
+Console.WriteLine(page.LastPage);
+Console.WriteLine(page.Links.First);
 ```
 
-`Paginated<T>` exposes `Items`, `Total`, `CurrentPage`, `PerPage` and `LastPage`. `SimplePaginated<T>` has no total and `CursorPaginated<T>` pages by a cursor; the guide describes both.
+The output is `2`, `13`, and `/people?page=1`. The package describes the page only; your own code reads the rows and serializes the result.
+
+## Tasks
+
+### How do I make a simple page?
+
+Use `SimplePaginated<T>` when no total is needed:
+
+```csharp
+var page = new SimplePaginated<string>(
+    ["Ada", "Grace"], currentPage: 1, perPage: 2, hasMorePages: true)
+    .WithPath("/people");
+```
+
+### How do I map items without changing page metadata?
+
+Call `Map`:
+
+```csharp
+var dto = page.Map(person => new { person });
+```
+
+### How do I add application query values to links?
+
+Use `WithQuery`:
+
+```csharp
+page = page.WithQuery([KeyValuePair.Create("order", (string?)"name")]);
+```
+
+These examples are covered by the package's page and serialization tests.
+
+## Configuration
+
+| Key / option | Default | Valid values |
+|---|---|---|
+| `PaginationOptions.MaxPerPage` | `100` | A positive integer |
+
+## JSON shape
+
+Length-aware pages always expose `data`, `links` and `meta`; `null` values are written rather than omitted:
+
+```json
+{
+  "data": ["Ada", "Grace"],
+  "links": {
+    "first": "/people?page=1",
+    "last": "/people?page=13",
+    "prev": null,
+    "next": "/people?page=2"
+  },
+  "meta": {
+    "current_page": 1,
+    "from": 1,
+    "last_page": 13,
+    "path": "/people",
+    "per_page": 2,
+    "to": 2,
+    "total": 25
+  }
+}
+```
+
+Simple pages omit `last` and `total`. Cursor pages expose `next_cursor` and `previous_cursor`.
+
+## Testing
+
+The page types have public constructors, so a test can build a page without a database or fake:
+
+```csharp
+var page = new Paginated<int>([21, 22], total: 25, currentPage: 3, perPage: 10);
+page.Items.Should().Equal(21, 22);
+```
+
+## Limits and errors
+
+- `perPage` below 1 throws `ArgumentOutOfRangeException` with parameter `perPage`.
+- `PaginationOptions.MaxPerPage` below 1 throws `ArgumentOutOfRangeException` with parameter `value`.
+- A simple or cursor page cannot hold more items than `perPage`.
+- `WithPath`, `WithPageName` and `WithCursorName` reject empty or whitespace text.
 
 ## Related packages
 
-| Package | Adds |
-|---|---|
-| [`Naravel.Pagination.EntityFrameworkCore`](https://www.nuget.org/packages/Naravel.Pagination.EntityFrameworkCore) | `PaginateAsync`, `SimplePaginateAsync` and `CursorPaginateAsync` for EF Core queries; the cursor keys are declared once and drive both the order and the filter |
+- [`Naravel.Pagination.EntityFrameworkCore`](https://www.nuget.org/packages/Naravel.Pagination.EntityFrameworkCore) fills pages from EF Core queries.
 
-## Learn more
-
-- Pagination: [English guide](https://github.com/km-arc/Naravel/blob/main/docs/en/pagination.md)
-- [Changelog](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md) · [Source and issues](https://github.com/km-arc/Naravel) · MIT license
-
-Part of [Naravel](https://github.com/km-arc/Naravel): Laravel's names, .NET's type system. All Naravel packages share one version.
+See the [Pagination guide](https://github.com/km-arc/Naravel/blob/main/docs/en/pagination.md) and [package source](https://github.com/km-arc/Naravel/tree/main/src/Naravel.Pagination).

@@ -5,48 +5,113 @@
 [![.NET 10](https://img.shields.io/badge/.NET-10-512BD4.svg)](https://dotnet.microsoft.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/km-arc/Naravel/blob/main/LICENSE)
 
-Optional Naravel.Notifications adapter that delivers notifications through Naravel.Queue: only a registered alias and a plain payload are stored.
+Queued notification payload adapter for Naravel.Queue workers.
 
-| Fact | Detail |
-|---|---|
-| **Install** | `dotnet add package Naravel.Notifications.Queue` |
-| **Targets** | .NET 10 |
-| **Needs** | `Naravel.Notifications` and `Naravel.Queue`, which NuGet installs with it |
-| **Runs on** | a `Naravel.Queue` driver and a worker that you register |
-
-## What you get
-
-- **An alias and a payload, nothing else.** The queue stores the alias and the payload as JSON: no type name, no notification object, no recipient.
-- **Fresh data in the worker.** The handler gets the deserialized payload and the job's service scope, so it loads the recipient from your own services and builds the notification itself.
-- **Mistakes fail early.** Queueing an unregistered alias, or a payload of another type than the registered one, throws at once, and registering one alias twice is refused.
-- **Placement in one place.** `AddNaravelNotificationQueue(options => ...)` sets `Connection` and `Queue`; both default to the queue module's defaults.
+| Package | Needs | Providers |
+|---|---|---|
+| `dotnet add package Naravel.Notifications.Queue` | `Naravel.Notifications` and `Naravel.Queue` | Any registered queue driver |
 
 ## Quick start
 
-```csharp
-builder.Services.AddNaravelNotificationQueue();   // plus AddQueue, a queue driver and, in worker processes, AddQueueWorker
-builder.Services.AddQueuedNotification<InvoicePayload>("invoice.ready", async (payload, scope, ct) =>
-{
-    var user = await scope.GetRequiredService<IUserRepository>().FindAsync(payload.UserId, ct);   // fresh data
-    await scope.GetRequiredService<INotificationSender>().SendAsync(user, new InvoiceReady(payload.InvoiceId), ["mail"], ct);
-});
+`appsettings.json`:
 
-await notificationQueue.QueueAsync("invoice.ready", new InvoicePayload(user.Id, 7), ct);   // INotificationQueue
+```json
+{
+  "NaravelQueue": {
+    "Default": "notify-docs",
+    "Stores": { "notify-docs": { "Driver": "memory" } }
+  }
+}
 ```
 
-`InvoicePayload`, `InvoiceReady`, `IUserRepository` and `user` are your own types and objects, and `notificationQueue` is an injected `INotificationQueue`. Never rename an alias while jobs that use it are queued.
+`Program.cs`:
+
+```csharp
+using Naravel.Notifications.Queue;
+using Naravel.Queue.Extensions;
+using Naravel.Queue.Memory;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddQueue(builder.Configuration).AddMemoryDriver(builder.Configuration);
+builder.Services.AddNaravelNotificationQueue();
+builder.Services.AddQueuedNotification<InvoicePayload>("invoice.ready",
+    (payload, scope, ct) => scope.GetRequiredService<INotificationSender>()
+        .SendAsync(new User(payload.Email), new InvoiceReady(payload.InvoiceId), ["mail"], ct));
+builder.Services.AddQueueWorker();
+var app = builder.Build();
+
+app.MapPost("/invoice/{id:int}", async (
+    int id,
+    INotificationQueue notifications,
+    CancellationToken ct) =>
+{
+    await notifications.QueueAsync("invoice.ready", new InvoicePayload("ada@example.com", id), ct);
+    return Results.Accepted();
+});
+app.Run();
+```
+
+The memory-backed page test queues and runs the handler. The queue stores an alias and JSON payload, never the notification or recipient object.
+
+## Tasks
+
+### How do I choose the queue connection?
+
+Configure placement on registration:
+
+```csharp
+services.AddNaravelNotificationQueue(options =>
+{
+    options.Connection = "notify";
+    options.Queue = "notifications";
+});
+```
+
+The options both default to the queue module's defaults.
+
+### How do I use source-generated JSON metadata?
+
+Register the payload with `JsonTypeInfo<TPayload>`:
+
+```csharp
+services.AddQueuedNotification(
+    "invoice.ready",
+    InvoicePayloadJsonContext.Default.InvoicePayload,
+    (payload, scope, ct) => Task.CompletedTask);
+```
+
+This overload avoids reflection for trimming and Native AOT.
+
+### How do I test the handler?
+
+Use `Naravel.Queue.Memory`, add the queue worker and call `INotificationQueue.QueueAsync`. The package test waits for the handler to receive the deserialized payload.
+
+## Configuration
+
+| Key / option | Default | Valid values |
+|---|---|---|
+| `NaravelQueue:Default` | Not configured | A configured queue connection |
+| `NaravelQueue:Stores:<name>:Driver` | Not configured | `memory` or another queue driver |
+| `NotificationQueueOptions.Connection` | `null` | The queue default connection |
+| `NotificationQueueOptions.Queue` | `null` | The queue `default` queue |
+
+## Testing
+
+Use `Naravel.Queue.Memory` to run the queued handler without a broker. The handler receives the deserialized payload and its scoped service provider.
+
+## Limits and errors
+
+- Delivery is at-least-once. A worker that stops after the handler succeeds but before acknowledgment can run it again.
+- Queueing an unregistered alias throws `InvalidOperationException`: `No queued notification is registered under the alias 'invoice.ready'. Register it with AddQueuedNotification.` See [QueuedNotificationRegistry.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Notifications.Queue/QueuedNotificationRegistry.cs):25-29.
+- A payload of another registered type throws `ArgumentException`: `The alias 'invoice.ready' was registered for payload type InvoicePayload, not String.` See [QueuedNotificationDispatcher.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Notifications.Queue/QueuedNotificationDispatcher.cs):16-20.
+- Registering one alias twice throws `InvalidOperationException`: `The queued notification alias 'invoice.ready' is registered more than once.` See [QueuedNotificationRegistry.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Notifications.Queue/QueuedNotificationRegistry.cs):20.
+- An empty stored payload throws `InvalidOperationException`: `The stored payload for 'invoice.ready' is empty.` See [NotificationQueueServiceCollectionExtensions.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Notifications.Queue/NotificationQueueServiceCollectionExtensions.cs):65-66.
+- Never rename an alias while jobs using it remain queued.
 
 ## Related packages
 
-| Package | Adds |
-|---|---|
-| [`Naravel.Notifications`](https://www.nuget.org/packages/Naravel.Notifications) | One typed notification to a recipient through the channels you name |
-| [`Naravel.Queue`](https://www.nuget.org/packages/Naravel.Queue) | Jobs, retries and the background worker that run the handler |
+- [`Naravel.Notifications`](https://www.nuget.org/packages/Naravel.Notifications) provides typed channel delivery.
+- [`Naravel.Queue`](https://www.nuget.org/packages/Naravel.Queue) provides jobs and workers.
+- [`Naravel.Queue.Memory`](https://www.nuget.org/packages/Naravel.Queue.Memory) provides the in-process test driver.
 
-## Learn more
-
-- Notifications: [English guide](https://github.com/km-arc/Naravel/blob/main/docs/en/notifications.md)
-- Queue: [English guide](https://github.com/km-arc/Naravel/blob/main/docs/en/queue.md)
-- [Changelog](https://github.com/km-arc/Naravel/blob/main/CHANGELOG.md) · [Source and issues](https://github.com/km-arc/Naravel) · MIT license
-
-Part of [Naravel](https://github.com/km-arc/Naravel): Laravel's names, .NET's type system. All Naravel packages share one version.
+See the [Notifications guide](https://github.com/km-arc/Naravel/blob/main/docs/en/notifications.md) and [package source](https://github.com/km-arc/Naravel/tree/main/src/Naravel.Notifications.Queue).
