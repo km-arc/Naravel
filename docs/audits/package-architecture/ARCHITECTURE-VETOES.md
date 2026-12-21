@@ -39,7 +39,7 @@ AV-008's final `SetAsync` closure evidence is the owner's 20-run gate below and 
 | AV-017 | VERIFIED CLOSED | PR #328 and database matrix CI; DBC-004 in [FINDINGS.md](FINDINGS.md). |
 | AV-018 | VERIFIED CLOSED | Fault-injection disposal tests prove the owned connection lease is attempted once and both errors are retained; DBC-005 in [FINDINGS.md](FINDINGS.md), main CI run [#48262457654](https://github.com/km-arc/Naravel/actions/runs/48262457654). |
 | AV-019 | OPEN | SQL-001 in [FINDINGS.md](FINDINGS.md). |
-| AV-020 | IMPLEMENTED; STRESS PROOF OPEN | Deterministic lease lifecycle/fake-clock tests cover renewal, loss and disposal; independent 20-run contention proof remains. |
+| AV-020 | IMPLEMENTED; STRESS PROOF OPEN | Deterministic lease lifecycle/fake-clock tests cover renewal, loss and disposal; `A_lost_lock_does_not_fail_a_completed_job_when_release_throws`, `A_release_failure_does_not_replace_the_job_exception`, `A_release_failure_after_a_successful_callback_does_not_fail_the_job`, and `A_cancelled_job_keeps_its_cancellation_when_release_fails` additionally cover job-result preservation and warning logging. Independent 20-run contention proof remains. |
 | AV-021 | IMPLEMENTED; MULTI-WORKER PROOF OPEN | Reservation-aware terminal operations and fake-clock reclaim are implemented for Memory/File/Database/Redis; broker and live two-worker proof remains provider-gated. |
 | AV-022 | IMPLEMENTED | Memory locks/leases and reclaim-sensitive queue paths use injected `TimeProvider`; SQLite lease expiry uses UTC ticks. |
 | AV-023 | VERIFIED CLOSED | Memcached locks, fencing, unique-job locks and queue reservation use throw explicitly; no safe fallback or cache-only queue path remains. |
