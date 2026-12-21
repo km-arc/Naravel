@@ -103,7 +103,7 @@ page.Items.Should().Equal(21, 22);
 
 - `perPage` below 1 throws `ArgumentOutOfRangeException` with parameter `perPage`.
 - `PaginationOptions.MaxPerPage` below 1 throws `ArgumentOutOfRangeException` with parameter `value`.
-- A simple or cursor page cannot hold more items than `perPage`.
+- A simple or cursor page with more than `perPage` items throws `ArgumentException` with parameter `items` and message `A page cannot hold more items than the page size.` See [SimplePaginated.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Pagination/SimplePaginated.cs):39 and [CursorPaginated.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Pagination/CursorPaginated.cs):38.
 - `WithPath`, `WithPageName` and `WithCursorName` reject empty or whitespace text.
 
 ## Related packages

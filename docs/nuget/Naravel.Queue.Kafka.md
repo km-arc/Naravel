@@ -74,7 +74,7 @@ Unit tests cover configuration binding and delayed-delivery rejection without a 
 
 ## Limits and errors
 
-- Kafka does not support delayed delivery. A dispatch with `DelayFor` or `RunAt` throws `NotSupportedException` with `The Kafka queue driver does not support delayed delivery (...) Kafka reads a partition in order, so one delayed record would block every record behind it. Dispatch without DelayFor/RunAt, or use a store whose driver supports delay (Redis, Database, RabbitMQ). See PDR-012a.` See [KafkaQueueDriver.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Queue.Kafka/KafkaQueueDriver.cs):128-134.
+- Kafka does not support delayed delivery. A dispatch with `DelayFor` or `RunAt` throws `NotSupportedException`. Its beginning is built at runtime with the message ID, queue and availability time; the fixed text is `Kafka reads a partition in order, so one delayed record would block every record behind it. Dispatch without DelayFor/RunAt, or use a store whose driver supports delay (Redis, Database, RabbitMQ). See PDR-012a.` See [KafkaQueueDriver.cs](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Queue.Kafka/KafkaQueueDriver.cs):132-134.
 - A retry with backoff is delivered immediately; the supplied delay is ignored. Use Redis, Database or RabbitMQ when delayed retry is required.
 - Kafka reservations are represented by reservation IDs and offset commits. Ack, release and fail commit or remove only the current reservation in the driver's offset tracker. Broker redelivery and partition ownership differ from Redis/Database reclaim.
 - Kafka provides no reserved count and reports `Ready = -1`; use consumer-group lag tooling rather than `SizeAsync` for Kafka depth.
