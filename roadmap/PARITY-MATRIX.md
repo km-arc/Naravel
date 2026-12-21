@@ -26,6 +26,8 @@ checked against the referenced Laravel 13 API page when implementing, not duplic
 - Value: users get concise, source-verified package guidance, and tests catch drift in copyable examples.
 - Native baseline: NuGet's existing package README metadata and Markdown pages; no runtime API or dependency is added.
 
+## R40 — Release 0.4.1
+
 ## R00 — Queue correctness and project verification
 
 - Laravel surface: `Illuminate\Contracts\Queue\ShouldQueue`, `Illuminate\Bus\PendingChain`, chain continuation and job
