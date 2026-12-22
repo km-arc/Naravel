@@ -18,7 +18,7 @@
     <!-- 2026-10-25: every package below was raised to the latest stable version without a NuGet vulnerability or deprecation flag (read from nuget.org). Deliberate exceptions: FluentAssertions stays on 7.x (8.x needs a paid commercial licence); xunit stays on 2.9.3 (deprecated in favour of xunit.v3, a package and API migration of every test project, AUDIT D-65); SQLitePCLRaw.lib.e_sqlite3 stays on the 2.1 line (3.x is a different major that Microsoft.Data.Sqlite 10 does not use); Npgsql, Dapper, MySqlConnector, Microsoft.Data.SqlClient, Newtonsoft.Json, RabbitMQ.Client, BenchmarkDotNet, PublicApiAnalyzers, coverlet.collector were already the latest. -->
     <!-- Cron expression parser for Naravel.Scheduling (PDR-017 D3). 0.11.0 was confirmed by the owner (2026-10-24); 0.13.0 (latest stable, 2026-10-25) adds previous-occurrence queries and is raised on the owner request to use the latest stable of every package. -->
     <PackageVersion Include="Cronos" Version="0.13.0" />
-    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.Caching.Memory" Version="10.0.16" />
     
@@ -62,7 +62,7 @@
 
     <!-- Test-only -->
     <PackageVersion Include="Microsoft.Extensions.Configuration" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.Extensions.Configuration.Json" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.Json" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
     <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="10.0.16" />
     <!-- Naravel.Broadcasting.Tests (R14): a real SignalR client over the TestHost. Same 10.0.13 train as TestHost; the restore in CI is the check that it exists. -->
