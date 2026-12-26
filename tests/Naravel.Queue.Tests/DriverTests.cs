@@ -732,4 +732,32 @@ public class FileDriverRecoveryTests : IDisposable
 
         FileQueueDriver.GateCountForTests(Path.GetFullPath(_dir)).Should().Be(0);
     }
+
+    [Fact]
+    public async Task Gate_count_probe_is_safe_during_concurrent_queue_gate_changes()
+    {
+        var d = new FileQueueDriver(_dir);
+        var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probes = Enumerable.Range(0, 500).Select(async i =>
+        {
+            await start.Task;
+            await d.PopAsync($"concurrent-probe-{i}");
+            await d.GetSizesAsync($"concurrent-probe-{i}");
+        }).ToArray();
+
+        var observer = Task.Run(async () =>
+        {
+            await start.Task;
+            while (probes.Any(probe => !probe.IsCompleted))
+            {
+                _ = FileQueueDriver.GateCountForTests(Path.GetFullPath(_dir));
+                await Task.Yield();
+            }
+        });
+
+        start.SetResult(true);
+        await Task.WhenAll(probes.Append(observer));
+
+        FileQueueDriver.GateCountForTests(Path.GetFullPath(_dir)).Should().Be(0);
+    }
 }
