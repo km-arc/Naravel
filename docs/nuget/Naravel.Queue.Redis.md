@@ -103,6 +103,8 @@ Use `QueueFake` for application dispatch assertions without Redis; the `QueueFak
 
 Redis Cluster is not supported: the multi-key Lua scripts use keys without a shared hash tag and can fail with `CROSSSLOT`. Reservation IDs fence ack, release and failure operations for the current queue reservation; they do not make Redis failover safe.
 
+The batch repository and failed-job store read whole hashes ([batch read at line 282](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Queue.Redis/RedisBatchRepository.cs#L282), [failed-job read at line 49](https://github.com/km-arc/Naravel/blob/main/src/Naravel.Queue.Redis/RedisFailedJobStore.cs#L49)); StackExchange.Redis's default `MaxReplySize` is 2 GiB, and a larger reply fails the connection with a protocol error ([default source](https://github.com/StackExchange/StackExchange.Redis/blob/3.6.0/src/StackExchange.Redis/Configuration/DefaultOptionsProvider.cs)).
+
 ## Related packages
 
 | Package | Adds |

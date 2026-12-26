@@ -806,6 +806,7 @@ to `true`; only the Kafka driver returns `false`.
   also does not let you add a new named connection without a code/config file change and a restart.
 - Batch tracking is in-memory by default; use `AddDatabaseBatchRepository<TContext>()` or
   `AddRedisBatchRepository()` for durable multi-process state.
+- **Redis aggregate replies:** batch and failed-job hash reads return the whole hash; StackExchange.Redis's default `MaxReplySize` is 2 GiB, and a larger reply fails the connection with a protocol error (see [Redis queue limits](../nuget/Naravel.Queue.Redis.md#limits-and-errors)).
 
 ## Errors
 

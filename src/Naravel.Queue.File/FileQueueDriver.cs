@@ -581,7 +581,12 @@ public class FileQueueDriver : IQueueDriver
     }
 
     internal static int GateCountForTests(string pathPrefix)
-        => QueueGates.Keys.Count(key => key.StartsWith(pathPrefix, StringComparison.OrdinalIgnoreCase));
+    {
+        lock (QueueGateRegistry)
+        {
+            return QueueGates.Keys.Count(key => key.StartsWith(pathPrefix, StringComparison.OrdinalIgnoreCase));
+        }
+    }
 
     private async Task<FileStream> AcquireQueueFileLockAsync(string queue, CancellationToken cancellationToken)
     {
