@@ -320,6 +320,17 @@ First make producer writes atomic with a same-volume temporary file plus `File.M
 
 Add `GetSizesAsync(queue)` to `IQueueDriver`, returning ready, delayed, and nullable reserved counts where the broker cannot report them. `SizeAsync` means ready plus delayed for every driver; RabbitMQ is an approximate non-atomic snapshot. Implemented by PR #368; shared size-contract and provider coverage are green in PR CI [run](https://github.com/km-arc/Naravel/actions/runs/47845163310) and current main CI [run](https://github.com/km-arc/Naravel/actions/runs/48256044063).
 
+## R40 — Release 0.5.0 compatibility decision (owner decision, 2026-12-28)
+
+The next release is 0.5.0, not 0.4.1. Reason: PR #419 raised the minimum
+`Microsoft.Extensions.*`, `Microsoft.EntityFrameworkCore`, `System.Security.Cryptography.Pkcs`
+and `Microsoft.AspNetCore.DataProtection` versions from 10.0.15 to 10.0.16 and added direct package
+references in `Naravel.Cache.Memcached`, `Naravel.Database.EntityFrameworkCore`,
+`Naravel.Database.SqlServer` and `Naravel.Redis`, so a consumer pinning 10.0.15 can no longer restore
+them (`NU1605`). This is a visible compatibility change and the migration is recorded in
+`docs/migration/0.4-to-0.5.md`. No package version, `VersionPrefix`, tag or publish change is made by
+this decision record.
+
 ## Owner-approved 0.4.0 release dispositions
 
 1. AV-008 / MCD-010: closed on the owner's 20-run gate (runs 49247942116, 49248196078, 49248384927, 49248545437, 49248713381, 49248896588, 49249039835, 49249215496, 49249379464, 49249539533, 49249717344, 49249905745, 49250086173, 49250244270, 49250424919, 49250614937, 49250997575, 49251192862, 49251368958, 49251541072; both real-server expiry tests, 0 failures and 0 inconclusive attempts). The cause of the single earlier failure in run #49236237558 was not established; the tests now report the encoded expiry, elapsed time and server time, and the veto reopens if a failure recurs. Memcached TTL granularity is documented.
