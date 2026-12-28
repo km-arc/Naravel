@@ -36,7 +36,7 @@
          Npgsql 11.0.0 (PostgreSQL license, net10.0 asset; upgraded from 10.0.4 in PR #336 on 2026-11-23; see its 11.0 release notes for the major-version changes).
          MySqlConnector and Microsoft.Data.SqlClient pins are maintained independently. Microsoft.Data.SqlClient uses net8.0/net9.0 assets on net10.0; it asks for System.Security.Cryptography.Pkcs 9.0.18 on net9.0, so
          Naravel.Database.SqlServer references the patched Pkcs 10.0.13 pinned above, as Naravel.Mail.Smtp does). -->
-    <PackageVersion Include="MySqlConnector" Version="3.0.0" />
+    <PackageVersion Include="MySqlConnector" Version="3.1.0" />
     <PackageVersion Include="Npgsql" Version="11.0.0" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="8.0.0" />
     <!-- Microsoft.Data.SqlClient pulls vulnerable 10.0.15; pin the patched transitive dependency (GHSA-jhxf-6qff-p2jg). -->
@@ -47,9 +47,9 @@
     <PackageVersion Include="Aerx.Memcached.Client" Version="3.4.4" />
     <!-- Aerx 3.4.4 minimums are vulnerable; pin patched compatible versions (GHSA-qhrr-8q5h-9q3h, GHSA-g94r-2vxg-569j). -->
     <PackageVersion Include="OpenTelemetry.Api" Version="1.22.0" />
-    <PackageVersion Include="MessagePack" Version="4.1.1" />
+    <PackageVersion Include="MessagePack" Version="4.1.2" />
     <!-- MailKit: optional SMTP transport (Naravel.Mail.Smtp only; MIT). 4.16.0 fixed CVE-2026-41319 (STARTTLS response injection); never pin below it. -->
-    <PackageVersion Include="MailKit" Version="5.1.1" />
+    <PackageVersion Include="MailKit" Version="5.2.0" />
     <!-- MimeKit (via MailKit) pulls System.Security.Cryptography.Pkcs 10.0.0, which has two advisories (CVE-2026-70162 and
          CVE-2026-84008, denial of service) fixed in 10.0.13. Naravel.Mail.Smtp references it directly to raise the transitive
          version. Remove the pin once MimeKit's own minimum is at least 10.0.13. -->
