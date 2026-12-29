@@ -333,6 +333,8 @@ locally.
 
 **Required proof:** fake-clock/barrier tests cover renewal, loss, disposal and renewal/release failure cleanup. Repeat contention and interleaving tests 20 times and run independent review before changing status.
 
+**Additional cause evidence:** `Renewal_failure_reports_the_renewal_failure_reason_and_exception`, `Lease_deadline_reports_the_ended_reason_without_a_renewal_failure`, and `Recorded_deadline_reason_survives_release_failure_during_disposal` use `ControlledTimeProvider` and barriers to distinguish renewal failure from expiry and preserve the recorded loss reason across disposal. They also assert that a later release exception is attached without replacing the original reason. This adds coverage only; the independent 20-run stress proof remains open.
+
 ### AV-021 — P2: Queue reservations and reclaim must be token-atomic across reclaim-capable drivers
 
 **Status: IMPLEMENTED; live and two-worker proof remain provider-gated.**

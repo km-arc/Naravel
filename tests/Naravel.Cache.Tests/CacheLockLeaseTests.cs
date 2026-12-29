@@ -416,6 +416,44 @@ public sealed class CacheLockLeaseTests
     }
 
     [Fact]
+    public async Task Renewal_completing_during_disposal_does_not_record_a_late_loss()
+    {
+        var time = new ControlledTimeProvider();
+        var providerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowRenewalToReturn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cacheLock = new ScriptedLock(
+            time,
+            _ => Task.FromResult(false),
+            () =>
+            {
+                providerEntered.TrySetResult();
+                allowRenewalToReturn.Task.GetAwaiter().GetResult();
+            });
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+
+        try
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            time.FireDueTimers();
+            await providerEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var disposing = lease.DisposeAsync().AsTask();
+            cacheLock.RenewalToken.IsCancellationRequested.Should().BeTrue();
+            allowRenewalToReturn.TrySetResult();
+            await disposing.WaitAsync(TimeSpan.FromSeconds(5));
+
+            lease.IsLost.Should().BeFalse();
+            lease.CancellationToken.IsCancellationRequested.Should().BeFalse();
+            cacheLock.ReleaseCount.Should().Be(1);
+        }
+        finally
+        {
+            allowRenewalToReturn.TrySetResult();
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
     public async Task Timer_creation_failure_marks_lease_lost_and_preserves_the_failure()
     {
         var time = new FailingTimerTimeProvider();
@@ -568,6 +606,7 @@ public sealed class CacheLockLeaseTests
             var outcome = await Task.WhenAny(lost.Task, cacheLock.RenewalStarted.Task).WaitAsync(TimeSpan.FromSeconds(5));
 
             outcome.Should().BeSameAs(lost.Task);
+            cacheLock.RenewalCount.Should().Be(0);
             lease.IsLost.Should().BeTrue();
         }
         finally
@@ -587,6 +626,8 @@ public sealed class CacheLockLeaseTests
         time.Advance(TimeSpan.FromSeconds(4));
         var next = await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3), "next-owner");
 
+        dispatchLease.IsLost.Should().BeFalse();
+        dispatchLease.CancellationToken.IsCancellationRequested.Should().BeFalse();
         next.Should().NotBeNull("a dispatch-time unique lock is only kept until its configured expiry unless a worker renews it");
         await next!.DisposeAsync();
     }
@@ -609,6 +650,40 @@ public sealed class CacheLockLeaseTests
     }
 
     [Fact]
+    public async Task Release_failure_during_disposal_marks_a_healthy_lease_lost()
+    {
+        var time = new ControlledTimeProvider();
+        var releaseFailure = new IOException("release failed");
+        var cacheLock = new ScriptedLock(
+            time,
+            _ => Task.FromResult(true),
+            release: _ => Task.FromException<bool>(releaseFailure));
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+
+        try
+        {
+            var disposing = lease.DisposeAsync().AsTask();
+            (await Assert.ThrowsAsync<IOException>(() => disposing)).Should().BeSameAs(releaseFailure);
+
+            lease.IsLost.Should().BeTrue();
+            lease.CancellationToken.IsCancellationRequested.Should().BeTrue();
+            var lostException = lease.CreateLostException(null);
+            lostException.Message.Should().Contain("the lease could not be renewed before its confirmed deadline");
+            lostException.InnerException.Should().BeSameAs(releaseFailure);
+        }
+        finally
+        {
+            try
+            {
+                await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (IOException exception) when (ReferenceEquals(exception, releaseFailure))
+            {
+            }
+        }
+    }
+
+    [Fact]
     public async Task Renewal_exception_while_active_marks_the_lease_lost_and_preserves_the_cause()
     {
         var time = new FakeTimeProvider();
@@ -628,6 +703,126 @@ public sealed class CacheLockLeaseTests
         finally
         {
             await lease.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Renewal_failure_reports_the_renewal_failure_reason_and_exception()
+    {
+        var time = new ControlledTimeProvider();
+        var renewalFailure = new IOException("renewal failed");
+        var cacheLock = new ScriptedLock(time, _ => Task.FromException<bool>(renewalFailure));
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lostRegistration = lease.CancellationToken.Register(lost.SetResult);
+
+        try
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            time.FireDueTimers();
+            await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await lost.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var exception = lease.CreateLostException(null);
+            exception.Message.Should().Contain("the lease could not be renewed before its confirmed deadline");
+            exception.Message.Should().NotContain("the lease ended before it could be renewed");
+            exception.InnerException.Should().BeSameAs(renewalFailure);
+        }
+        finally
+        {
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
+    public async Task Lease_deadline_reports_the_ended_reason_without_a_renewal_failure()
+    {
+        var time = new ControlledTimeProvider();
+        var renewal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deadlineTimerCreated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cacheLock = new ScriptedLock(
+            time,
+            _ => renewal.Task,
+            () => time.ObserveNextTimerCreation(deadlineTimerCreated));
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lostRegistration = lease.CancellationToken.Register(lost.SetResult);
+
+        try
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            time.FireDueTimers();
+            await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await deadlineTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            time.Advance(TimeSpan.FromSeconds(2));
+            time.FireDueTimers();
+            await lost.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var exception = lease.CreateLostException(null);
+            exception.Message.Should().Contain("the lease ended before it could be renewed");
+            exception.Message.Should().NotContain("the lease could not be renewed before its confirmed deadline");
+            exception.InnerException.Should().BeNull();
+            cacheLock.RenewalToken.IsCancellationRequested.Should().BeTrue();
+
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            cacheLock.ReleaseCount.Should().Be(1);
+        }
+        finally
+        {
+            renewal.TrySetResult(true);
+            await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
+    public async Task Recorded_deadline_reason_survives_release_failure_during_disposal()
+    {
+        var time = new ControlledTimeProvider();
+        var renewal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deadlineTimerCreated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFailure = new IOException("release failed after lease expiry");
+        var cacheLock = new ScriptedLock(
+            time,
+            _ => renewal.Task,
+            () => time.ObserveNextTimerCreation(deadlineTimerCreated),
+            _ => Task.FromException<bool>(releaseFailure));
+        var lease = (await cacheLock.AcquireAsync("job", TimeSpan.FromSeconds(3)))!;
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lostRegistration = lease.CancellationToken.Register(lost.SetResult);
+
+        try
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            time.FireDueTimers();
+            await cacheLock.RenewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await deadlineTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            time.Advance(TimeSpan.FromSeconds(2));
+            time.FireDueTimers();
+            await lost.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var beforeDisposal = lease.CreateLostException(null);
+            beforeDisposal.Message.Should().Contain("the lease ended before it could be renewed");
+            beforeDisposal.InnerException.Should().BeNull();
+
+            var disposing = lease.DisposeAsync().AsTask();
+            (await Assert.ThrowsAsync<IOException>(() => disposing)).Should().BeSameAs(releaseFailure);
+
+            var afterDisposal = lease.CreateLostException(null);
+            afterDisposal.Message.Should().Contain("the lease ended before it could be renewed");
+            afterDisposal.Message.Should().NotContain("the provider reports that this owner no longer holds the lock");
+            afterDisposal.InnerException.Should().BeSameAs(releaseFailure);
+            cacheLock.ReleaseCount.Should().Be(1);
+        }
+        finally
+        {
+            renewal.TrySetResult(true);
+            try
+            {
+                await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (IOException exception) when (ReferenceEquals(exception, releaseFailure))
+            {
+            }
         }
     }
 
