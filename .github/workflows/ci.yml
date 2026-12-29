@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -96,7 +96,7 @@ jobs:
           # Keep running projects after a failure and report each project's elapsed time.
           set -uo pipefail
           test_filter=()
-          if [[ "${{ matrix.os }}" == "macos-latest" ]]; then
+          if [[ "${{ startsWith(matrix.os, 'macos') }}" == "true" ]]; then
             test_filter=(--filter "Category!=Integration")
           fi
           failed=0
