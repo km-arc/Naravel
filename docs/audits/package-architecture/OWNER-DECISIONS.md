@@ -331,6 +331,20 @@ them (`NU1605`). This is a visible compatibility change and the migration is rec
 `docs/migration/0.4-to-0.5.md`. No package version, `VersionPrefix`, tag or publish change is made by
 this decision record.
 
+### Owner-approved 0.5.0 release dispositions
+
+Approved 2026-12-30.
+
+Proof runs on BASE e4ca67b86224d6314aefcf01f6bd7782c1992723: 52690927512, 52691210211, 52691498030, 52691785416, 52692065197, 52692279808, 52692496195, 52692706771, 52692907463, 52693116523, 52693289628, 52693512839, 52693676149, 52693863479, 52694094521, 52694312195, 52694504982, 52694698251, 52694864828, 52695067769.
+
+1. Dependency floor: the minimum versions of the Microsoft.Extensions.*, Microsoft.EntityFrameworkCore, System.Security.Cryptography.Pkcs and Microsoft.AspNetCore.DataProtection packages used by the shipped packages are raised from 10.0.15 to 10.0.16; Naravel.Cache.Memcached, Naravel.Database.EntityFrameworkCore, Naravel.Database.SqlServer and Naravel.Redis gain direct references to packages they already reached transitively; a consumer pinning the older versions must update; see docs/migration/0.4-to-0.5.md.
+2. The default 2 GiB MaxReplySize of StackExchange.Redis 3.6.0 applies to the aggregate reads in RedisBatchRepository and RedisFailedJobStore; documented; code change deferred.
+3. MailKit has no live-server coverage in CI; deferred.
+4. Naravel.Cache.Memcached references OpenTelemetry.Api and MessagePack directly while no Naravel source uses them; deferred.
+5. AV-003, AV-012, AV-020 and AV-021: CI proofs ran in the 20 runs listed (lock contention, stale reservation, and two independent drivers and Redis connections with a scripted shared clock) on e4ca67b; the independent review rated all four CANNOT CLOSE and the missing tests are deferred, so their status stays PROOF OPEN.
+6. WithoutOverlapping no longer fails a job when releasing its lock fails (#414); the lease-loss race fix (#417); the renewal-error branch in DeadlineLossReason is unreachable and is deferred (D-148).
+7. The 20 proof runs above; the BASE was accepted by an owner waiver for macOS (runs 52514499993 attempts 1 and 2: cancelled with runner ID 0 and no executed steps; the preceding commit passed every job including macOS in run 52506760719); this waiver does not apply to the release commit or the tag run.
+
 ## Owner-approved 0.4.0 release dispositions
 
 1. AV-008 / MCD-010: closed on the owner's 20-run gate (runs 49247942116, 49248196078, 49248384927, 49248545437, 49248713381, 49248896588, 49249039835, 49249215496, 49249379464, 49249539533, 49249717344, 49249905745, 49250086173, 49250244270, 49250424919, 49250614937, 49250997575, 49251192862, 49251368958, 49251541072; both real-server expiry tests, 0 failures and 0 inconclusive attempts). The cause of the single earlier failure in run #49236237558 was not established; the tests now report the encoded expiry, elapsed time and server time, and the veto reopens if a failure recurs. Memcached TTL granularity is documented.

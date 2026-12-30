@@ -12,6 +12,11 @@ This index is the entry point for Naravel's maintained English documentation. Do
 - [Alternatives](en/alternatives.md) — when another .NET library fits queue, scheduling or cache better.
 - [NuGet package pages](nuget/) — package-specific installation and dependency information.
 
+## Migration guides
+
+- [Migrating from Naravel 0.3.0 to 0.4.0](migration/0.3-to-0.4.md)
+- [Migrating from Naravel 0.4.0 to 0.5.0](migration/0.4-to-0.5.md)
+
 ## Module guides
 
 All maintained module guides live in [docs/en](en/):
