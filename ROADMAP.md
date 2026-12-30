@@ -20,7 +20,7 @@ Stage template: [roadmap/STAGE-TEMPLATE.md](roadmap/STAGE-TEMPLATE.md).
 
 ## NEXT
 ```text
-NEXT: R40
+NEXT: none
 ```
 `NEXT: none` is valid only when all stages are done/declined or every unfinished stage is explicitly blocked awaiting
 owner approval; the checker rejects any other unfinished stage in this state.
@@ -76,7 +76,7 @@ needs the English PDR.
 | R37 | Lease, fencing and reservation hardening (new AV-020/AV-021/AV-022/AV-023/AV-024) | R36.4 | - | DONE (2026-12-09; Release solution build passed with 0 warnings/errors; serialized full solution test passed; live Redis/RabbitMQ/Kafka/Memcached suites remained env-gated; focused Cache, Queue, provider and coordination suites passed; 20-repeat contention and stale unique-owner interleavings passed; roadmap/doc checks completed in this pass.) |
 | R38 | Release 0.4.0: release gates, release commit, published-version smoke | R37 | owner approvals | DONE (2026-12-16; release PR #401 merged at f9251dd6930cfa845be1c2c72b01fd211a9fd280; follow-up PR #403 merged at tag commit 7e075477b67c3bcbff39ece014339062d4939431; tag v0.4.0; CI #49748784466 and release-notes #49748784487 passed; publish job #153257581217 succeeded, 37 packages pushed. The no-exclude package-smoke #49754919679 passed for 36 packages with templates=false; the template pack was verified by the templates=true run #49759179006 and by a manual install-and-generate check of published 0.4.0; roadmap check passed) |
 | R39 | NuGet package pages v2 | R38 | - | DONE (2026-12-21; all 37 docs/nuget pages audited; waves #406-#411 merged. CI: #406 [50452853338], #407 [50487554000], #408 [50594912996], #409 [50604795959], #410 [50623085498], #411 [50632205085]; CodeQL: #406 [50452849723], #407 [50487546864], #408 [50594910416], #409 [50604794616], #410 [50623083485], #411 [50632202351]. Closure verification: fresh 37-package pack/README check, strict doc names, image pins, roadmap, diff, Queue.Providers (81 passed, 25 skipped), Pagination (55 passed), Pagination.EntityFrameworkCore (55 passed).) |
-| R40 | Release 0.5.0 | R39 | owner approvals | DOING (2026-12-30; T06 and T11 complete; release commit prepared; owner-controlled merge, tag, publish, and package-smoke actions remain) |
+| R40 | Release 0.5.0 | R39 | owner approvals | DONE (2026-12-30; release PR #433 merged at tag commit `9c99cd6c3ef721ac94419fec89da009620325792`; tag `v0.5.0`. Tag CI [run 52711158781](https://github.com/km-arc/Naravel/actions/runs/52711158781) passed, including macOS in `fast` and `ci-ok`; publish job [163136156610](https://github.com/km-arc/Naravel/actions/runs/52711158781/job/163136156610) succeeded and pushed 37 packages; release-notes [run 52711158553](https://github.com/km-arc/Naravel/actions/runs/52711158553) succeeded and the release notes contain all seven dispositions. The no-exclude package smoke [run 52760554231](https://github.com/km-arc/Naravel/actions/runs/52760554231) and `templates=true` smoke [run 52760727494](https://github.com/km-arc/Naravel/actions/runs/52760727494) passed. Fresh-cache manual template smoke installed and generated the app, built with 0 warnings/errors, passed 6 tests, returned 200 from `/up`, and uninstalled the template. All 37 NuGet indexes showed 0.5.0. T06's 20 owner-accepted proof runs on BASE `e4ca67b86224d6314aefcf01f6bd7782c1992723` remain recorded in the R40 checklist. The proof-only macOS waiver was for run 52514499993 (attempts 1 and 2 cancelled with runner ID 0 and no steps); preceding run 52506760719 passed all jobs including macOS. That waiver does not apply to release/tag checks; tag macOS passed. T09's missing proofs were owner-deferred; AV-003, AV-012, AV-020 and AV-021 remain PROOF OPEN.) |
 R17 lists every stage in release scope; the owner may mark an out-of-scope stage `DECLINED`/`BLOCKED` to release without it.
 R02 was completed before this roadmap existed; its R00 dependency is nominal and does not invalidate it.
 ## Single source of truth (D-18)
@@ -89,7 +89,7 @@ R02 was completed before this roadmap existed; its R00 dependency is nominal and
 - `roadmap/check.py` enforces this: it fails on a hand-typed test count or a repeated stage status outside those places. Put
   `<!-- check:allow-count -->` on a line only when a number is not a test total (for example HTTP status codes).
 
-**Default order:** R15 → R11 → R12 → R40.
+**Default order:** R15 → R11 → R12.
 Rationale: correctness and proof first (R00, R01); then the two modules that carry the project's value (Queue, Cache);
 then the most Laravel-feeling features (middleware, events, mail); thin or likely-native stages last.
 Never run two stages that edit the same project in parallel. Parallel-safe: R15, R16, R06 touch no other module.
